@@ -13,8 +13,8 @@ export function DashboardHeader() {
             <span aria-hidden="true" className="h-px w-8 bg-gold" />
             <Badge variant="gold">Preview data</Badge>
           </div>
-          <h1 className="max-w-[48rem] font-display text-[2.85rem] font-normal leading-[0.94] text-foreground sm:text-[4.25rem] lg:text-[4.75rem]">
-            Good morning, <span className="italic text-sage-deep">Amina.</span>
+          <h1 className="max-w-[48rem] font-sans text-[2.7rem] font-semibold leading-[1.04] tracking-[-0.045em] text-foreground sm:text-[3.85rem] lg:text-[4.35rem]">
+            Good morning, <span className="text-sage-deep">Amina.</span>
           </h1>
           <p className="type-body mt-5 max-w-[40rem] text-muted-foreground">
             Your studio is moving well. Membership activity is ahead of last month, with a small renewal window worth watching.

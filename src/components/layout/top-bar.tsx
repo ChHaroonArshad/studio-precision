@@ -9,16 +9,16 @@ export function TopBar() {
     <header className="sticky top-0 z-30 flex h-[4.75rem] items-center gap-3 border-b border-border/80 bg-background/90 px-4 backdrop-blur-xl sm:px-6 lg:px-8">
       <MobileNavigation />
 
-      <form className="relative hidden w-full max-w-[32rem] md:block" role="search">
+      <form className="group relative hidden w-full max-w-[32rem] md:block" role="search">
         <label className="sr-only" htmlFor="workspace-search">
           Search the workspace
         </label>
         <Search
           aria-hidden="true"
-          className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted"
+          className="motion-control pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground transition-colors group-focus-within:text-sage-deep"
         />
         <input
-          className="h-10 w-full rounded-md border border-transparent bg-surface-muted/65 pl-10 pr-4 text-sm text-foreground outline-none transition-[background-color,border-color,box-shadow] duration-300 placeholder:text-muted focus:border-sage/60 focus:bg-surface-raised focus:shadow-sm"
+          className="motion-control h-10 w-full rounded-md border border-border-strong bg-surface-raised pl-10 pr-4 text-sm text-foreground shadow-sm transition-[border-color,box-shadow] placeholder:text-muted-foreground hover:border-sage hover:shadow-soft focus:border-sage-deep focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage-deep"
           id="workspace-search"
           placeholder="Search members, payments, attendance"
           type="search"
