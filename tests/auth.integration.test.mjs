@@ -14,11 +14,22 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const userId = "e4063371-14ab-46b4-b44c-68ff75676a14";
 const accountEmail = "studio-auth@example.test";
+const fixturePassword = "Example-test-1234";
 const expiredPath = "/login?mode=recovery&status=recovery-expired";
 const project = fileURLToPath(new URL("../", import.meta.url));
 const gymA = { id: "8ff94605-e24a-4331-aa01-028ec16f6650", name: "Aster Studio", status: "active" };
 const gymB = { id: "c357451d-846d-455d-91f0-5bc312b86ef8", name: "Birch Studio", status: "active" };
 const suspendedGym = { id: "0e6d819e-070f-4dc6-9f29-1a1350a9304d", name: "Closed Studio", status: "suspended" };
+const emptyGym = { id: "6d313849-840f-4c57-b71d-74a1c3fe8550", name: "Empty Studio", status: "active" };
+const directoryRows = [
+  ...Array.from({ length: 23 }, (_, index) => {
+    const suffix = String(index + 1).padStart(2, "0");
+    return { gym_id: gymA.id, full_name: "Member " + suffix, member_number: "DIR-" + suffix, status: "active" };
+  }),
+  { gym_id: gymA.id, full_name: '"Quoted, (QA)* \\ Member', member_number: "DIR-QUOTE", status: "active" },
+  { gym_id: gymA.id, full_name: "Taylor Archive", member_number: "DIR-ARCHIVE", status: "archived" },
+  { gym_id: gymB.id, full_name: "Other gym fixture", member_number: "DIR-B", status: "active" },
+];
 
 function tenantEmail(name) {
   return name + "@example.test";
@@ -26,6 +37,10 @@ function tenantEmail(name) {
 
 function portal(gym, role) {
   return "/gyms/" + gym.id + "/" + role;
+}
+
+function directory(gym) {
+  return portal(gym, "admin") + "/members";
 }
 
 async function listen(server) {
@@ -38,7 +53,7 @@ async function fakeAuth() {
   const accessTokens = new Map();
   const refreshTokens = new Map();
   const challenges = new Map();
-  const counts = { login: 0, refresh: 0, update: 0, logout: 0, membership: 0 };
+  const counts = { login: 0, refresh: 0, update: 0, logout: 0, membership: 0, members: 0 };
   const tenantFixtures = new Map();
   function tenant(name, memberships, metadata = {}, isAnonymous = false) {
     const id = randomUUID();
@@ -56,7 +71,13 @@ async function fakeAuth() {
   tenant("anonymous-auth", [[gymA, "gym_admin"]], {}, true);
   tenant("permissions-missing", []);
   tenant("tables-missing", []);
-  let password = "Example-test-1234";
+  tenant("directory-admin", [[gymA, "gym_admin"]]);
+  tenant("directory-empty", [[emptyGym, "gym_admin"]]);
+  tenant("directory-grant-missing", [[gymA, "gym_admin"]]);
+  tenant("directory-error", [[gymA, "gym_admin"]]);
+  tenant("directory-revoked", [[gymA, "gym_admin", "revoked"]]);
+  let password = fixturePassword;
+  const directoryRequests = [];
   let recoveryLink;
   let origin;
 
@@ -99,7 +120,8 @@ async function fakeAuth() {
       if (body.email === "offline@example.test") return fail(502, "unexpected_failure");
       if (body.email === "limited@example.test") return fail(429, "over_request_rate_limit");
       const passwordAccount = [accountEmail, "expired@example.test", "revoked@example.test"].includes(body.email);
-      if ((!passwordAccount && !tenantFixtures.has(body.email)) || body.password !== password) {
+      const tenantAccount = tenantFixtures.has(body.email);
+      if ((!passwordAccount && !tenantAccount) || body.password !== (tenantAccount ? fixturePassword : password)) {
         return fail(400, "invalid_credentials");
       }
       const signedIn = session(body.email, "password", { expired: passwordAccount && body.email !== accountEmail });
@@ -177,10 +199,42 @@ async function fakeAuth() {
         && (!target || target === "eq." + row.gym_id)));
     }
 
+    if (uri.pathname === "/rest/v1/members" && request.method === "GET") {
+      counts.members++;
+      const params = uri.searchParams;
+      directoryRequests.push(Object.fromEntries(params));
+      const gymId = params.get("gym_id")?.split("eq.")[1];
+      const fixture = tenantFixtures.get(auth?.user.email);
+      if (!auth || !fixture?.rows.some(row => row.gym_id === gymId && row.role === "gym_admin"
+        && row.status === "active" && row.gyms.status === "active")) return fail(403, "42501");
+      if (auth.user.email === tenantEmail("directory-grant-missing")) {
+        return send(403, { code: "42501", message: "private members grant detail" });
+      }
+      if (auth.user.email === tenantEmail("directory-error")) {
+        return send(500, { code: "fixture_outage", message: "private members provider detail" });
+      }
+      const offset = Number(params.get("offset"));
+      if (params.get("select") !== "full_name,member_number,status"
+        || params.get("order") !== "full_name.asc,member_number.asc"
+        || params.get("limit") !== "21" || !params.has("offset") || !Number.isSafeInteger(offset) || offset < 0) {
+        return fail(400, "unexpected_directory_projection");
+      }
+      const status = params.get("status")?.split("eq.")[1];
+      const rawSearch = params.get("or");
+      const quoted = rawSearch && /^\(full_name\.imatch\."((?:[^"\\]|\\.)*)",member_number\.imatch\."\1"\)$/.exec(rawSearch);
+      if (rawSearch && !quoted) return fail(400, "unsafe_search_grammar");
+      const search = quoted && new RegExp(quoted[1].replace(/\\(.)/g, "$1"), "iu");
+      return send(200, directoryRows.filter((row) => row.gym_id === gymId && (!status || row.status === status)
+        && (!search || search.test(row.full_name) || search.test(row.member_number)))
+        .sort((a, b) => a.full_name.localeCompare(b.full_name) || a.member_number.localeCompare(b.member_number))
+        .slice(offset, offset + 21)
+        .map(({ full_name, member_number, status }) => ({ full_name, member_number, status })));
+    }
+
     fail(404, "unexpected_test_endpoint");
   });
   origin = "http://127.0.0.1:" + await listen(server);
-  return { server, origin, counts, get recoveryLink() { return recoveryLink; },
+  return { server, origin, counts, directoryRequests, get recoveryLink() { return recoveryLink; },
     revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; } };
 }
 
@@ -231,7 +285,7 @@ function assertRedirect(result, path) {
     "Expected a server-rendered redirect to " + path);
 }
 
-test("Studio Precision authentication and authorization through Next.js and Supabase SSR", { timeout: 240000 }, async (t) => {
+test("Studio Precision authentication and authorization through Next.js and Supabase SSR", { timeout: 300000 }, async (t) => {
   const auth = await fakeAuth();
   t.after(() => auth.server.close());
   const portProbe = createServer();
@@ -404,7 +458,7 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     const visitor = browser(origin);
     const login = await visitor.request("/login");
     assertRedirect(await visitor.request("/login", formData(login, {
-      email: tenantEmail(name), password: "Different-test-5678",
+      email: tenantEmail(name), password: fixturePassword,
     })), "/account");
     return visitor;
   }
@@ -495,5 +549,72 @@ test("Studio Precision authentication and authorization through Next.js and Supa
         assert.ok(!response.body.includes('id="role-heading"'));
       }
     }
+  });
+
+  await t.test("loads the real directory route with accessible controls and bounded server pagination", async () => {
+    const admin = await signInTenant("directory-admin");
+    const portalPage = await admin.request(portal(gymA, "admin"));
+    assertPortal(portalPage, gymA, "Gym Admin");
+    assert.ok(portalPage.body.includes('href="' + directory(gymA) + '"'));
+    const first = await admin.request(directory(gymA));
+    assert.equal(first.status, 200);
+    assert.ok(first.body.includes("Members directory"));
+    assert.ok(first.body.includes('for="member-search"') && first.body.includes('for="member-status"'));
+    assert.ok(first.body.includes('role="region"') && first.body.includes('aria-label="Members table"'));
+    assert.ok(first.body.includes('aria-describedby="add-member-hint"'));
+    assert.ok([...first.body.matchAll(/<button\b([^>]*)>/g)].some((button) =>
+      button[1].includes('aria-describedby="add-member-hint"') && /\bdisabled\b/.test(button[1])));
+    assert.equal((first.body.match(/scope="row"/g) ?? []).length, 20);
+    assert.ok(first.body.includes('href="' + directory(gymA) + '?page=2"'));
+    assert.ok(!first.body.includes("Other gym fixture"));
+    const second = await admin.request(directory(gymA) + "?page=2");
+    assert.equal((second.body.match(/scope="row"/g) ?? []).length, 5);
+    assert.ok(second.body.includes("Member 23") && second.body.includes("Taylor Archive"));
+    assert.ok(!second.body.includes('aria-label="Next page"'));
+    assert.ok((await admin.request(directory(gymA) + "?page=99")).body.includes("No members on this page"));
+    assert.ok((await admin.request(directory(gymA) + "?page=0")).body.includes('href="' + directory(gymA) + '?page=2"'));
+  });
+
+  await t.test("searches two fields literally, filters statuses, and keeps filters across pages", async () => {
+    const admin = await signInTenant("directory-admin");
+    const path = directory(gymA);
+    const byNumber = await admin.request(path + "?q=dir-23");
+    assert.equal(auth.directoryRequests.at(-1)?.or, '(full_name.imatch."dir-23",member_number.imatch."dir-23")');
+    assert.ok(byNumber.body.includes("Member 23") && !byNumber.body.includes("Member 22"),
+      "Member-number search should show only its matching row. Empty: " + byNumber.body.includes("No matching members")
+      + "; error: " + byNumber.body.includes("Members could not be loaded"));
+    const punctuation = await admin.request(path + "?" + new URLSearchParams({ q: '"quoted, (qa)* \\' }));
+    assert.ok(punctuation.body.includes("DIR-QUOTE") && !punctuation.body.includes("DIR-23"));
+    const nonMatch = await admin.request(path + "?" + new URLSearchParams({ q: 'x"),status.eq.active,(' }));
+    assert.ok(nonMatch.body.includes("No matching members"));
+    const filtered = await admin.request(path + "?q=Member&status=active");
+    assert.ok(decodeAttribute(filtered.body).includes('href="' + path + '?q=Member&status=active&page=2"'));
+    const archived = await admin.request(path + "?status=archived");
+    assert.ok(archived.body.includes("Taylor Archive") && !archived.body.includes("Member 23"));
+    const empty = await signInTenant("directory-empty");
+    assert.ok((await empty.request(directory(emptyGym))).body.includes("No members yet"));
+  });
+
+  await t.test("fails closed for missing grants, an upstream error, and unauthorized directory requests", async () => {
+    const unavailable = await signInTenant("directory-grant-missing");
+    const pending = await unavailable.request(directory(gymA));
+    assert.ok(pending.body.includes("Directory data access is pending") && !pending.body.includes("private members grant detail"));
+    const outage = await signInTenant("directory-error");
+    const failed = await outage.request(directory(gymA));
+    assert.ok(failed.body.includes("Members could not be loaded") && !failed.body.includes("private members provider detail"));
+
+    const before = auth.counts.members;
+    assertRedirect(await browser(origin).request(directory(gymA)), "/login?status=session-required");
+    const anonymous = await signInTenant("anonymous-auth");
+    assertRedirect(await anonymous.request(directory(gymA)), "/login?status=session-required");
+    for (const [name, gym] of [
+      ["trainer", gymA], ["member", gymA], ["directory-revoked", gymA], ["suspended-admin", suspendedGym], ["other-admin", gymA],
+    ]) {
+      const visitor = await signInTenant(name);
+      const denied = await visitor.request(directory(gym) + "?role=gym_admin&page=2");
+      assertDenied(denied, gym);
+      assert.ok(!denied.body.includes("DIR-"));
+    }
+    assert.equal(auth.counts.members, before);
   });
 });

@@ -6,7 +6,7 @@ export const gymPortals = {
     segment: "admin",
     title: "Gym Admin",
     emptyTitle: "Gym management",
-    description: "Member management, attendance, and studio operations will appear here when available.",
+    description: "Attendance and other studio operations will appear here when available.",
   },
   trainer: {
     segment: "trainer",

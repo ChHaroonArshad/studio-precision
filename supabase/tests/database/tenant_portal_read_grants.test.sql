@@ -5,6 +5,9 @@ set local search_path = extensions, public, pg_catalog;
 
 select plan(38);
 
+-- Rehearse the portal-only grant state even after the directory migration.
+revoke select (gym_id, full_name, member_number, status) on table public.members from authenticated;
+
 -- Run after both production migrations. All fixture data rolls back.
 insert into auth.users (id, email) values
   ('c3000000-0000-4000-8000-000000000001', 'portal-admin@example.test'),
