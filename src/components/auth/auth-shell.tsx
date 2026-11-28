@@ -103,7 +103,7 @@ export function AuthShell({ children, mode }: AuthShellProps) {
             </Link>
             <span className="ml-auto hidden items-center gap-2 rounded-full border border-sage/25 bg-sage-soft/70 px-3 py-1.5 text-xs font-bold text-sage-deep sm:flex">
               <ShieldCheck aria-hidden="true" className="size-3.5" />
-              UI preview
+              {mode === "signup" ? "Onboarding preview" : "Private access"}
             </span>
           </header>
 
@@ -112,8 +112,8 @@ export function AuthShell({ children, mode }: AuthShellProps) {
           </div>
 
           <footer className="flex flex-col gap-1 border-t border-border/70 px-5 py-4 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-8 lg:px-10 xl:px-14">
-            <span>Private interface preview</span>
-            <span>No live authentication is connected.</span>
+            <span>{mode === "signup" ? "Private onboarding preview" : "Studio Precision"}</span>
+            <Link className="rounded-sm font-semibold underline-offset-4 hover:underline" href="/">Dashboard preview</Link>
           </footer>
         </motion.section>
       </div>

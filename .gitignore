@@ -46,8 +46,14 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# environment values and the blank root template
 .env*
+!/.env.example
+
+# Supabase CLI local state and linked-project metadata
+/.supabase/
+/supabase/.branches/
+/supabase/.temp/
 
 # vercel
 .vercel
