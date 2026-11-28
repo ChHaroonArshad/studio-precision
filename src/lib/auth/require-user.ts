@@ -10,6 +10,7 @@ export type AuthenticatedUser = {
   kind: "authenticated";
   id: string;
   email: string | undefined;
+  firstName?: string;
   supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>;
 };
 
@@ -25,7 +26,12 @@ async function readAccountUser() {
       return { kind: "missing" } as const;
     }
 
-    return { kind: "authenticated", id: data.user.id, email: data.user.email, supabase } satisfies AuthenticatedUser;
+    const metadata = data.user.user_metadata;
+    const names: unknown[] = [metadata?.first_name, metadata?.full_name, metadata?.name];
+    const name = names.find((value): value is string => typeof value === "string" && Boolean(value.trim()));
+    // Display metadata is used for the greeting only.
+    const firstName = name ? Array.from(name.trim().split(/\s+/, 1)[0]).slice(0, 48).join("") : undefined;
+    return { kind: "authenticated", id: data.user.id, email: data.user.email, firstName, supabase } satisfies AuthenticatedUser;
   } catch {
     return { kind: "unavailable" } as const;
   }

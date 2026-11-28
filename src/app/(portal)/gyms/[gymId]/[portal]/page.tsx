@@ -3,15 +3,16 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { CalendarDays, ClipboardList, LockKeyhole, Settings2, UsersRound } from "lucide-react";
+import { Settings2, UsersRound } from "lucide-react";
 
-import { AuthLoading } from "@/components/auth/auth-loading";
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
 import { PortalShell } from "@/components/portal/portal-shell";
+import { RoleDashboardLoading } from "@/components/role-dashboard/dashboard-shell";
+import { RoleDashboard } from "@/components/role-dashboard/role-dashboard";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
-import { gymPortals, roleForPortal, type GymRole } from "@/config/portals";
+import { gymPortals, roleForPortal } from "@/config/portals";
 import { requireGymRole } from "@/lib/auth/gym-access";
 import { membersDirectoryHref } from "@/lib/members/directory-filters";
 
@@ -20,8 +21,6 @@ export const metadata: Metadata = { title: "Studio workspace", robots: { index: 
 type PortalProps = {
   params: Promise<{ gymId: string; portal: string }>;
 };
-
-const roleIcons = { gym_admin: Settings2, trainer: CalendarDays, member: ClipboardList } satisfies Record<GymRole, typeof Settings2>;
 
 async function PortalContent({ params }: PortalProps) {
   await connection();
@@ -34,8 +33,11 @@ async function PortalContent({ params }: PortalProps) {
     return <PortalAccessMessage unavailable={access.kind === "unavailable"} />;
   }
 
-  const copy = gymPortals[access.membership.role];
-  const Icon = roleIcons[access.membership.role];
+  if (role === "trainer" || role === "member") {
+    return <RoleDashboard firstName={access.firstName} role={role} scope={access.membership.gymName} />;
+  }
+
+  const copy = gymPortals.gym_admin;
   return (
     <PortalShell>
       <section aria-labelledby="role-heading" className="mt-6">
@@ -44,21 +46,19 @@ async function PortalContent({ params }: PortalProps) {
             <p className="type-label break-words text-sage-deep">{access.membership.gymName}</p>
             <h1 className="mt-2 type-section-title text-foreground" id="role-heading">{copy.title}</h1>
           </div>
-          {role === "gym_admin" ? (
-            <Button asChild variant="secondary">
-              <Link href={membersDirectoryHref(access.membership.gymId)} prefetch={false}>
-                <UsersRound aria-hidden="true" />
-                Members directory
-              </Link>
-            </Button>
-          ) : null}
+          <Button asChild variant="secondary">
+            <Link href={membersDirectoryHref(access.membership.gymId)} prefetch={false}>
+              <UsersRound aria-hidden="true" />
+              Members directory
+            </Link>
+          </Button>
         </div>
         <Card className="mt-6">
           <CardContent>
             <EmptyState
               className="rounded-md"
               description={copy.description}
-              icon={<Icon aria-hidden="true" className="size-5" />}
+              icon={<Settings2 aria-hidden="true" className="size-5" />}
               title={copy.emptyTitle}
             />
           </CardContent>
@@ -70,12 +70,7 @@ async function PortalContent({ params }: PortalProps) {
 
 export default function GymPortalPage(props: PortalProps) {
   return (
-    <Suspense fallback={
-      <main className="mx-auto flex max-w-5xl items-center gap-2 px-5 py-8 sm:px-8">
-        <LockKeyhole aria-hidden="true" className="size-4 text-sage-deep" />
-        <AuthLoading />
-      </main>
-    }>
+    <Suspense fallback={<RoleDashboardLoading />}>
       <PortalContent {...props} />
     </Suspense>
   );

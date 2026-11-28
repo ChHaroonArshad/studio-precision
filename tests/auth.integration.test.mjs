@@ -64,7 +64,7 @@ async function fakeAuth() {
   const refreshTokens = new Map();
   const challenges = new Map();
   const counts = { login: 0, refresh: 0, update: 0, logout: 0, membership: 0, members: 0,
-    memberInserts: 0, memberProfiles: 0, memberUpdates: 0 };
+    memberInserts: 0, memberProfiles: 0, memberUpdates: 0, authRequests: 0, dataRequests: 0 };
   const directoryRows = structuredClone(initialDirectoryRows);
   const tenantFixtures = new Map();
   function tenant(name, memberships, metadata = {}, isAnonymous = false) {
@@ -73,8 +73,8 @@ async function fakeAuth() {
       ({ gym_id: gym.id, user_id: id, role, status, gyms: gym })) });
   }
   tenant("gym-admin", [[gymA, "gym_admin"]]);
-  tenant("trainer", [[gymA, "trainer"]], { role: "gym_admin" });
-  tenant("member", [[gymA, "member"]]);
+  tenant("trainer", [[gymA, "trainer"]], { role: "gym_admin", full_name: "Jordan Ellis" });
+  tenant("member", [[gymA, "member"]], { first_name: "Riley" });
   tenant("other-admin", [[gymB, "gym_admin"]]);
   tenant("revoked-member", [[gymA, "member", "revoked"]]);
   tenant("suspended-admin", [[suspendedGym, "gym_admin"]]);
@@ -132,6 +132,8 @@ async function fakeAuth() {
 
   const server = createServer(async (request, response) => {
     const uri = new URL(request.url, origin);
+    if (uri.pathname.startsWith("/auth/v1/")) counts.authRequests++;
+    if (uri.pathname.startsWith("/rest/v1/")) counts.dataRequests++;
     const send = (status, body) => {
       response.writeHead(status, { "Content-Type": "application/json", "X-Supabase-Api-Version": "2024-01-01" });
       response.end(JSON.stringify(body));
@@ -335,7 +337,7 @@ function browser(origin) {
       const headers = { Cookie: [...cookies].map(([name, value]) => name + "=" + value).join("; ") };
       if (form) headers.Origin = origin;
       const response = await fetch(new URL(path, origin), { method: form ? "POST" : "GET", headers,
-        body: form, redirect: "manual", signal: AbortSignal.timeout(45000) });
+        body: form, redirect: "manual", signal: AbortSignal.timeout(90000) });
       for (const cookie of response.headers.getSetCookie()) {
         const pair = cookie.slice(0, cookie.indexOf(";"));
         const separator = pair.indexOf("=");
@@ -375,7 +377,7 @@ function assertRedirect(result, path) {
     "Expected a server-rendered redirect to " + path);
 }
 
-test("Studio Precision authentication and authorization through Next.js and Supabase SSR", { timeout: 420000 }, async (t) => {
+test("Studio Precision authentication and authorization through Next.js and Supabase SSR", { timeout: 600000 }, async (t) => {
   const auth = await fakeAuth();
   t.after(() => auth.server.close());
   const portProbe = createServer();
@@ -399,8 +401,21 @@ test("Studio Precision authentication and authorization through Next.js and Supa
       await rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
-  await Promise.all(["src", "public", "package.json", "package-lock.json", "tsconfig.json", "next.config.ts"].map((file) =>
+  await Promise.all(["src", "public", "package.json", "package-lock.json", "tsconfig.json"].map((file) =>
     cp(join(project, file), join(workspace, file), { recursive: true })));
+  await cp(join(project, "next.config.ts"), join(workspace, "project-next-config.ts"));
+  // Each run starts from an empty workspace, so a persistent compilation cache cannot be reused.
+  await writeFile(join(workspace, "next.config.ts"), `
+    import config from "./project-next-config";
+    export default {
+      ...config,
+      webpack(webpackConfig, context) {
+        const configured = config.webpack?.(webpackConfig, context) ?? webpackConfig;
+        configured.cache = { type: "memory" };
+        return configured;
+      },
+    };
+  `);
   await symlink(join(project, "node_modules"), nodeModules, process.platform === "win32" ? "junction" : "dir");
   linked = true;
   const fonts = join(workspace, "auth-test-fonts.cjs");
@@ -559,10 +574,10 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assert.ok(!result.body.includes('id="role-heading"'));
   }
 
-  function assertPortal(result, gym, role) {
+  function assertPortal(result, gym, role, heading = role) {
     assert.equal(result.status, 200);
     assert.ok(result.body.includes(gym.name));
-    assert.ok(result.body.includes('id="role-heading">' + role + "</h1>"));
+    assert.ok(result.body.includes('id="role-heading">' + heading + "</h1>"));
     assert.ok(result.body.includes(">Sign out</button>"));
   }
 
@@ -593,12 +608,52 @@ test("Studio Precision authentication and authorization through Next.js and Supa
 
   await t.test("prevents role switching regardless of user metadata and enables each assigned portal", async () => {
     const trainer = await signInTenant("trainer");
-    assertPortal(await trainer.request(portal(gymA, "trainer")), gymA, "Trainer");
+    const requestsBefore = auth.counts.dataRequests;
+    const membershipsBefore = auth.counts.membership;
+    const trainerPage = await trainer.request(portal(gymA, "trainer"));
+    assertPortal(trainerPage, gymA, "Trainer", "Good to see you, Jordan");
+    assert.match(trainerPage.body, /Upcoming training sessions/);
+    assert.match(trainerPage.body, /Data pending/);
+    assert.doesNotMatch(trainerPage.body, /Strength fundamentals|Preview data/);
     assertDenied(await trainer.request(portal(gymA, "admin") + "?role=gym_admin"), gymA);
+    assertDenied(await trainer.request(portal(gymA, "member")), gymA);
 
     const member = await signInTenant("member");
-    assertPortal(await member.request(portal(gymA, "member")), gymA, "Member");
+    const memberPage = await member.request(portal(gymA, "member"));
+    assertPortal(memberPage, gymA, "Member", "Welcome back, Riley");
+    assert.match(memberPage.body, /Membership overview/);
+    assert.match(memberPage.body, /Data pending/);
+    assert.doesNotMatch(memberPage.body, /Monthly studio and group training plan|Preview data/);
     assertDenied(await member.request(portal(gymA, "trainer")), gymA);
+    assertDenied(await member.request(portal(gymB, "member")), gymB);
+    assert.equal(auth.counts.dataRequests - requestsBefore, auth.counts.membership - membershipsBefore);
+  });
+
+  await t.test("serves development role previews with synthetic data and zero Supabase requests", async () => {
+    const guest = browser(origin);
+    const before = { auth: auth.counts.authRequests, data: auth.counts.dataRequests };
+    for (const [role, heading, scenario] of [
+      ["trainer", "Good to see you, Avery", "Strength fundamentals"],
+      ["member", "Welcome back, Maya", "Studio Access"],
+      ["super-admin", "Platform overview", "Meridian Fieldhouse"],
+    ]) {
+      const page = await guest.request("/preview/" + role);
+      assert.equal(page.status, 200);
+      assert.ok(page.body.includes('id="role-heading">' + heading + "</h1>"));
+      assert.ok(page.body.includes("Synthetic examples for UI review"));
+      assert.ok(page.body.includes(scenario));
+      assert.ok(!page.body.includes(gymA.name) && !page.body.includes(gymB.name));
+    }
+    const platformPath = await guest.request("/super-admin");
+    assert.equal(platformPath.status, 404);
+    const invalidPreview = await guest.request("/preview/gym-admin");
+    assert.doesNotMatch(invalidPreview.body, /Synthetic examples for UI review/);
+    assert.match(invalidPreview.body, /404|NEXT_HTTP_ERROR_FALLBACK/);
+    assert.equal(auth.counts.authRequests, before.auth);
+    assert.equal(auth.counts.dataRequests, before.data);
+    for (const role of ["trainer", "member"]) {
+      assertRedirect(await guest.request(portal(gymA, role)), "/login?status=session-required");
+    }
   });
 
   await t.test("requires an explicit gym choice and checks each gym's role", async () => {
@@ -609,7 +664,7 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assert.ok(chooser.body.includes('href="' + portal(gymA, "admin") + '"'));
     assert.ok(chooser.body.includes('href="' + portal(gymB, "trainer") + '"'));
     assertPortal(await multiple.request(portal(gymA, "admin")), gymA, "Gym Admin");
-    assertPortal(await multiple.request(portal(gymB, "trainer")), gymB, "Trainer");
+    assertPortal(await multiple.request(portal(gymB, "trainer")), gymB, "Trainer", "Welcome back");
     assertDenied(await multiple.request(portal(gymB, "admin")), gymB);
   });
 
