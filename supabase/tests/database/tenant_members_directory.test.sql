@@ -5,6 +5,9 @@ set local search_path = extensions, public, pg_catalog;
 
 select plan(31);
 
+-- Rehearse the read-only directory before member creation is enabled.
+revoke insert (gym_id, member_number, full_name) on table public.members from authenticated;
+
 -- Fixtures are synthetic and roll back. Run after the directory grant migration.
 insert into auth.users (id, email) values
   ('e4000000-0000-4000-8000-000000000001', 'directory-admin-a@example.test'),

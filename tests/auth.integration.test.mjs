@@ -21,7 +21,7 @@ const gymA = { id: "8ff94605-e24a-4331-aa01-028ec16f6650", name: "Aster Studio",
 const gymB = { id: "c357451d-846d-455d-91f0-5bc312b86ef8", name: "Birch Studio", status: "active" };
 const suspendedGym = { id: "0e6d819e-070f-4dc6-9f29-1a1350a9304d", name: "Closed Studio", status: "suspended" };
 const emptyGym = { id: "6d313849-840f-4c57-b71d-74a1c3fe8550", name: "Empty Studio", status: "active" };
-const directoryRows = [
+const initialDirectoryRows = [
   ...Array.from({ length: 23 }, (_, index) => {
     const suffix = String(index + 1).padStart(2, "0");
     return { gym_id: gymA.id, full_name: "Member " + suffix, member_number: "DIR-" + suffix, status: "active" };
@@ -53,7 +53,8 @@ async function fakeAuth() {
   const accessTokens = new Map();
   const refreshTokens = new Map();
   const challenges = new Map();
-  const counts = { login: 0, refresh: 0, update: 0, logout: 0, membership: 0, members: 0 };
+  const counts = { login: 0, refresh: 0, update: 0, logout: 0, membership: 0, members: 0, memberInserts: 0 };
+  const directoryRows = structuredClone(initialDirectoryRows);
   const tenantFixtures = new Map();
   function tenant(name, memberships, metadata = {}, isAnonymous = false) {
     const id = randomUUID();
@@ -76,8 +77,12 @@ async function fakeAuth() {
   tenant("directory-grant-missing", [[gymA, "gym_admin"]]);
   tenant("directory-error", [[gymA, "gym_admin"]]);
   tenant("directory-revoked", [[gymA, "gym_admin", "revoked"]]);
+  tenant("directory-write-pending", [[gymA, "gym_admin"]]);
+  tenant("directory-write-revocable", [[gymA, "gym_admin"]]);
+  tenant("directory-write-suspendable", [[gymA, "gym_admin"]]);
   let password = fixturePassword;
   const directoryRequests = [];
+  const memberPayloads = [];
   let recoveryLink;
   let origin;
 
@@ -199,6 +204,29 @@ async function fakeAuth() {
         && (!target || target === "eq." + row.gym_id)));
     }
 
+    if (uri.pathname === "/rest/v1/members" && request.method === "POST") {
+      counts.memberInserts++;
+      memberPayloads.push(body);
+      const fixture = tenantFixtures.get(auth?.user.email);
+      if (!fixture?.rows.some((row) => row.gym_id === body.gym_id && row.role === "gym_admin"
+        && row.status === "active" && row.gyms.status === "active")) return fail(403, "42501");
+      if (uri.searchParams.has("select") || request.headers.prefer?.includes("return=representation")) {
+        return send(403, { code: "42501", message: "PostgREST's write representation requires the primary key" });
+      }
+      if (!request.headers.prefer?.includes("missing=default")
+        || Object.keys(body).sort().join(",") !== "full_name,gym_id,member_number") return fail(400, "unexpected_insert_fields");
+      if (auth.user.email === tenantEmail("directory-write-pending")) {
+        return send(403, { code: "42501", message: "private fixture write-grant detail" });
+      }
+      if (directoryRows.some((row) => row.gym_id === body.gym_id && row.member_number === body.member_number)) {
+        return send(409, { code: "23505", message: "private fixture constraint detail" });
+      }
+      const { full_name, member_number, gym_id } = body;
+      directoryRows.push({ full_name, member_number, gym_id, status: "active" });
+      response.writeHead(201);
+      return response.end();
+    }
+
     if (uri.pathname === "/rest/v1/members" && request.method === "GET") {
       counts.members++;
       const params = uri.searchParams;
@@ -234,8 +262,12 @@ async function fakeAuth() {
     fail(404, "unexpected_test_endpoint");
   });
   origin = "http://127.0.0.1:" + await listen(server);
-  return { server, origin, counts, directoryRequests, get recoveryLink() { return recoveryLink; },
-    revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; } };
+  return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, get recoveryLink() { return recoveryLink; },
+    revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; },
+    suspend(name) {
+      const membership = tenantFixtures.get(tenantEmail(name)).rows[0];
+      membership.gyms = { ...membership.gyms, status: "suspended" };
+    } };
 }
 
 function browser(origin) {
@@ -285,7 +317,7 @@ function assertRedirect(result, path) {
     "Expected a server-rendered redirect to " + path);
 }
 
-test("Studio Precision authentication and authorization through Next.js and Supabase SSR", { timeout: 300000 }, async (t) => {
+test("Studio Precision authentication and authorization through Next.js and Supabase SSR", { timeout: 360000 }, async (t) => {
   const auth = await fakeAuth();
   t.after(() => auth.server.close());
   const portProbe = createServer();
@@ -338,12 +370,12 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     if (app.exitCode !== null || attempt === 120) assert.fail(appLog || "Next.js did not start");
     let response;
     try {
-      response = await fetch(origin + "/login", { signal: AbortSignal.timeout(5000) });
+      response = await fetch(origin + "/login", { signal: AbortSignal.timeout(15000) });
+      await response.text();
     } catch {
       await delay(250);
       continue;
     }
-    await response.text();
     assert.equal(response.status, 200, appLog);
     break;
   }
@@ -561,9 +593,7 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assert.ok(first.body.includes("Members directory"));
     assert.ok(first.body.includes('for="member-search"') && first.body.includes('for="member-status"'));
     assert.ok(first.body.includes('role="region"') && first.body.includes('aria-label="Members table"'));
-    assert.ok(first.body.includes('aria-describedby="add-member-hint"'));
-    assert.ok([...first.body.matchAll(/<button\b([^>]*)>/g)].some((button) =>
-      button[1].includes('aria-describedby="add-member-hint"') && /\bdisabled\b/.test(button[1])));
+    assert.ok(first.body.includes('href="' + directory(gymA) + '?add=1#add-member"'));
     assert.equal((first.body.match(/scope="row"/g) ?? []).length, 20);
     assert.ok(first.body.includes('href="' + directory(gymA) + '?page=2"'));
     assert.ok(!first.body.includes("Other gym fixture"));
@@ -616,5 +646,97 @@ test("Studio Precision authentication and authorization through Next.js and Supa
       assert.ok(!denied.body.includes("DIR-"));
     }
     assert.equal(auth.counts.members, before);
+  });
+
+  await t.test("validates required fields and length before sending a write", async () => {
+    const admin = await signInTenant("directory-admin");
+    const path = directory(gymA) + "?add=1";
+    const page = await admin.request(path);
+    assert.match(page.body, /<label[^>]+for="fullName">Full name<\/label>/);
+    assert.match(page.body, /<label[^>]+for="memberNumber">Member number<\/label>/);
+    const before = auth.counts.memberInserts;
+    const required = await admin.request(path, formData(page, { fullName: "   ", memberNumber: "" }));
+    assert.match(required.body, /Enter the full name\./);
+    assert.match(required.body, /Enter the member number\./);
+    assert.ok(/aria-describedby="fullName-error" aria-invalid="true"/.test(required.body), "The visible input must point to its error");
+    const long = await admin.request(path, formData(page, { fullName: "A".repeat(201), memberNumber: "7".repeat(61) }));
+    assert.match(long.body, /Use 200 characters or fewer\./);
+    assert.match(long.body, /Use 60 characters or fewer\./);
+    assert.equal(auth.counts.memberInserts, before);
+  });
+
+  await t.test("creates a normalized walk-in, refreshes the directory, and rejects duplicates without changing existing rows", async () => {
+    const admin = await signInTenant("directory-admin");
+    const path = directory(gymA);
+    const filters = "?q=existing&status=archived&page=2";
+    const filtered = await admin.request(path + filters);
+    assert.ok(decodeAttribute(filtered.body).includes('href="' + path + filters + '&add=1#add-member"'));
+    const addPath = path + filters + "&add=1";
+    const page = await admin.request(addPath);
+    assert.ok(decodeAttribute(page.body).includes('href="' + path + filters + '">Cancel'));
+    const snapshot = structuredClone(auth.directoryRows);
+    const before = auth.counts.memberInserts;
+    const fields = { fullName: "  Dana Walk-in  ", memberNumber: "  WALK-001  " };
+    const created = await admin.request(addPath, formData(page, fields));
+    assert.match(created.body, /Member added/);
+    assert.match(created.body, /Dana Walk-in/);
+    assert.match(created.body, /WALK-001/);
+    assert.ok(decodeAttribute(created.body).includes('href="' + path + filters + '">Done'));
+    assert.equal(auth.counts.memberInserts, before + 1);
+    assert.deepEqual(auth.memberPayloads.at(-1), { gym_id: gymA.id, full_name: "Dana Walk-in", member_number: "WALK-001" });
+    const found = await admin.request(path + "?q=WALK-001&status=active");
+    assert.match(found.body, /Dana Walk-in/);
+    assert.equal((found.body.match(/scope="row"/g) ?? []).length, 1);
+
+    const duplicate = await admin.request(addPath, formData(page, { ...fields, fullName: "Overwrite attempt" }));
+    assert.match(duplicate.body, /This member number already exists in this gym\./);
+    assert.ok(/aria-describedby="memberNumber-error" aria-invalid="true"/.test(duplicate.body), "The visible member number must point to its error");
+    assert.doesNotMatch(duplicate.body, /private fixture constraint detail/);
+    assert.deepEqual(auth.directoryRows.slice(0, snapshot.length), snapshot);
+    assert.equal(auth.directoryRows.length, snapshot.length + 1);
+    assert.equal(auth.directoryRows.at(-1).full_name, "Dana Walk-in");
+  });
+
+  await t.test("does not write on tampered, signed-out, wrong-role, cross-gym, revoked, or suspended submissions", async () => {
+    const path = directory(gymA) + "?add=1";
+    const admin = await signInTenant("directory-admin");
+    const page = await admin.request(path);
+    const fields = { fullName: "Unauthorized fixture", memberNumber: "DENIED-1" };
+    const before = auth.counts.memberInserts;
+    const injected = formData(page, fields);
+    injected.append("gym_id", gymB.id);
+    injected.append("user_id", userId);
+    injected.append("status", "archived");
+    const tampered = await admin.request(path, injected);
+    assert.match(tampered.body, /This submission contains unsupported fields/);
+
+    assertRedirect(await browser(origin).request(path, formData(page, fields)), "/login?status=session-required");
+    for (const name of ["trainer", "member", "other-admin"]) {
+      const visitor = await signInTenant(name);
+      const directPage = await visitor.request(path);
+      assert.doesNotMatch(directPage.body, /name="fullName"/);
+      const denied = await visitor.request(path, formData(page, fields));
+      assert.match(denied.body, /Workspace access denied|Gym Admin access is required/);
+    }
+
+    for (const [name, loseAccess] of [["directory-write-revocable", auth.revoke], ["directory-write-suspendable", auth.suspend]]) {
+      const visitor = await signInTenant(name);
+      const openForm = await visitor.request(path);
+      loseAccess(name);
+      const denied = await visitor.request(path, formData(openForm, fields));
+      assert.match(denied.body, /Workspace access denied|Gym Admin access is required/);
+    }
+    assert.equal(auth.counts.memberInserts, before);
+  });
+
+  await t.test("reports pending write permissions without claiming that the member was added", async () => {
+    const admin = await signInTenant("directory-write-pending");
+    const path = directory(gymA) + "?add=1";
+    const page = await admin.request(path);
+    const before = auth.directoryRows.length;
+    const blocked = await admin.request(path, formData(page, { fullName: "Pending fixture", memberNumber: "PENDING-1" }));
+    assert.ok(/<p[^>]+data-form-error[^>]*>[^<]*Write permissions may still be pending/.test(blocked.body), "The pending message must be shown in the form");
+    assert.doesNotMatch(blocked.body, /Member added|private fixture write-grant detail/);
+    assert.equal(auth.directoryRows.length, before);
   });
 });

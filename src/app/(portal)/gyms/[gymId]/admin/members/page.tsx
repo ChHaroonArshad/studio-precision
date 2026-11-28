@@ -4,6 +4,7 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
 
+import { AddMemberForm } from "@/components/members/add-member-form";
 import { DirectoryFiltersForm, DirectoryPagination } from "@/components/members/directory-controls";
 import { MembersTable } from "@/components/members/members-table";
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
@@ -21,6 +22,7 @@ import {
   parseDirectoryFilters,
   type DirectorySearchParams,
 } from "@/lib/members/directory-filters";
+import { addMember } from "./actions";
 
 export const metadata: Metadata = { title: "Members directory", robots: { index: false } };
 
@@ -52,6 +54,9 @@ async function DirectoryContent({ params, searchParams }: Props) {
   }
 
   const gym = result.membership;
+  const directoryHref = membersDirectoryHref(gym.gymId, filters);
+  const addHref = directoryHref + (directoryHref.includes("?") ? "&" : "?") + "add=1";
+  const adding = query.add === "1";
   const filtered = Boolean(filters.search || filters.status !== "all");
   const pageStart = (filters.page - 1) * membersPageSize + 1;
   const firstPage = membersDirectoryHref(gym.gymId, { ...filters, page: 1 });
@@ -64,11 +69,16 @@ async function DirectoryContent({ params, searchParams }: Props) {
             <p className="type-label break-words text-sage-deep">{gym.gymName}</p>
             <h1 className="mt-2 type-section-title text-foreground">Members directory</h1>
           </div>
-          <div>
-            <Button aria-describedby="add-member-hint" disabled type="button"><Plus aria-hidden="true" />Add member</Button>
-            <p className="mt-1 text-xs text-muted-foreground" id="add-member-hint">Member creation is coming later.</p>
-          </div>
+          {!adding ? (
+            <Button asChild><Link href={addHref + "#add-member"} prefetch={false}><Plus aria-hidden="true" />Add member</Link></Button>
+          ) : null}
         </header>
+        {adding ? (
+          <Card className="mt-6 scroll-mt-4 p-4 sm:p-6" id="add-member" tabIndex={-1}>
+            <AddMemberForm action={addMember.bind(null, gym.gymId)} directoryHref={directoryHref}
+              gymId={gym.gymId} key={addHref} permalink={addHref} />
+          </Card>
+        ) : null}
         <Card className="mt-6">
           <div className="p-4 sm:p-6">
             <DirectoryFiltersForm filters={filters} gymId={gym.gymId} />

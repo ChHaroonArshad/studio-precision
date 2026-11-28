@@ -106,6 +106,7 @@ select ok(not exists (
 revoke select (gym_id, user_id, role, status) on table public.gym_members from authenticated;
 revoke select (id, name, status) on table public.gyms from authenticated;
 revoke select (gym_id, full_name, member_number, status) on table public.members from authenticated;
+revoke insert (gym_id, member_number, full_name) on table public.members from authenticated;
 
 select ok(not exists (
   select 1 from (values ('authenticated'), ('anon')) as roles(name)
