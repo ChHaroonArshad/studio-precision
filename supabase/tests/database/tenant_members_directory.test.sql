@@ -7,6 +7,7 @@ select plan(31);
 
 -- Rehearse the read-only directory before member creation is enabled.
 revoke insert (gym_id, member_number, full_name) on table public.members from authenticated;
+revoke select (id, created_at, updated_at), update (full_name) on table public.members from authenticated;
 
 -- Fixtures are synthetic and roll back. Run after the directory grant migration.
 insert into auth.users (id, email) values

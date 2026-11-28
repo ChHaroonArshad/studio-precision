@@ -5,6 +5,9 @@ set local search_path = extensions, public, pg_catalog;
 
 select plan(41);
 
+-- Rehearse the original insert-only mutation permissions before the profile grant.
+revoke select (id, created_at, updated_at), update (full_name) on table public.members from authenticated;
+
 -- Use ordinary database roles against synthetic fixtures. All data rolls back.
 insert into auth.users (id, email) values
   ('e5000000-0000-4000-8000-000000000001', 'walk-in-admin-a@example.test'),

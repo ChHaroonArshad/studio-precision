@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { requireGymRole } from "@/lib/auth/gym-access";
 import { membersDirectoryHref } from "@/lib/members/directory-filters";
+import { memberNameSchema, memberNumberSchema, readMemberText } from "@/lib/members/validation";
 
 type MemberFields = { fullName: string; memberNumber: string };
 type CreatedMember = { full_name: string; member_number: string };
@@ -15,21 +16,10 @@ export type AddMemberState =
   | ({ status: "error" } & FormErrorDetails)
   | { status: "success"; member: CreatedMember };
 
-function memberText(label: string, limit: number) {
-  return z.string({ error: `Enter the ${label}.` }).trim().min(1, `Enter the ${label}.`)
-    .refine((value) => Array.from(value).length <= limit, `Use ${limit} characters or fewer.`)
-    .refine((value) => value.isWellFormed() && !value.includes("\0"), "Remove invalid characters.");
-}
-
 const memberSchema = z.object({
-  fullName: memberText("full name", 200),
-  memberNumber: memberText("member number", 60),
+  fullName: memberNameSchema,
+  memberNumber: memberNumberSchema,
 });
-
-function readField(formData: FormData, name: keyof MemberFields) {
-  const entries = formData.getAll(name);
-  return entries.length === 1 && typeof entries[0] === "string" ? entries[0] : undefined;
-}
 
 function formError(details: FormErrorDetails): AddMemberState {
   // Next.js 16.4.6 needs a refresh to restore the render cookie context after a native form POST.
@@ -51,7 +41,7 @@ export async function addMember(gymId: string, _previous: AddMemberState, formDa
     return formError({ message: "This submission contains unsupported fields. Reopen Add member and try again." });
   }
 
-  const input = { fullName: readField(formData, "fullName"), memberNumber: readField(formData, "memberNumber") };
+  const input = { fullName: readMemberText(formData, "fullName"), memberNumber: readMemberText(formData, "memberNumber") };
   const parsed = memberSchema.safeParse(input);
   if (!parsed.success) {
     const { fieldErrors } = z.flattenError(parsed.error);

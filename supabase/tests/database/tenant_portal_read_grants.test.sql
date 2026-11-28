@@ -8,6 +8,7 @@ select plan(38);
 -- Rehearse the portal-only grant state after later member migrations.
 revoke select (gym_id, full_name, member_number, status) on table public.members from authenticated;
 revoke insert (gym_id, member_number, full_name) on table public.members from authenticated;
+revoke select (id, created_at, updated_at), update (full_name) on table public.members from authenticated;
 
 -- Run after both production migrations. All fixture data rolls back.
 insert into auth.users (id, email) values

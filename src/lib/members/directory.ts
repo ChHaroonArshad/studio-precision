@@ -4,7 +4,7 @@ import { requireGymRole } from "@/lib/auth/gym-access";
 
 import { membersPageSize, type DirectoryFilters, type MemberStatus } from "./directory-filters";
 
-type DirectoryMember = { full_name: string; member_number: string; status: MemberStatus };
+export type DirectoryMember = { id?: string; full_name: string; member_number: string; status: MemberStatus };
 
 function quotedSearchPattern(search: string) {
   // Treat input as literal PostgreSQL regex text, then quote it for PostgREST's OR grammar.
@@ -18,9 +18,9 @@ export async function readMembersDirectory(gymId: string, filters: DirectoryFilt
 
   const { membership, supabase } = access;
   const start = (filters.page - 1) * membersPageSize;
-  try {
+  function readPage(columns: string) {
     let query = supabase.from("members")
-      .select("full_name,member_number,status")
+      .select(columns)
       .eq("gym_id", membership.gymId);
     if (filters.status !== "all") query = query.eq("status", filters.status);
     if (filters.search) {
@@ -29,9 +29,17 @@ export async function readMembersDirectory(gymId: string, filters: DirectoryFilt
     }
 
     // Member numbers are unique per gym and break ties when names match.
-    const { data, error } = await query.order("full_name").order("member_number")
+    return query.order("full_name").order("member_number")
       .range(start, start + membersPageSize)
       .overrideTypes<DirectoryMember[], { merge: false }>();
+  }
+
+  try {
+    const fields = "full_name,member_number,status";
+    const withProfileIds = await readPage("id," + fields);
+    const profileAccessPending = withProfileIds.error?.code === "42501";
+    // Keep the existing directory usable while the profile column grant is pending.
+    const { data, error } = profileAccessPending ? await readPage(fields) : withProfileIds;
     if (error || !data) {
       return { kind: "load-failed", membership, grantMissing: error?.code === "42501" } as const;
     }
@@ -41,6 +49,7 @@ export async function readMembersDirectory(gymId: string, filters: DirectoryFilt
       membership,
       members: data.slice(0, membersPageSize),
       hasNext: data.length > membersPageSize,
+      profileAccessPending,
     } as const;
   } catch {
     return { kind: "load-failed", membership, grantMissing: false } as const;

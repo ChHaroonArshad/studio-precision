@@ -1,9 +1,14 @@
+import Link from "next/link";
+
 import { Badge } from "@/components/ui/badge";
-import type { MemberStatus } from "@/lib/members/directory-filters";
+import type { DirectoryMember } from "@/lib/members/directory";
+import { memberProfileHref, type DirectoryFilters } from "@/lib/members/directory-filters";
 
-type DirectoryRow = { full_name: string; member_number: string; status: MemberStatus };
-
-export function MembersTable({ members }: { members: readonly DirectoryRow[] }) {
+export function MembersTable({ gymId, members, filters }: {
+  gymId: string;
+  members: readonly DirectoryMember[];
+  filters: DirectoryFilters;
+}) {
   return (
     <div aria-label="Members table" className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage-deep" role="region" tabIndex={0}>
       <table className="w-full table-fixed text-left text-sm">
@@ -17,8 +22,13 @@ export function MembersTable({ members }: { members: readonly DirectoryRow[] }) 
         </thead>
         <tbody className="divide-y divide-border">
           {members.map((member) => (
-            <tr className="motion-control transition-colors hover:bg-sage-soft/35" key={member.member_number}>
-              <th className="px-3 py-4 text-left font-semibold text-foreground [overflow-wrap:anywhere] sm:px-6" scope="row">{member.full_name}</th>
+            <tr className="motion-control transition-colors hover:bg-sage-soft/35" key={member.id ?? member.member_number}>
+              <th className="px-3 py-4 text-left font-semibold text-foreground [overflow-wrap:anywhere] sm:px-6" scope="row">
+                {member.id ? (
+                  <Link className="rounded-sm text-sage-deep underline decoration-sage/60 underline-offset-4 hover:decoration-current"
+                    href={memberProfileHref(gymId, member.id, filters)} prefetch={false}>{member.full_name}</Link>
+                ) : member.full_name}
+              </th>
               <td className="px-3 py-4 font-medium tabular-nums text-muted-foreground [overflow-wrap:anywhere] sm:px-6">{member.member_number}</td>
               <td className="px-2 py-4 sm:px-6">
                 <Badge variant={member.status === "active" ? "sage" : "neutral"}>

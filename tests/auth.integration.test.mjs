@@ -21,6 +21,8 @@ const gymA = { id: "8ff94605-e24a-4331-aa01-028ec16f6650", name: "Aster Studio",
 const gymB = { id: "c357451d-846d-455d-91f0-5bc312b86ef8", name: "Birch Studio", status: "active" };
 const suspendedGym = { id: "0e6d819e-070f-4dc6-9f29-1a1350a9304d", name: "Closed Studio", status: "suspended" };
 const emptyGym = { id: "6d313849-840f-4c57-b71d-74a1c3fe8550", name: "Empty Studio", status: "active" };
+const fixtureCreatedAt = "2026-11-14T12:00:00.000Z";
+const fixtureUpdatedAt = "2026-11-15T09:00:00.000Z";
 const initialDirectoryRows = [
   ...Array.from({ length: 23 }, (_, index) => {
     const suffix = String(index + 1).padStart(2, "0");
@@ -29,7 +31,11 @@ const initialDirectoryRows = [
   { gym_id: gymA.id, full_name: '"Quoted, (QA)* \\ Member', member_number: "DIR-QUOTE", status: "active" },
   { gym_id: gymA.id, full_name: "Taylor Archive", member_number: "DIR-ARCHIVE", status: "archived" },
   { gym_id: gymB.id, full_name: "Other gym fixture", member_number: "DIR-B", status: "active" },
-];
+].map((row, index) => ({ ...row, id: "e6300000-0000-4000-8000-" + String(index + 1).padStart(12, "0"),
+  created_at: fixtureCreatedAt, updated_at: fixtureUpdatedAt }));
+const activeMember = initialDirectoryRows[0];
+const archivedMember = initialDirectoryRows.find((row) => row.status === "archived");
+const foreignMember = initialDirectoryRows.find((row) => row.gym_id === gymB.id);
 
 function tenantEmail(name) {
   return name + "@example.test";
@@ -43,6 +49,10 @@ function directory(gym) {
   return portal(gym, "admin") + "/members";
 }
 
+function profile(gym, member) {
+  return directory(gym) + "/" + member.id;
+}
+
 async function listen(server) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -53,7 +63,8 @@ async function fakeAuth() {
   const accessTokens = new Map();
   const refreshTokens = new Map();
   const challenges = new Map();
-  const counts = { login: 0, refresh: 0, update: 0, logout: 0, membership: 0, members: 0, memberInserts: 0 };
+  const counts = { login: 0, refresh: 0, update: 0, logout: 0, membership: 0, members: 0,
+    memberInserts: 0, memberProfiles: 0, memberUpdates: 0 };
   const directoryRows = structuredClone(initialDirectoryRows);
   const tenantFixtures = new Map();
   function tenant(name, memberships, metadata = {}, isAnonymous = false) {
@@ -80,11 +91,22 @@ async function fakeAuth() {
   tenant("directory-write-pending", [[gymA, "gym_admin"]]);
   tenant("directory-write-revocable", [[gymA, "gym_admin"]]);
   tenant("directory-write-suspendable", [[gymA, "gym_admin"]]);
+  tenant("profile-read-pending", [[gymA, "gym_admin"]]);
+  tenant("profile-write-pending", [[gymA, "gym_admin"]]);
+  tenant("profile-edit-race", [[gymA, "gym_admin"]]);
+  tenant("profile-revocable", [[gymA, "gym_admin"]]);
+  tenant("profile-suspendable", [[gymA, "gym_admin"]]);
   let password = fixturePassword;
   const directoryRequests = [];
   const memberPayloads = [];
+  const memberUpdateRequests = [];
   let recoveryLink;
   let origin;
+
+  function managesGym(auth, gymId) {
+    return tenantFixtures.get(auth?.user.email)?.rows.some((row) => row.gym_id === gymId && row.role === "gym_admin"
+      && row.status === "active" && row.gyms.status === "active");
+  }
 
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
 
@@ -207,9 +229,7 @@ async function fakeAuth() {
     if (uri.pathname === "/rest/v1/members" && request.method === "POST") {
       counts.memberInserts++;
       memberPayloads.push(body);
-      const fixture = tenantFixtures.get(auth?.user.email);
-      if (!fixture?.rows.some((row) => row.gym_id === body.gym_id && row.role === "gym_admin"
-        && row.status === "active" && row.gyms.status === "active")) return fail(403, "42501");
+      if (!managesGym(auth, body.gym_id)) return fail(403, "42501");
       if (uri.searchParams.has("select") || request.headers.prefer?.includes("return=representation")) {
         return send(403, { code: "42501", message: "PostgREST's write representation requires the primary key" });
       }
@@ -222,19 +242,54 @@ async function fakeAuth() {
         return send(409, { code: "23505", message: "private fixture constraint detail" });
       }
       const { full_name, member_number, gym_id } = body;
-      directoryRows.push({ full_name, member_number, gym_id, status: "active" });
+      directoryRows.push({ id: randomUUID(), full_name, member_number, gym_id,
+        status: "active", created_at: fixtureCreatedAt, updated_at: fixtureUpdatedAt });
       response.writeHead(201);
       return response.end();
     }
 
-    if (uri.pathname === "/rest/v1/members" && request.method === "GET") {
-      counts.members++;
+    if (uri.pathname === "/rest/v1/members" && request.method === "PATCH") {
+      counts.memberUpdates++;
       const params = uri.searchParams;
-      directoryRequests.push(Object.fromEntries(params));
+      memberUpdateRequests.push({ params: Object.fromEntries(params), body });
       const gymId = params.get("gym_id")?.split("eq.")[1];
-      const fixture = tenantFixtures.get(auth?.user.email);
-      if (!auth || !fixture?.rows.some(row => row.gym_id === gymId && row.role === "gym_admin"
-        && row.status === "active" && row.gyms.status === "active")) return fail(403, "42501");
+      if (!managesGym(auth, gymId)) return fail(403, "42501");
+      if (auth.user.email === tenantEmail("profile-write-pending")) {
+        return send(403, { code: "42501", message: "private fixture profile write privilege" });
+      }
+      if (!request.headers.prefer?.includes("count=exact") || request.headers.prefer?.includes("return=representation")
+        || Object.keys(body).join(",") !== "full_name" || typeof body.full_name !== "string"
+        || [...params.keys()].sort().join(",") !== "gym_id,id,status,updated_at" || params.get("status") !== "eq.active") {
+        return fail(400, "unexpected_profile_update");
+      }
+      const member = directoryRows.find((row) => row.gym_id === gymId && params.get("id") === "eq." + row.id
+        && row.status === "active" && params.get("updated_at") === "eq." + row.updated_at);
+      if (!member || auth.user.email === tenantEmail("profile-edit-race")) {
+        response.writeHead(204, { "Content-Range": "*/0" });
+        return response.end();
+      }
+      member.full_name = body.full_name;
+      member.updated_at = "2026-11-28T08:00:00.000Z";
+      response.writeHead(204, { "Content-Range": "0-0/1" });
+      return response.end();
+    }
+
+    if (uri.pathname === "/rest/v1/members" && request.method === "GET") {
+      const params = uri.searchParams;
+      if (params.has("id")) counts.memberProfiles++;
+      else counts.members++;
+      const gymId = params.get("gym_id")?.split("eq.")[1];
+      if (!managesGym(auth, gymId)) return fail(403, "42501");
+      const projection = params.get("select");
+      if (auth.user.email === tenantEmail("profile-read-pending") && projection?.startsWith("id,")) {
+        return send(403, { code: "42501", message: "private fixture profile read privilege" });
+      }
+      if (params.has("id")) {
+        if (projection !== "id,gym_id,full_name,member_number,status,created_at,updated_at"
+          || [...params.keys()].sort().join(",") !== "gym_id,id,select") return fail(400, "unexpected_profile_projection");
+        return send(200, directoryRows.filter((row) => row.gym_id === gymId && params.get("id") === "eq." + row.id));
+      }
+      directoryRequests.push(Object.fromEntries(params));
       if (auth.user.email === tenantEmail("directory-grant-missing")) {
         return send(403, { code: "42501", message: "private members grant detail" });
       }
@@ -242,7 +297,7 @@ async function fakeAuth() {
         return send(500, { code: "fixture_outage", message: "private members provider detail" });
       }
       const offset = Number(params.get("offset"));
-      if (params.get("select") !== "full_name,member_number,status"
+      if (!/^(id,)?full_name,member_number,status$/.test(projection ?? "")
         || params.get("order") !== "full_name.asc,member_number.asc"
         || params.get("limit") !== "21" || !params.has("offset") || !Number.isSafeInteger(offset) || offset < 0) {
         return fail(400, "unexpected_directory_projection");
@@ -256,13 +311,16 @@ async function fakeAuth() {
         && (!search || search.test(row.full_name) || search.test(row.member_number)))
         .sort((a, b) => a.full_name.localeCompare(b.full_name) || a.member_number.localeCompare(b.member_number))
         .slice(offset, offset + 21)
-        .map(({ full_name, member_number, status }) => ({ full_name, member_number, status })));
+        .map(({ id, full_name, member_number, status }) => ({
+          ...(projection.startsWith("id,") ? { id } : {}), full_name, member_number, status,
+        })));
     }
 
     fail(404, "unexpected_test_endpoint");
   });
   origin = "http://127.0.0.1:" + await listen(server);
-  return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, get recoveryLink() { return recoveryLink; },
+  return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests,
+    get recoveryLink() { return recoveryLink; },
     revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; },
     suspend(name) {
       const membership = tenantFixtures.get(tenantEmail(name)).rows[0];
@@ -317,7 +375,7 @@ function assertRedirect(result, path) {
     "Expected a server-rendered redirect to " + path);
 }
 
-test("Studio Precision authentication and authorization through Next.js and Supabase SSR", { timeout: 360000 }, async (t) => {
+test("Studio Precision authentication and authorization through Next.js and Supabase SSR", { timeout: 420000 }, async (t) => {
   const auth = await fakeAuth();
   t.after(() => auth.server.close());
   const portProbe = createServer();
@@ -738,5 +796,136 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assert.ok(/<p[^>]+data-form-error[^>]*>[^<]*Write permissions may still be pending/.test(blocked.body), "The pending message must be shown in the form");
     assert.doesNotMatch(blocked.body, /Member added|private fixture write-grant detail/);
     assert.equal(auth.directoryRows.length, before);
+  });
+
+  await t.test("opens member profiles by UUID and keeps archived profiles read-only", async () => {
+    const admin = await signInTenant("directory-admin");
+    const filters = "?q=DIR-01&status=active";
+    const link = profile(gymA, activeMember) + filters;
+    const list = await admin.request(directory(gymA) + filters);
+    assert.ok(decodeAttribute(list.body).includes('href="' + link + '">Member 01'));
+    const detail = await admin.request(link);
+    assert.match(detail.body, /<h1[^>]*>Member 01<\/h1>/);
+    assert.ok(decodeAttribute(detail.body).includes('href="' + directory(gymA) + filters + '"'));
+    assert.match(detail.body, /Back to Members/);
+    assert.match(detail.body, /DIR-01/);
+    assert.ok(detail.body.includes('dateTime="' + fixtureCreatedAt + '"'));
+    assert.ok(detail.body.includes('dateTime="' + fixtureUpdatedAt + '"'));
+    assert.ok(decodeAttribute(detail.body).includes('href="' + link + '&edit=1#edit-member"'));
+
+    const archive = await admin.request(profile(gymA, archivedMember) + "?edit=1");
+    assert.match(archive.body, /<h1[^>]*>Taylor Archive<\/h1>/);
+    assert.match(archive.body, /Archived members are read-only/);
+    assert.doesNotMatch(archive.body, /name="fullName"/);
+    const foreign = await admin.request(profile(gymA, foreignMember) + "?edit=1");
+    assert.match(foreign.body, /Member not found/);
+    assert.doesNotMatch(foreign.body, /Other gym fixture|name="fullName"/);
+    assert.match((await admin.request(profile(gymA, { id: randomUUID() }))).body, /Member not found/);
+    const before = auth.counts.memberProfiles;
+    assert.match((await admin.request(profile(gymA, { id: "not-a-uuid" }))).body, /Member not found/);
+    assert.equal(auth.counts.memberProfiles, before);
+  });
+
+  await t.test("validates profile names, rejects protected fields, and refreshes after the exact update", async () => {
+    const admin = await signInTenant("directory-admin");
+    const path = profile(gymA, activeMember);
+    const edit = path + "?edit=1";
+    const form = await admin.request(edit);
+    assert.match(form.body, /for="member-full-name">Full name/);
+    assert.match(form.body, /id="member-full-name"[^>]*value="Member 01"/);
+    const snapshot = structuredClone(auth.directoryRows);
+    const before = auth.counts.memberUpdates;
+    const invalid = await admin.request(edit, formData(form, { fullName: "   " }));
+    assert.ok(/aria-describedby="member-full-name-error" aria-invalid="true"/.test(invalid.body));
+    assert.match(invalid.body, /Enter the full name\./);
+    const long = await admin.request(edit, formData(form, { fullName: "x".repeat(201) }));
+    assert.match(long.body, /Use 200 characters or fewer\./);
+    const forged = formData(form, { fullName: "Forged change" });
+    for (const [key, value] of Object.entries({ id: foreignMember.id, gym_id: gymB.id, member_number: "ALTERED", user_id: userId, status: "archived" })) {
+      forged.append(key, value);
+    }
+    const rejected = await admin.request(edit, forged);
+    assert.match(rejected.body, /This submission contains unsupported fields/);
+    assert.equal(auth.counts.memberUpdates, before);
+    assert.deepEqual(auth.directoryRows, snapshot);
+
+    const saved = await admin.request(edit, formData(form, { fullName: "   Dana Profile   " }));
+    assert.match(saved.body, /<h1[^>]*>Dana Profile<\/h1>/);
+    assert.match(saved.body, /id="member-name-updated"/);
+    assert.equal(auth.counts.memberUpdates, before + 1);
+    assert.deepEqual(auth.memberUpdateRequests.at(-1), {
+      params: { gym_id: "eq." + gymA.id, id: "eq." + activeMember.id, status: "eq.active", updated_at: "eq." + fixtureUpdatedAt },
+      body: { full_name: "Dana Profile" },
+    });
+    assert.deepEqual(auth.directoryRows[0], { ...snapshot[0], full_name: "Dana Profile", updated_at: "2026-11-28T08:00:00.000Z" });
+    assert.deepEqual(auth.directoryRows.slice(1), snapshot.slice(1));
+    const found = await admin.request(directory(gymA) + "?q=DIR-01");
+    assert.ok(found.body.includes('href="' + path + '?q=DIR-01">Dana Profile'));
+  });
+
+  await t.test("keeps the directory working while profile grants are pending and fails closed on unconfirmed updates", async () => {
+    const reader = await signInTenant("profile-read-pending");
+    const list = await reader.request(directory(gymA) + "?q=DIR-01");
+    assert.match(list.body, /Member profile access is pending/);
+    assert.match(list.body, /Dana Profile/);
+    assert.ok(!list.body.includes('href="' + profile(gymA, activeMember)));
+    const pendingRead = await reader.request(profile(gymA, activeMember));
+    assert.match(pendingRead.body, /<h1[^>]*>Member profile access is pending<\/h1>/);
+    assert.doesNotMatch(pendingRead.body, /private fixture profile read privilege/);
+
+    const snapshot = structuredClone(auth.directoryRows);
+    const edit = profile(gymA, activeMember) + "?edit=1";
+    for (const [identity, message] of [["profile-write-pending", /Write permissions may still be pending/],
+      ["profile-edit-race", /This member changed or is no longer editable/]]) {
+      const admin = await signInTenant(identity);
+      const view = await admin.request(edit);
+      const failed = await admin.request(edit, formData(view, { fullName: "Unconfirmed change" }));
+      assert.match(failed.body, message);
+      assert.doesNotMatch(failed.body, /id="member-name-updated"|private fixture profile write privilege/);
+    }
+    assert.deepEqual(auth.directoryRows, snapshot);
+  });
+
+  await t.test("denies signed-out, wrong-role, cross-gym, revoked, and suspended profile requests and writes", async () => {
+    const path = profile(gymA, activeMember) + "?edit=1";
+    const admin = await signInTenant("directory-admin");
+    const action = await admin.request(path);
+    const fields = { fullName: "Unauthorized profile fixture" };
+    const before = auth.counts.memberUpdates;
+    const guest = browser(origin);
+    assertRedirect(await guest.request(path), "/login?status=session-required");
+    assertRedirect(await guest.request(path, formData(action, fields)), "/login?status=session-required");
+    for (const identity of ["trainer", "member", "other-admin"]) {
+      const visitor = await signInTenant(identity);
+      const denied = await visitor.request(path);
+      assert.match(denied.body, /Workspace access denied/);
+      assert.doesNotMatch(denied.body, /Dana Profile|name="fullName"/);
+      const submit = await visitor.request(path, formData(action, fields));
+      assert.match(submit.body, /Workspace access denied|This member is unavailable for editing/);
+    }
+
+    for (const [identity, loseAccess] of [["profile-revocable", auth.revoke], ["profile-suspendable", auth.suspend]]) {
+      const visitor = await signInTenant(identity);
+      const open = await visitor.request(path);
+      loseAccess(identity);
+      const denied = await visitor.request(path, formData(open, fields));
+      assert.match(denied.body, /Workspace access denied|This member is unavailable for editing/);
+    }
+    assert.equal(auth.counts.memberUpdates, before);
+  });
+
+  await t.test("rejects an edit when the member was archived after the form opened", async () => {
+    const admin = await signInTenant("directory-admin");
+    const target = auth.directoryRows[1];
+    const path = profile(gymA, target) + "?edit=1";
+    const open = await admin.request(path);
+    target.status = "archived";
+    const snapshot = structuredClone(auth.directoryRows);
+    const before = auth.counts.memberUpdates;
+    const blocked = await admin.request(path, formData(open, { fullName: "Archived change" }));
+    assert.match(blocked.body, /Archived members are read-only/);
+    assert.doesNotMatch(blocked.body, /id="member-name-updated"|name="fullName"/);
+    assert.equal(auth.counts.memberUpdates, before);
+    assert.deepEqual(auth.directoryRows, snapshot);
   });
 });

@@ -19,8 +19,7 @@ export function parseDirectoryFilters({ q, status, page }: DirectorySearchParams
   };
 }
 
-export function membersDirectoryHref(gymId: string, filters?: DirectoryFilters) {
-  const path = "/gyms/" + gymId + "/admin/members";
+function withDirectoryFilters(path: string, filters?: DirectoryFilters) {
   if (!filters) return path;
 
   const params = new URLSearchParams();
@@ -28,4 +27,12 @@ export function membersDirectoryHref(gymId: string, filters?: DirectoryFilters) 
   if (filters.status !== "all") params.set("status", filters.status);
   if (filters.page > 1) params.set("page", String(filters.page));
   return params.size ? path + "?" + params.toString() : path;
+}
+
+export function membersDirectoryHref(gymId: string, filters?: DirectoryFilters) {
+  return withDirectoryFilters("/gyms/" + gymId + "/admin/members", filters);
+}
+
+export function memberProfileHref(gymId: string, memberId: string, filters?: DirectoryFilters) {
+  return withDirectoryFilters(membersDirectoryHref(gymId) + "/" + memberId, filters);
 }

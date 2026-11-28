@@ -82,6 +82,9 @@ async function DirectoryContent({ params, searchParams }: Props) {
         <Card className="mt-6">
           <div className="p-4 sm:p-6">
             <DirectoryFiltersForm filters={filters} gymId={gym.gymId} />
+            {result.kind === "ready" && result.profileAccessPending ? (
+              <p className="mt-3 text-sm text-muted-foreground">Member profile access is pending for this environment.</p>
+            ) : null}
           </div>
           {result.kind === "load-failed" ? (
             <div className="mx-4 mb-4 rounded-md border border-border bg-background/60 p-4 sm:mx-6 sm:mb-6" role="alert">
@@ -100,7 +103,7 @@ async function DirectoryContent({ params, searchParams }: Props) {
             </div>
           ) : result.members.length ? (
             <>
-              <MembersTable members={result.members} />
+              <MembersTable filters={filters} gymId={gym.gymId} members={result.members} />
               <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-4 sm:px-6">
                 <p className="text-sm tabular-nums text-muted-foreground">Showing {pageStart}–{pageStart + result.members.length - 1}</p>
                 <DirectoryPagination filters={filters} gymId={gym.gymId} hasNext={result.hasNext} />
