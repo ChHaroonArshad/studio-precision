@@ -5,6 +5,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 
 import { EditMemberForm } from "@/components/members/edit-member-form";
+import { MembershipTimeline, MembershipTimelineLoading } from "@/components/memberships/membership-timeline";
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
 import { PortalShell } from "@/components/portal/portal-shell";
 import { Badge } from "@/components/ui/badge";
@@ -13,6 +14,7 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { memberProfileHref, membersDirectoryHref, parseDirectoryFilters, type DirectorySearchParams } from "@/lib/members/directory-filters";
 import { readMemberProfile } from "@/lib/members/profile";
+import { membershipHistoryPage } from "@/lib/memberships/read";
 
 import { editMemberName } from "./actions";
 
@@ -124,6 +126,10 @@ async function ProfileContent({ params, searchParams }: Props) {
             key={editHref} permalink={editHref} profileHref={profileHref} />
         </Card>
       ) : null}
+      <Suspense fallback={<MembershipTimelineLoading />}>
+        <MembershipTimeline profile={result} profileHref={profileHref} editing={query.membership === "manage"}
+          page={membershipHistoryPage(query.membershipPage)} />
+      </Suspense>
     </PortalShell>
   );
 }

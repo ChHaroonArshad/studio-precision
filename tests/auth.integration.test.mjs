@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { calendarDateInZone, membershipEndDate } from "../src/lib/memberships/dates.ts";
 
 const require = createRequire(import.meta.url);
 const userId = "e4063371-14ab-46b4-b44c-68ff75676a14";
@@ -22,6 +23,7 @@ const gymB = { id: "c357451d-846d-455d-91f0-5bc312b86ef8", name: "Birch Studio",
 const suspendedGym = { id: "0e6d819e-070f-4dc6-9f29-1a1350a9304d", name: "Closed Studio", status: "suspended" };
 const emptyGym = { id: "6d313849-840f-4c57-b71d-74a1c3fe8550", name: "Empty Studio", status: "active" };
 const kuwaitGym = { id: "e6500000-0000-4000-8000-000000000001", name: "Precision Kuwait", status: "active" };
+const assignmentGym = { id: "e6800000-0000-4000-8000-000000000001", name: "Timeline Studio", status: "active" };
 const fixtureCreatedAt = "2026-11-14T12:00:00.000Z";
 const fixtureUpdatedAt = "2026-11-15T09:00:00.000Z";
 const initialDirectoryRows = [
@@ -32,11 +34,15 @@ const initialDirectoryRows = [
   { gym_id: gymA.id, full_name: '"Quoted, (QA)* \\ Member', member_number: "DIR-QUOTE", status: "active" },
   { gym_id: gymA.id, full_name: "Taylor Archive", member_number: "DIR-ARCHIVE", status: "archived" },
   { gym_id: gymB.id, full_name: "Other gym fixture", member_number: "DIR-B", status: "active" },
+  { gym_id: assignmentGym.id, full_name: "Timeline Member", member_number: "TERM-001", status: "active" },
+  { gym_id: assignmentGym.id, full_name: "Archived Timeline Member", member_number: "TERM-002", status: "archived" },
 ].map((row, index) => ({ ...row, id: "e6300000-0000-4000-8000-" + String(index + 1).padStart(12, "0"),
   created_at: fixtureCreatedAt, updated_at: fixtureUpdatedAt }));
 const activeMember = initialDirectoryRows[0];
 const archivedMember = initialDirectoryRows.find((row) => row.status === "archived");
 const foreignMember = initialDirectoryRows.find((row) => row.gym_id === gymB.id);
+const assignmentMember = initialDirectoryRows.find((row) => row.member_number === "TERM-001");
+const archivedAssignmentMember = initialDirectoryRows.find((row) => row.member_number === "TERM-002");
 
 function tenantEmail(name) {
   return name + "@example.test";
@@ -78,6 +84,8 @@ async function fakeAuth() {
   const directoryRows = structuredClone(initialDirectoryRows);
   const settingsRows = new Map();
   const planRows = [];
+  const assignmentRows = [];
+  const assignmentState = { ready: false, calls: 0 };
   function hasActivePlanName(gymId, name) {
     return planRows.some((row) => row.gym_id === gymId && row.status === "active"
       && row.name.trim().toLowerCase() === name.trim().toLowerCase());
@@ -124,6 +132,11 @@ async function fakeAuth() {
   tenant("plans-pending", [[gymA, "gym_admin"]]);
   tenant("plans-revocable", [[gymA, "gym_admin"]]);
   tenant("plans-suspendable", [[gymA, "gym_admin"]]);
+  tenant("assignment-admin", [[assignmentGym, "gym_admin"]]);
+  tenant("assignment-trainer", [[assignmentGym, "trainer"]]);
+  tenant("assignment-customer", [[assignmentGym, "member"]]);
+  tenant("assignment-revocable", [[assignmentGym, "gym_admin"]]);
+  tenant("assignment-suspendable", [[assignmentGym, "gym_admin"]]);
   let password = fixturePassword;
   const directoryRequests = [];
   const memberPayloads = [];
@@ -262,10 +275,11 @@ async function fakeAuth() {
       counts.settingsReads++;
       const gymId = uri.searchParams.get("gym_id")?.split("eq.")[1];
       if (!managesGym(auth, gymId)) return fail(403, "42501");
-      if (uri.searchParams.get("select") === "currency") {
+      const projection = uri.searchParams.get("select");
+      if (projection === "currency" || projection === "timezone") {
         if ([...uri.searchParams.keys()].sort().join(",") !== "gym_id,select") return fail(400, "unexpected_plan_currency_projection");
         const current = settingsRows.get(gymId);
-        return send(200, current ? [{ currency: current.currency }] : []);
+        return send(200, current ? [{ [projection]: current[projection] }] : []);
       }
       if (uri.searchParams.get("select") !== "timezone,currency,opening_hours,updated_at,gyms!inner(name)"
         || [...uri.searchParams.keys()].sort().join(",") !== "gym_id,select") {
@@ -313,6 +327,14 @@ async function fakeAuth() {
       if (!managesGym(auth, gymId)) return fail(403, "42501");
       if (auth.user.email === tenantEmail("plans-pending")) return fail(404, "PGRST205");
       const offset = Number(query.get("offset"));
+      if (query.get("select") === "id,name,duration_months,price_minor,currency,currency_minor_digits") {
+        if (query.get("status") !== "eq.active" || query.get("order") !== "name.asc,id.asc"
+          || query.get("limit") !== "100" || !Number.isSafeInteger(offset)) return fail(400, "unexpected_assignment_options");
+        return send(200, planRows.filter((row) => row.gym_id === gymId && row.status === "active")
+          .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)).slice(offset, offset + 100)
+          .map(({ id, name, duration_months, price_minor, currency, currency_minor_digits }) =>
+            ({ id, name, duration_months, price_minor, currency, currency_minor_digits })));
+      }
       if (query.get("select") !== "id,name,description,duration_months,price_minor,currency,currency_minor_digits,status,updated_at"
         || query.get("order") !== "name.asc,id.asc" || query.get("limit") !== "13" || !query.has("offset")
         || !Number.isSafeInteger(offset) || offset < 0) return fail(400, "unexpected_plan_projection");
@@ -321,6 +343,47 @@ async function fakeAuth() {
         .slice(offset, offset + 13)
         .map(({ id, name, description, duration_months, price_minor, currency, currency_minor_digits, status, updated_at }) =>
           ({ id, name, description, duration_months, price_minor, currency, currency_minor_digits, status, updated_at })));
+    }
+
+    if (uri.pathname === "/rest/v1/membership_assignments" && request.method === "GET") {
+      if (!assignmentState.ready) return fail(404, "PGRST205");
+      const query = uri.searchParams;
+      const gymId = query.get("gym_id")?.split("eq.")[1];
+      const memberId = query.get("member_id")?.split("eq.")[1];
+      if (!managesGym(auth, gymId) || !memberId) return fail(403, "42501");
+      if (query.get("select") !== "id,previous_id,plan_name,starts_on,ends_before,duration_months,price_minor,currency,currency_minor_digits") {
+        return fail(400, "unexpected_assignment_projection");
+      }
+      const rows = assignmentRows.filter((row) => row.gym_id === gymId && row.member_id === memberId)
+        .sort((a, b) => b.starts_on.localeCompare(a.starts_on));
+      const start = query.get("starts_on")?.slice(4);
+      const end = query.get("ends_before")?.slice(3);
+      if (start && start === end) return send(200, rows.filter((row) => row.starts_on <= start && row.ends_before > end));
+      const offset = Number(query.get("offset"));
+      const limit = Number(query.get("limit"));
+      if (query.get("order") !== "starts_on.desc" || ![1, 13].includes(limit)) return fail(400, "unexpected_assignment_range");
+      return send(200, rows.slice(offset, offset + limit));
+    }
+
+    if (uri.pathname === "/rest/v1/rpc/append_membership_assignment" && request.method === "POST") {
+      assignmentState.calls++;
+      if (!managesGym(auth, body.p_gym_id)) return fail(403, "42501");
+      if (Object.keys(body).sort().join(",") !== "p_expected_latest_id,p_gym_id,p_member_id,p_plan_id,p_starts_on") {
+        return fail(400, "unexpected_assignment_write");
+      }
+      const member = directoryRows.find((row) => row.id === body.p_member_id && row.gym_id === body.p_gym_id && row.status === "active");
+      const plan = planRows.find((row) => row.id === body.p_plan_id && row.gym_id === body.p_gym_id && row.status === "active");
+      if (!member || !plan || !settingsRows.get(body.p_gym_id)?.timezone) return fail(422, "PT422");
+      const latest = assignmentRows.filter((row) => row.gym_id === member.gym_id && row.member_id === member.id).at(-1);
+      if (body.p_expected_latest_id !== (latest?.id ?? null)) return fail(409, "PT409");
+      if (latest && body.p_starts_on < latest.ends_before) return fail(409, "23P01");
+      const end = membershipEndDate(body.p_starts_on, plan.duration_months);
+      if (!end) return fail(400, "22023");
+      const row = { id: randomUUID(), gym_id: member.gym_id, member_id: member.id, previous_id: latest?.id ?? null,
+        plan_name: plan.name, starts_on: body.p_starts_on, ends_before: end, duration_months: plan.duration_months,
+        price_minor: plan.price_minor, currency: plan.currency, currency_minor_digits: plan.currency_minor_digits };
+      assignmentRows.push(row);
+      return send(200, row.id);
     }
 
     if (uri.pathname === "/rest/v1/membership_plans" && request.method === "POST") {
@@ -452,6 +515,7 @@ async function fakeAuth() {
   });
   origin = "http://127.0.0.1:" + await listen(server);
   return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests, settingsRows, planRows,
+    assignmentRows, assignmentState,
     get recoveryLink() { return recoveryLink; },
     revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; },
     suspend(name) {
@@ -1390,5 +1454,103 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     }
     assert.equal(auth.counts.planInserts, before.inserts);
     assert.equal(auth.counts.planUpdates, before.updates);
+  });
+
+  const assignmentEditor = profile(assignmentGym, assignmentMember) + "?membership=manage";
+  const selectedPlan = "e6700000-0000-4000-8000-000000000001";
+  const retiredPlan = "e6700000-0000-4000-8000-000000000002";
+  function assignmentForm(view, overrides = {}) {
+    return formData(view, { planId: selectedPlan, startsOn: "2024-01-31", ...overrides });
+  }
+
+  await t.test("assigns and renews a member with exact snapshots and a protected append-only timeline", async () => {
+    const admin = await signInTenant("assignment-admin");
+    const profilePath = profile(assignmentGym, assignmentMember);
+    const pending = await admin.request(profilePath);
+    assert.ok(pending.body.includes("Memberships are pending database activation"),
+      "Expected a pending membership section on the authorized profile, HTTP " + pending.status);
+    auth.settingsRows.set(assignmentGym.id, { timezone: "Europe/Paris", currency: "GBP" });
+    auth.assignmentState.ready = true;
+    const fixtureTerms = { gym_id: assignmentGym.id, duration_months: 1, price_minor: 200000, currency: "GBP", currency_minor_digits: 2 };
+    auth.planRows.push(
+      { ...fixtureTerms, id: selectedPlan, name: "Assignment Monthly", status: "active" },
+      { ...fixtureTerms, id: retiredPlan, name: "Retired Assignment Plan", status: "inactive" },
+      { ...fixtureTerms, id: randomUUID(), name: "Replacement Plan", status: "active" },
+    );
+    const empty = await admin.request(assignmentEditor);
+    assert.match(empty.body, /No membership terms yet/);
+    assert.match(empty.body, /Assignment Monthly/);
+    assert.doesNotMatch(empty.body, /Retired Assignment Plan/);
+    assert.match(empty.body, /does not record a payment/);
+
+    const before = auth.assignmentState.calls;
+    assert.match((await admin.request(assignmentEditor, assignmentForm(empty, { startsOn: "2025-02-29" }))).body, /Enter a valid start date/);
+    for (const field of ["price_minor", "member_id", "gym_id", "previous_id", "ends_before", "planId"]) {
+      const tampered = assignmentForm(empty);
+      tampered.append(field, "forged");
+      assert.match((await admin.request(assignmentEditor, tampered)).body, /This submission is invalid/);
+    }
+    assert.equal(auth.assignmentState.calls, before);
+    assert.match((await admin.request(assignmentEditor, assignmentForm(empty, { planId: retiredPlan }))).body,
+      /Check that the member and plan are active/);
+    assert.match((await admin.request(assignmentEditor, assignmentForm(empty))).body, /Membership assigned/);
+    assert.equal(auth.assignmentRows.length, 1);
+    const original = structuredClone(auth.assignmentRows[0]);
+    assert.equal(original.starts_on, "2024-01-31");
+    assert.equal(original.ends_before, "2024-02-29");
+    assert.equal(original.price_minor, 200000);
+    assert.equal(original.previous_id, null);
+    assert.match((await admin.request(assignmentEditor, assignmentForm(empty, { startsOn: "2024-06-01" }))).body,
+      /The membership timeline changed/);
+    assert.equal(auth.assignmentRows.length, 1);
+
+    const renewal = await admin.request(assignmentEditor);
+    assert.match(renewal.body, /Renew membership/);
+    assert.match((await admin.request(assignmentEditor, assignmentForm(renewal, { startsOn: "2024-02-28" }))).body, /would overlap/);
+    assert.match((await admin.request(assignmentEditor, assignmentForm(renewal, { startsOn: "2024-02-29" }))).body, /Membership renewed/);
+    assert.equal(auth.assignmentRows[1].ends_before, "2024-03-29");
+    assert.equal(auth.assignmentRows[1].previous_id, original.id);
+    const recent = await admin.request(assignmentEditor);
+    const today = calendarDateInZone(auth.settingsRows.get(assignmentGym.id).timezone);
+    assert.match((await admin.request(assignmentEditor, assignmentForm(recent, { startsOn: today }))).body, /Membership renewed/);
+    auth.planRows.find((row) => row.id === selectedPlan).status = "inactive";
+    const history = await admin.request(profilePath);
+    assert.match(history.body, /Current membership/);
+    assert.match(history.body, /Membership history/);
+    assert.match(history.body, /Initial term/);
+    assert.match(history.body, /GBP 2,000\.00/);
+    assert.deepEqual(auth.assignmentRows[0], original, "renewal and plan deactivation leave the previous term intact");
+    assert.match((await admin.request(profilePath + "?membershipPage=2")).body, /No membership terms on this page/);
+    assert.equal(auth.assignmentRows.length, 3);
+  });
+
+  await t.test("rejects signed-out, cross-gym, wrong-role, archived, revoked and suspended membership actions", async () => {
+    const admin = await signInTenant("assignment-admin");
+    const view = await admin.request(assignmentEditor);
+    const initial = auth.assignmentState.calls;
+    const guest = browser(origin);
+    assertRedirect(await guest.request(assignmentEditor, assignmentForm(view)), "/login?status=session-required");
+    for (const identity of ["assignment-trainer", "assignment-customer", "other-admin", "suspended-admin"]) {
+      const visitor = await signInTenant(identity);
+      assertDenied(await visitor.request(assignmentEditor), assignmentGym);
+      assert.match((await visitor.request(assignmentEditor, assignmentForm(view))).body, /Workspace access denied|unavailable for membership changes/);
+    }
+    assert.match((await admin.request(profile(assignmentGym, foreignMember))).body, /Member not found/);
+    const archived = await admin.request(profile(assignmentGym, archivedAssignmentMember) + "?membership=manage");
+    assert.match(archived.body, /Archived members can only view their membership history/);
+    assert.doesNotMatch(archived.body, /name="planId"/);
+    const member = auth.directoryRows.find((row) => row.id === assignmentMember.id);
+    member.status = "archived";
+    try {
+      assert.match((await admin.request(assignmentEditor, assignmentForm(view))).body, /Archived members cannot receive memberships/);
+    } finally { member.status = "active"; }
+    for (const [name, revoke] of [["assignment-revocable", auth.revoke], ["assignment-suspendable", auth.suspend]]) {
+      const visitor = await signInTenant(name);
+      const open = await visitor.request(assignmentEditor);
+      revoke(name);
+      assert.match((await visitor.request(assignmentEditor, assignmentForm(open))).body, /Workspace access denied|unavailable for membership changes/);
+    }
+    assert.equal(auth.assignmentState.calls, initial);
+    assert.equal(auth.assignmentRows.length, 3);
   });
 });

@@ -31,7 +31,7 @@ function changeCurrency(gym) {
     (select updated_at from public.gym_settings where gym_id='${gym}'));`;
 }
 
-test("PostgreSQL serializes first plan creation with a Gym Admin currency change in both orders", { timeout: 180000 }, async () => {
+test("PostgreSQL serializes pricing and membership timeline conflicts", { timeout: 180000 }, async (t) => {
   assert.ok(binaries, "Set STUDIO_TEST_POSTGRES_BIN to the bin directory of a local PostgreSQL 17+ distribution.");
   const isolatedEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PG/i.test(key)));
   const program = (name) => join(binaries, name + (process.platform === "win32" ? ".exe" : ""));
@@ -97,7 +97,7 @@ test("PostgreSQL serializes first plan creation with a Gym Admin currency change
         ('${settingsFirstGym}','UTC','GBP','${closed}');
     `);
 
-    async function assertRace(first, second) {
+    async function assertRace(first, second, expectedError) {
       const leader = spawn(program("psql"), psql, {
         env: { ...isolatedEnv, PGAPPNAME: "plan_race_first", PGOPTIONS: "-c statement_timeout=25000" },
         windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
@@ -127,7 +127,7 @@ test("PostgreSQL serializes first plan creation with a Gym Admin currency change
         assert.ok(blocked, "The competing statement must actually wait for the first transaction.");
         leader.stdin.end("commit;\n");
         assert.equal((await exited)[0], 0, errors);
-        assert.match((await follower)?.stderr ?? "", currencyFk);
+        assert.match((await follower)?.stderr ?? "", expectedError);
       } finally {
         if (leader.exitCode === null) leader.kill();
         await exited;
@@ -135,15 +135,33 @@ test("PostgreSQL serializes first plan creation with a Gym Admin currency change
       }
     }
 
-    await assertRace(makePlan(planFirstGym, "GBP"), changeCurrency(planFirstGym));
-    assert.equal(await query(`select g.name, s.currency, p.currency from public.gyms g
-      join public.gym_settings s on s.gym_id = g.id join public.membership_plans p on p.gym_id = g.id
-      where g.id = '${planFirstGym}';`), "Plan first|GBP|GBP");
+    await t.test("first plan and currency change in both orders", async () => {
+      await assertRace(makePlan(planFirstGym, "GBP"), changeCurrency(planFirstGym), currencyFk);
+      assert.equal(await query(`select g.name, s.currency, p.currency from public.gyms g
+        join public.gym_settings s on s.gym_id = g.id join public.membership_plans p on p.gym_id = g.id
+        where g.id = '${planFirstGym}';`), "Plan first|GBP|GBP");
 
-    await assertRace(changeCurrency(settingsFirstGym), makePlan(settingsFirstGym, "GBP"));
-    assert.equal(await query(`select s.currency, (select count(*) from public.membership_plans p where p.gym_id=s.gym_id)
-      from public.gym_settings s where s.gym_id='${settingsFirstGym}';`), "USD|0");
-    await query(`begin; ${claim} ${makePlan(settingsFirstGym, "USD")} commit;`);
+      await assertRace(changeCurrency(settingsFirstGym), makePlan(settingsFirstGym, "GBP"), currencyFk);
+      assert.equal(await query(`select s.currency, (select count(*) from public.membership_plans p where p.gym_id=s.gym_id)
+        from public.gym_settings s where s.gym_id='${settingsFirstGym}';`), "USD|0");
+      await query(`begin; ${claim} ${makePlan(settingsFirstGym, "USD")} commit;`);
+    });
+
+    await t.test("concurrent first assignments and renewals cannot fork a timeline", async () => {
+      const member = "61920000-0000-4000-8000-000000000001";
+      await query(`insert into public.members (id,gym_id,member_number,full_name) values
+        ('${member}','${planFirstGym}','RACE-001','Concurrency Member');
+        update public.membership_plans set status='active' where gym_id='${planFirstGym}';`);
+      const plan = await query(`select id from public.membership_plans where gym_id='${planFirstGym}';`);
+      const append = (date, previous = null) => `select public.append_membership_assignment(
+        '${planFirstGym}', '${member}', '${plan}', '${date}', ${previous ? "'" + previous + "'" : "null"});`;
+      const competingSuccessor = /23505:[^\r\n]*membership_assignment_one_successor/;
+      await assertRace(append("2024-01-31"), append("2024-07-01"), competingSuccessor);
+      const initial = await query(`select id from public.membership_assignments where member_id='${member}';`);
+      await assertRace(append("2024-02-29", initial), append("2024-09-01", initial), competingSuccessor);
+      const periods = await query(`select starts_on, ends_before from public.membership_assignments where member_id='${member}' order by starts_on;`);
+      assert.deepEqual(periods.split(/\r?\n/), ["2024-01-31|2024-02-29", "2024-02-29|2024-03-29"]);
+    });
   } finally {
     if (started) await run("pg_ctl", [...ctl, "-m", "fast", "stop"]);
     assert.equal(dirname(await realpath(root)), temp);

@@ -1,0 +1,85 @@
+import "server-only";
+
+import { z } from "zod";
+
+import type { AuthenticatedUser } from "@/lib/auth/require-user";
+import { maxPlanPriceMinor } from "@/lib/membership-plans/catalogue";
+import { calendarDateInZone, isCalendarDate } from "./dates";
+
+type Supabase = AuthenticatedUser["supabase"];
+const calendarDate = z.string().refine(isCalendarDate);
+const planTerms = z.object({
+  duration_months: z.number().int().min(1).max(60),
+  price_minor: z.union([
+    z.number().int().min(1).max(maxPlanPriceMinor).transform(String),
+    z.string().regex(/^[1-9][0-9]{0,11}$/),
+  ]),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  currency_minor_digits: z.number().int().min(0).max(3),
+});
+const assignment = planTerms.extend({
+  id: z.uuid(),
+  previous_id: z.uuid().nullable(),
+  plan_name: z.string().min(1),
+  starts_on: calendarDate,
+  ends_before: calendarDate,
+});
+const planOption = planTerms.extend({ id: z.uuid(), name: z.string().min(1) });
+
+export type MembershipAssignment = z.infer<typeof assignment>;
+export type AssignmentPlanOption = z.infer<typeof planOption>;
+const fields = "id,previous_id,plan_name,starts_on,ends_before,duration_months,price_minor,currency,currency_minor_digits";
+const pageSize = 12;
+
+export function membershipHistoryPage(page?: string | string[]) {
+  return typeof page === "string" && /^[1-9][0-9]{0,5}$/.test(page) ? Number(page) : 1;
+}
+
+export async function readMembershipTimeline(supabase: Supabase, gymId: string, memberId: string, page: number) {
+  const entries = () => supabase.from("membership_assignments").select(fields).eq("gym_id", gymId).eq("member_id", memberId);
+  const start = (page - 1) * pageSize;
+  try {
+    const [history, settings] = await Promise.all([
+      entries().order("starts_on", { ascending: false }).range(start, start + pageSize),
+      supabase.from("gym_settings").select("timezone").eq("gym_id", gymId).maybeSingle(),
+    ]);
+    if (history.error) return { kind: ["PGRST205", "42P01", "42501"].includes(history.error.code) ? "pending" : "unavailable" } as const;
+    const parsed = z.array(assignment).safeParse(history.data);
+    if (!parsed.success || settings.error) return { kind: "unavailable" } as const;
+    const zone = z.object({ timezone: z.string().min(1) }).nullable().safeParse(settings.data);
+    if (!zone.success) return { kind: "unavailable" } as const;
+    const timezone = zone.data?.timezone ?? null;
+    const today = timezone ? calendarDateInZone(timezone) : null;
+
+    const [latestResponse, currentResponse] = await Promise.all([
+      page > 1 ? entries().order("starts_on", { ascending: false }).limit(1).maybeSingle() : null,
+      today ? entries().lte("starts_on", today).gt("ends_before", today).maybeSingle() : null,
+    ]);
+    if (latestResponse?.error || currentResponse?.error) return { kind: "unavailable" } as const;
+    const latest = assignment.nullable().safeParse(latestResponse ? latestResponse.data : parsed.data[0] ?? null);
+    const current = assignment.nullable().safeParse(currentResponse?.data ?? null);
+    if (!latest.success || !current.success) return { kind: "unavailable" } as const;
+    return { kind: "ready", timezone, today, latest: latest.data, current: current.data,
+      history: parsed.data.slice(0, pageSize), hasNext: parsed.data.length > pageSize } as const;
+  } catch {
+    return { kind: "unavailable" } as const;
+  }
+}
+
+export async function readAssignmentPlanOptions(supabase: Supabase, gymId: string) {
+  const options: AssignmentPlanOption[] = [];
+  const size = 100;
+  try {
+    for (let start = 0; ; start += size) {
+      const { data, error } = await supabase.from("membership_plans")
+        .select("id,name,duration_months,price_minor,currency,currency_minor_digits")
+        .eq("gym_id", gymId).eq("status", "active").order("name").order("id").range(start, start + size - 1);
+      const parsed = z.array(planOption).safeParse(data);
+      if (error || !parsed.success) return null;
+      options.push(...parsed.data);
+      if (parsed.data.length < size) return options;
+    }
+  } catch {
+    return null;
+  }
+}

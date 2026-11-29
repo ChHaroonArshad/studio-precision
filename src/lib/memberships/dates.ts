@@ -1,0 +1,31 @@
+const datePattern = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+const dateFormatter = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" });
+
+export function isCalendarDate(value: string) {
+  if (!datePattern.test(value) || value.startsWith("0000")) return false;
+  const date = new Date(value + "T00:00:00.000Z");
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+// Use calendar fields and clamp to the target month, matching PostgreSQL date + interval.
+export function membershipEndDate(start: string, months: number) {
+  if (!isCalendarDate(start) || !Number.isInteger(months) || months < 1 || months > 60) return null;
+  const [year, month, day] = start.split("-").map(Number);
+  const monthEnd = new Date(0);
+  monthEnd.setUTCFullYear(year, month - 1 + months + 1, 0);
+  if (monthEnd.getUTCFullYear() > 9999) return null;
+  monthEnd.setUTCDate(Math.min(day, monthEnd.getUTCDate()));
+  return monthEnd.toISOString().slice(0, 10);
+}
+
+export function calendarDateInZone(timezone: string, now = new Date()) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" })
+      .formatToParts(now).map(({ type, value }) => [type, value]),
+  );
+  return parts.year + "-" + parts.month + "-" + parts.day;
+}
+
+export function formatMembershipDate(value: string) {
+  return dateFormatter.format(new Date(value + "T00:00:00.000Z"));
+}
