@@ -14,6 +14,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { gymPortals, roleForPortal } from "@/config/portals";
 import { requireGymRole } from "@/lib/auth/gym-access";
+import { gymSettingsHref } from "@/lib/gyms/settings";
 import { membersDirectoryHref } from "@/lib/members/directory-filters";
 
 export const metadata: Metadata = { title: "Studio workspace", robots: { index: false } };
@@ -46,12 +47,20 @@ async function PortalContent({ params }: PortalProps) {
             <p className="type-label break-words text-sage-deep">{access.membership.gymName}</p>
             <h1 className="mt-2 type-section-title text-foreground" id="role-heading">{copy.title}</h1>
           </div>
-          <Button asChild variant="secondary">
-            <Link href={membersDirectoryHref(access.membership.gymId)} prefetch={false}>
-              <UsersRound aria-hidden="true" />
-              Members directory
-            </Link>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="secondary">
+              <Link href={gymSettingsHref(access.membership.gymId)} prefetch={false}>
+                <Settings2 aria-hidden="true" />
+                Gym Settings
+              </Link>
+            </Button>
+            <Button asChild variant="secondary">
+              <Link href={membersDirectoryHref(access.membership.gymId)} prefetch={false}>
+                <UsersRound aria-hidden="true" />
+                Members directory
+              </Link>
+            </Button>
+          </div>
         </div>
         <Card className="mt-6">
           <CardContent>

@@ -53,6 +53,10 @@ function profile(gym, member) {
   return directory(gym) + "/" + member.id;
 }
 
+function settings(gym) {
+  return portal(gym, "admin") + "/settings";
+}
+
 async function listen(server) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -64,8 +68,11 @@ async function fakeAuth() {
   const refreshTokens = new Map();
   const challenges = new Map();
   const counts = { login: 0, refresh: 0, update: 0, logout: 0, membership: 0, members: 0,
-    memberInserts: 0, memberProfiles: 0, memberUpdates: 0, authRequests: 0, dataRequests: 0 };
+    memberInserts: 0, memberProfiles: 0, memberUpdates: 0, authRequests: 0, dataRequests: 0,
+    settingsReads: 0, settingsWrites: 0, settingsDirectWrites: 0 };
   const directoryRows = structuredClone(initialDirectoryRows);
+  const settingsRows = new Map();
+  const gymNames = new Map();
   const tenantFixtures = new Map();
   function tenant(name, memberships, metadata = {}, isAnonymous = false) {
     const id = randomUUID();
@@ -96,6 +103,12 @@ async function fakeAuth() {
   tenant("profile-edit-race", [[gymA, "gym_admin"]]);
   tenant("profile-revocable", [[gymA, "gym_admin"]]);
   tenant("profile-suspendable", [[gymA, "gym_admin"]]);
+  tenant("settings-admin", [[gymA, "gym_admin"]]);
+  tenant("settings-stale-membership-name", [[gymA, "gym_admin"]]);
+  tenant("settings-read-pending", [[gymA, "gym_admin"]]);
+  tenant("settings-rpc-denied", [[gymA, "gym_admin"]]);
+  tenant("settings-revocable", [[gymA, "gym_admin"]]);
+  tenant("settings-suspendable", [[gymA, "gym_admin"]]);
   let password = fixturePassword;
   const directoryRequests = [];
   const memberPayloads = [];
@@ -223,9 +236,51 @@ async function fakeAuth() {
       const rows = tenantFixtures.get(auth.user.email)?.rows ?? [];
       // Include another user's rows so the requested identity filter must narrow the result.
       const otherRows = tenantFixtures.get(tenantEmail("other-admin")).rows;
+      const returnStaleName = auth.user.email === tenantEmail("settings-stale-membership-name");
       return send(200, [...new Set([...rows, ...otherRows])].filter((row) =>
         filters.get("user_id") === "eq." + row.user_id && row.status === "active" && row.gyms.status === "active"
-        && (!target || target === "eq." + row.gym_id)));
+        && (!target || target === "eq." + row.gym_id))
+        .map((row) => ({ ...row, gyms: { ...row.gyms, name: (returnStaleName ? undefined : gymNames.get(row.gym_id)) ?? row.gyms.name } })));
+    }
+
+    if (uri.pathname === "/rest/v1/gym_settings" && request.method === "GET") {
+      counts.settingsReads++;
+      const gymId = uri.searchParams.get("gym_id")?.split("eq.")[1];
+      if (!managesGym(auth, gymId)) return fail(403, "42501");
+      if (uri.searchParams.get("select") !== "timezone,currency,opening_hours,updated_at,gyms!inner(name)"
+        || [...uri.searchParams.keys()].sort().join(",") !== "gym_id,select") {
+        return fail(400, "unexpected_settings_projection");
+      }
+      if (auth.user.email === tenantEmail("settings-read-pending")) {
+        return send(404, { code: "PGRST205", message: "private settings schema detail" });
+      }
+      const current = settingsRows.get(gymId);
+      return send(200, current ? [{ ...current, gyms: { name: gymNames.get(gymId) } }] : []);
+    }
+
+    if (uri.pathname === "/rest/v1/rpc/save_gym_settings" && request.method === "POST") {
+      counts.settingsWrites++;
+      if (!managesGym(auth, body.p_gym_id)) return fail(403, "42501");
+      if (Object.keys(body).sort().join(",") !== "p_currency,p_expected_updated_at,p_gym_id,p_name,p_opening_hours,p_timezone") {
+        return fail(400, "unexpected_settings_update");
+      }
+      if (auth.user.email === tenantEmail("settings-rpc-denied")) {
+        return send(403, { code: "42501", message: "private settings writer error" });
+      }
+      const current = settingsRows.get(body.p_gym_id);
+      if (body.p_expected_updated_at !== (current?.updated_at ?? null)) return send(200, false);
+      gymNames.set(body.p_gym_id, body.p_name);
+      settingsRows.set(body.p_gym_id, {
+        timezone: body.p_timezone, currency: body.p_currency, opening_hours: body.p_opening_hours,
+        updated_at: new Date(Date.UTC(2026, 10, 29, 0, 0, counts.settingsWrites)).toISOString(),
+      });
+      return send(200, true);
+    }
+
+    if (["/rest/v1/gyms", "/rest/v1/gym_settings"].includes(uri.pathname)
+      && ["POST", "PATCH", "PUT", "DELETE"].includes(request.method)) {
+      counts.settingsDirectWrites++;
+      return fail(403, "42501");
     }
 
     if (uri.pathname === "/rest/v1/members" && request.method === "POST") {
@@ -321,7 +376,7 @@ async function fakeAuth() {
     fail(404, "unexpected_test_endpoint");
   });
   origin = "http://127.0.0.1:" + await listen(server);
-  return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests,
+  return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests, settingsRows,
     get recoveryLink() { return recoveryLink; },
     revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; },
     suspend(name) {
@@ -982,5 +1037,138 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assert.doesNotMatch(blocked.body, /id="member-name-updated"|name="fullName"/);
     assert.equal(auth.counts.memberUpdates, before);
     assert.deepEqual(auth.directoryRows, snapshot);
+  });
+
+  function settingsEditToken(view) {
+    const input = view.body.match(/<input\b(?=[^>]*\bname="editToken")[^>]*>/)?.[0];
+    assert.ok(input, "Settings form must carry its original edit token");
+    return decodeAttribute(input.match(/\bvalue="([^"]*)"/)?.[1]);
+  }
+
+  function settingsForm(view, overrides = {}) {
+    const fields = {
+      displayName: "  Aster Fitness  ", timezone: "America/New_York", currency: " usd ",
+      ...overrides,
+    };
+    const data = formData(view, { displayName: fields.displayName, timezone: fields.timezone, currency: fields.currency });
+    data.set("editToken", settingsEditToken(view));
+    for (let day = 0; day < 7; day++) data.set("hours-" + day + "-mode", day === 0 ? "open" : "closed");
+    data.set("hours-0-opens", fields.opens ?? "06:30");
+    data.set("hours-0-closes", fields.closes ?? "20:30");
+    return data;
+  }
+
+  await t.test("Gym Admin saves and reloads tenant settings and a stale form cannot overwrite them", async () => {
+    const admin = await signInTenant("settings-admin");
+    const path = settings(gymA);
+    const portalPage = await admin.request(portal(gymA, "admin"));
+    assert.ok(portalPage.body.includes('href="' + path + '"'));
+
+    const open = await admin.request(path);
+    assert.match(open.body, /<h1[^>]*>Gym Settings<\/h1>/);
+    assert.match(open.body, /Days start marked closed during setup/);
+    assert.match(open.body, /label[^>]+for="hours-6-mode"/);
+    assert.equal(auth.settingsRows.size, 0);
+
+    const writesBeforeSave = auth.counts.settingsWrites;
+    const saved = await admin.request(path, settingsForm(open));
+    assert.match(saved.body, /<h2[^>]*>Settings saved<\/h2>/);
+    assert.equal(auth.counts.settingsWrites, writesBeforeSave + 1);
+    assert.equal(auth.counts.settingsDirectWrites, 0);
+    assert.deepEqual(auth.settingsRows.get(gymA.id), {
+      timezone: "America/New_York", currency: "USD", opening_hours: [["06:30", "20:30"], null, null, null, null, null, null],
+      updated_at: "2026-11-29T00:00:01.000Z",
+    });
+    const snapshot = structuredClone(auth.settingsRows.get(gymA.id));
+    const stale = await admin.request(path, settingsForm(open, { timezone: "Europe/London" }));
+    assert.match(stale.body, /Settings changed since you opened the form/);
+    assert.deepEqual(auth.settingsRows.get(gymA.id), snapshot);
+    // The authorizing membership read can see a different snapshot from the form query.
+    const reader = await signInTenant("settings-stale-membership-name");
+    const loaded = await reader.request(path);
+    assert.match(loaded.body, /name="displayName"[^>]+value="Aster Fitness"/);
+    assert.match(loaded.body, /name="hours-0-opens"[^>]+value="06:30"/);
+    const resaved = await admin.request(path, settingsForm(loaded, { displayName: "Aster Studio", timezone: "Europe/London", currency: "GBP" }));
+    assert.match(resaved.body, /<h2[^>]*>Settings saved<\/h2>/);
+    assert.equal(auth.settingsRows.get(gymA.id).currency, "GBP");
+    assert.match((await admin.request("/account")).body, /Aster Studio/);
+
+    const current = structuredClone(auth.settingsRows.get(gymA.id));
+    const invalidStaleDraft = await admin.request(path, settingsForm(loaded, { displayName: " " }));
+    assert.match(invalidStaleDraft.body, /Enter a gym display name/);
+    assert.equal(settingsEditToken(invalidStaleDraft), settingsEditToken(loaded));
+    const staleAfterValidation = await admin.request(path, settingsForm(invalidStaleDraft));
+    assert.match(staleAfterValidation.body, /Settings changed since you opened the form/);
+    assert.doesNotMatch(staleAfterValidation.body, /name="editToken"/);
+    assert.deepEqual(auth.settingsRows.get(gymA.id), current);
+    assert.match((await admin.request("/account")).body, /Aster Studio/);
+  });
+
+  await t.test("rejects invalid gym settings and privileged fields and reports a pending migration", async () => {
+    const admin = await signInTenant("settings-admin");
+    const path = settings(gymA);
+    const open = await admin.request(path);
+    const before = auth.counts.settingsWrites;
+    const invalid = await admin.request(path, settingsForm(open, {
+      displayName: "  ", timezone: "Mars/Olympus", currency: "ZZZ", opens: "21:00", closes: "06:00",
+    }));
+    assert.match(invalid.body, /Enter a gym display name/);
+    assert.match(invalid.body, /Choose a valid IANA timezone/);
+    assert.match(invalid.body, /Choose a supported ISO currency/);
+    assert.match(invalid.body, /Closing time must be later on the same day/);
+    assert.match(invalid.body, /aria-describedby="hours-0-closes-error" aria-invalid="true"/);
+
+    for (const field of ["slug", "gym_id", "status", "role", "updated_at", "displayName", "editToken"]) {
+      const payload = settingsForm(open);
+      payload.append(field, "tampered");
+      const rejected = await admin.request(path, payload);
+      assert.match(rejected.body, /This submission contains unsupported settings/);
+    }
+    const unconfigured = await signInTenant("settings-read-pending");
+    const pending = await unconfigured.request(path);
+    assert.match(pending.body, /Settings activation pending/);
+    assert.doesNotMatch(pending.body, /name="displayName"|private settings schema detail/);
+    assert.equal(auth.counts.settingsWrites, before);
+  });
+
+  await t.test("fails a denied atomic settings save without falling back to separate table writes", async () => {
+    const admin = await signInTenant("settings-rpc-denied");
+    const path = settings(gymA);
+    const view = await admin.request(path);
+    const snapshot = structuredClone(auth.settingsRows.get(gymA.id));
+    const writesBeforeSave = auth.counts.settingsWrites;
+    const result = await admin.request(path, settingsForm(view, { displayName: "Unconfirmed rename" }));
+    assert.match(result.body, /Settings could not be saved/);
+    assert.doesNotMatch(result.body, /Settings saved|private settings writer error/);
+    assert.equal(auth.counts.settingsWrites, writesBeforeSave + 1);
+    assert.equal(auth.counts.settingsDirectWrites, 0);
+    assert.deepEqual(auth.settingsRows.get(gymA.id), snapshot);
+    assert.match((await admin.request("/account")).body, /Aster Studio/);
+  });
+
+  await t.test("denies signed-out, wrong-role, cross-gym, revoked and suspended settings access", async () => {
+    const admin = await signInTenant("settings-admin");
+    const path = settings(gymA);
+    const context = await admin.request(path);
+    const before = { reads: auth.counts.settingsReads, writes: auth.counts.settingsWrites };
+    const guest = browser(origin);
+    assertRedirect(await guest.request(path), "/login?status=session-required");
+    assertRedirect(await guest.request(path, settingsForm(context)), "/login?status=session-required");
+    for (const identity of ["trainer", "member", "other-admin", "suspended-admin"]) {
+      const visitor = await signInTenant(identity);
+      assertDenied(await visitor.request(path), gymA);
+      assert.match((await visitor.request(path, settingsForm(context))).body, /Workspace access denied|Gym Admin access is required/);
+    }
+    assert.deepEqual({ reads: auth.counts.settingsReads, writes: auth.counts.settingsWrites }, before);
+    for (const [identity, revoke] of [["settings-revocable", auth.revoke], ["settings-suspendable", auth.suspend]]) {
+      const visitor = await signInTenant(identity);
+      const open = await visitor.request(path);
+      revoke(identity);
+      const rejected = await visitor.request(path, settingsForm(open));
+      assert.match(rejected.body, /Workspace access denied|Gym Admin access is required/);
+    }
+    assert.equal(auth.counts.settingsWrites, before.writes);
+    assert.equal(auth.settingsRows.get(gymA.id).currency, "GBP");
+    assert.equal(auth.settingsRows.has(gymB.id), false);
   });
 });

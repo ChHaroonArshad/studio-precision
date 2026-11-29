@@ -19,6 +19,7 @@ export function AuthActionButton({ children, className, variant = "primary", ...
     <motion.button
       className={cn(buttonVariants({ size: "lg", variant }), "h-12", className)}
       initial={false}
+      tabIndex={0}
       transition={{ duration: studioMotion.control, ease: studioEase }}
       whileHover={prefersReducedMotion ? undefined : { y: -2 }}
       whileTap={prefersReducedMotion ? undefined : { scale: 0.985, y: 0 }}
