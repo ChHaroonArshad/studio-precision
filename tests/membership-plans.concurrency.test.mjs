@@ -1,0 +1,152 @@
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
+
+const exec = promisify(execFile);
+const binaries = process.env.STUDIO_TEST_POSTGRES_BIN;
+const migrations = new URL("../supabase/migrations/", import.meta.url);
+const user = "61900000-0000-4000-8000-000000000001";
+const planFirstGym = "61910000-0000-4000-8000-000000000001";
+const settingsFirstGym = "61910000-0000-4000-8000-000000000002";
+const closed = "[null,null,null,null,null,null,null]";
+const currencyFk = /23503:[^\r\n]*membership_plans_gym_currency_fkey/;
+const claim = `set local role authenticated;
+  set local request.jwt.claim.sub = '${user}';
+  set local "request.jwt.claims" = '{"sub":"${user}","role":"authenticated"}';`;
+
+function makePlan(gym, currency) {
+  return `insert into public.membership_plans (gym_id,name,duration_months,price_minor,currency,currency_minor_digits,status)
+    values ('${gym}','Concurrent plan',1,100,'${currency}',2,'inactive');`;
+}
+
+function changeCurrency(gym) {
+  return `select public.save_gym_settings('${gym}', 'Currency change', 'UTC', 'USD', '${closed}',
+    (select updated_at from public.gym_settings where gym_id='${gym}'));`;
+}
+
+test("PostgreSQL serializes first plan creation with a Gym Admin currency change in both orders", { timeout: 180000 }, async () => {
+  assert.ok(binaries, "Set STUDIO_TEST_POSTGRES_BIN to the bin directory of a local PostgreSQL 17+ distribution.");
+  const isolatedEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PG/i.test(key)));
+  const program = (name) => join(binaries, name + (process.platform === "win32" ? ".exe" : ""));
+  const run = (name, args, extra = {}) => exec(program(name), args, {
+    env: { ...isolatedEnv, ...extra }, windowsHide: true, timeout: 60000,
+  });
+  const temp = await realpath(tmpdir());
+  const root = await mkdtemp(join(temp, "studio-plans-race-"));
+  const data = join(root, "data");
+  const probe = createServer().listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const { port } = probe.address();
+  await new Promise((resolve) => probe.close(resolve));
+  const psql = ["-X", "-w", "-h", "127.0.0.1", "-p", String(port), "-U", "studio_test", "-d", "postgres", "-qAt",
+    "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose"];
+  const query = async (sql, label = "plan_observer") =>
+    (await run("psql", [...psql, "-c", sql], { PGAPPNAME: label, PGOPTIONS: "-c statement_timeout=25000" })).stdout.trim();
+  const ctl = ["-D", data, "-w", "-t", "25"];
+  let started = false;
+  try {
+    await run("initdb", ["-D", data, "-U", "studio_test", "--auth=trust", "--encoding=UTF8", "--no-locale", "--no-sync"]);
+    started = true;
+    await run("pg_ctl", [...ctl, "-l", join(root, "server.log"), "-o", `-h 127.0.0.1 -p ${port}`, "start"]);
+
+    await query(`
+      create role anon nologin;
+      create role authenticated nologin;
+      create role service_role nologin bypassrls;
+      create role phase5b_migrator login createrole bypassrls;
+      grant authenticated, anon, service_role to phase5b_migrator with inherit false, set true;
+      grant create on database postgres to phase5b_migrator;
+      alter schema public owner to phase5b_migrator;
+      create schema auth;
+      create table auth.users (id uuid primary key, email text);
+      create function auth.uid() returns uuid language sql stable set search_path = ''
+        as $$select nullif(pg_catalog.current_setting('request.jwt.claim.sub', true), '')::uuid$$;
+      revoke all on function auth.uid() from public;
+      grant usage on schema auth to phase5b_migrator, anon, authenticated, service_role;
+      grant execute on function auth.uid() to phase5b_migrator, anon, authenticated, service_role;
+      grant references (id), insert, select on auth.users to phase5b_migrator;
+    `);
+    const files = (await readdir(migrations)).filter((name) => /^\d{14}_.+\.sql$/.test(name)).sort();
+    for (const file of files) {
+      const migration = await readFile(new URL(file, migrations), "utf8");
+      await query("set session authorization phase5b_migrator;\n" + migration);
+      if (file === "20261129000200_membership_plans.sql") {
+        assert.equal(await query(`select not has_any_column_privilege(
+          'authenticated', 'public.membership_plans', 'SELECT,INSERT,UPDATE'
+        );`), "t", "Catalogue access stays closed until the currency lock is installed.");
+      }
+    }
+    assert.match(await query("show server_version;"), /^\d+/);
+    await query(`
+      insert into auth.users values ('${user}', 'concurrency@example.test');
+      insert into public.gyms (id,name,slug,status) values
+        ('${planFirstGym}','Plan first','plan-first','active'),
+        ('${settingsFirstGym}','Settings first','settings-first','active');
+      insert into public.gym_members (gym_id,user_id,role,status) values
+        ('${planFirstGym}','${user}','gym_admin','active'),
+        ('${settingsFirstGym}','${user}','gym_admin','active');
+      insert into public.gym_settings (gym_id,timezone,currency,opening_hours) values
+        ('${planFirstGym}','UTC','GBP','${closed}'),
+        ('${settingsFirstGym}','UTC','GBP','${closed}');
+    `);
+
+    async function assertRace(first, second) {
+      const leader = spawn(program("psql"), psql, {
+        env: { ...isolatedEnv, PGAPPNAME: "plan_race_first", PGOPTIONS: "-c statement_timeout=25000" },
+        windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
+      });
+      const exited = once(leader, "close");
+      let output = "";
+      let errors = "";
+      leader.stdout.on("data", (chunk) => { output += chunk; });
+      leader.stderr.on("data", (chunk) => { errors += chunk; });
+      let follower;
+      try {
+        leader.stdin.write(`begin;\n${claim}\n${first}\nselect 'race leader ready';\n`);
+        const deadline = Date.now() + 12000;
+        while (!output.includes("race leader ready") && leader.exitCode === null && Date.now() < deadline) await delay(50);
+        assert.match(output, /race leader ready/, errors);
+        follower = query(`begin; ${claim} ${second} commit;`, "plan_race_second")
+          .then(() => null, (error) => error);
+        let blocked = false;
+        while (!blocked && Date.now() < deadline) {
+          blocked = await query(`select exists (
+            select from pg_stat_activity first, pg_stat_activity second
+            where first.application_name='plan_race_first' and second.application_name='plan_race_second'
+              and first.pid = any(pg_blocking_pids(second.pid))
+          );`) === "t";
+          if (!blocked) await delay(75);
+        }
+        assert.ok(blocked, "The competing statement must actually wait for the first transaction.");
+        leader.stdin.end("commit;\n");
+        assert.equal((await exited)[0], 0, errors);
+        assert.match((await follower)?.stderr ?? "", currencyFk);
+      } finally {
+        if (leader.exitCode === null) leader.kill();
+        await exited;
+        if (follower) await follower;
+      }
+    }
+
+    await assertRace(makePlan(planFirstGym, "GBP"), changeCurrency(planFirstGym));
+    assert.equal(await query(`select g.name, s.currency, p.currency from public.gyms g
+      join public.gym_settings s on s.gym_id = g.id join public.membership_plans p on p.gym_id = g.id
+      where g.id = '${planFirstGym}';`), "Plan first|GBP|GBP");
+
+    await assertRace(changeCurrency(settingsFirstGym), makePlan(settingsFirstGym, "GBP"));
+    assert.equal(await query(`select s.currency, (select count(*) from public.membership_plans p where p.gym_id=s.gym_id)
+      from public.gym_settings s where s.gym_id='${settingsFirstGym}';`), "USD|0");
+    await query(`begin; ${claim} ${makePlan(settingsFirstGym, "USD")} commit;`);
+  } finally {
+    if (started) await run("pg_ctl", [...ctl, "-m", "fast", "stop"]);
+    assert.equal(dirname(await realpath(root)), temp);
+    await rm(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 200 });
+  }
+});

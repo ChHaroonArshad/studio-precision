@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { Settings2, UsersRound } from "lucide-react";
+import { ListChecks, Settings2, UsersRound } from "lucide-react";
 
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
 import { PortalShell } from "@/components/portal/portal-shell";
@@ -16,6 +16,7 @@ import { gymPortals, roleForPortal } from "@/config/portals";
 import { requireGymRole } from "@/lib/auth/gym-access";
 import { gymSettingsHref } from "@/lib/gyms/settings";
 import { membersDirectoryHref } from "@/lib/members/directory-filters";
+import { membershipPlansHref } from "@/lib/membership-plans/catalogue";
 
 export const metadata: Metadata = { title: "Studio workspace", robots: { index: false } };
 
@@ -58,6 +59,12 @@ async function PortalContent({ params }: PortalProps) {
               <Link href={membersDirectoryHref(access.membership.gymId)} prefetch={false}>
                 <UsersRound aria-hidden="true" />
                 Members directory
+              </Link>
+            </Button>
+            <Button asChild variant="secondary">
+              <Link href={membershipPlansHref(access.membership.gymId)} prefetch={false}>
+                <ListChecks aria-hidden="true" />
+                Membership Plans
               </Link>
             </Button>
           </div>

@@ -5,6 +5,7 @@ import { refresh, revalidatePath } from "next/cache";
 import { gymPortalHref } from "@/config/portals";
 import { requireGymRole } from "@/lib/auth/gym-access";
 import { dayField, gymSettingsEditTokenSchema, gymSettingsHref, gymSettingsSchema, weekdays, type GymSettingsState } from "@/lib/gyms/settings";
+import { planCurrencyForeignKey } from "@/lib/membership-plans/catalogue";
 
 const fields = new Set(["displayName", "timezone", "currency", "editToken", ...weekdays.flatMap((_, day) => [
   dayField(day, "mode"), dayField(day, "opens"), dayField(day, "closes"),
@@ -72,6 +73,12 @@ export async function saveGymSettings(
       p_expected_updated_at: editToken.data || null,
     });
     if (error?.code === "42501") return fail("Settings could not be saved. Your gym access or write permissions may have changed.", draft);
+    if (error?.code === "23503" && error.message.includes(planCurrencyForeignKey)) {
+      return fail("Settings were not saved. Keep the current currency and try again.", {
+        ...draft,
+        errors: { currency: "Currency is locked once the gym has a membership plan, including an inactive plan." },
+      });
+    }
     if (error?.code === "23514") {
       return fail("The database could not accept these settings. Check the timezone, currency, and opening hours.", draft);
     }

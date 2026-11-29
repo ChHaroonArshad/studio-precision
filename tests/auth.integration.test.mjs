@@ -21,6 +21,7 @@ const gymA = { id: "8ff94605-e24a-4331-aa01-028ec16f6650", name: "Aster Studio",
 const gymB = { id: "c357451d-846d-455d-91f0-5bc312b86ef8", name: "Birch Studio", status: "active" };
 const suspendedGym = { id: "0e6d819e-070f-4dc6-9f29-1a1350a9304d", name: "Closed Studio", status: "suspended" };
 const emptyGym = { id: "6d313849-840f-4c57-b71d-74a1c3fe8550", name: "Empty Studio", status: "active" };
+const kuwaitGym = { id: "e6500000-0000-4000-8000-000000000001", name: "Precision Kuwait", status: "active" };
 const fixtureCreatedAt = "2026-11-14T12:00:00.000Z";
 const fixtureUpdatedAt = "2026-11-15T09:00:00.000Z";
 const initialDirectoryRows = [
@@ -57,6 +58,10 @@ function settings(gym) {
   return portal(gym, "admin") + "/settings";
 }
 
+function plans(gym) {
+  return portal(gym, "admin") + "/membership-plans";
+}
+
 async function listen(server) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -69,9 +74,14 @@ async function fakeAuth() {
   const challenges = new Map();
   const counts = { login: 0, refresh: 0, update: 0, logout: 0, membership: 0, members: 0,
     memberInserts: 0, memberProfiles: 0, memberUpdates: 0, authRequests: 0, dataRequests: 0,
-    settingsReads: 0, settingsWrites: 0, settingsDirectWrites: 0 };
+    settingsReads: 0, settingsWrites: 0, settingsDirectWrites: 0, planReads: 0, planInserts: 0, planUpdates: 0 };
   const directoryRows = structuredClone(initialDirectoryRows);
   const settingsRows = new Map();
+  const planRows = [];
+  function hasActivePlanName(gymId, name) {
+    return planRows.some((row) => row.gym_id === gymId && row.status === "active"
+      && row.name.trim().toLowerCase() === name.trim().toLowerCase());
+  }
   const gymNames = new Map();
   const tenantFixtures = new Map();
   function tenant(name, memberships, metadata = {}, isAnonymous = false) {
@@ -109,6 +119,11 @@ async function fakeAuth() {
   tenant("settings-rpc-denied", [[gymA, "gym_admin"]]);
   tenant("settings-revocable", [[gymA, "gym_admin"]]);
   tenant("settings-suspendable", [[gymA, "gym_admin"]]);
+  tenant("plans-unconfigured", [[emptyGym, "gym_admin"]]);
+  tenant("plans-kwd", [[kuwaitGym, "gym_admin"]]);
+  tenant("plans-pending", [[gymA, "gym_admin"]]);
+  tenant("plans-revocable", [[gymA, "gym_admin"]]);
+  tenant("plans-suspendable", [[gymA, "gym_admin"]]);
   let password = fixturePassword;
   const directoryRequests = [];
   const memberPayloads = [];
@@ -247,6 +262,11 @@ async function fakeAuth() {
       counts.settingsReads++;
       const gymId = uri.searchParams.get("gym_id")?.split("eq.")[1];
       if (!managesGym(auth, gymId)) return fail(403, "42501");
+      if (uri.searchParams.get("select") === "currency") {
+        if ([...uri.searchParams.keys()].sort().join(",") !== "gym_id,select") return fail(400, "unexpected_plan_currency_projection");
+        const current = settingsRows.get(gymId);
+        return send(200, current ? [{ currency: current.currency }] : []);
+      }
       if (uri.searchParams.get("select") !== "timezone,currency,opening_hours,updated_at,gyms!inner(name)"
         || [...uri.searchParams.keys()].sort().join(",") !== "gym_id,select") {
         return fail(400, "unexpected_settings_projection");
@@ -269,6 +289,9 @@ async function fakeAuth() {
       }
       const current = settingsRows.get(body.p_gym_id);
       if (body.p_expected_updated_at !== (current?.updated_at ?? null)) return send(200, false);
+      if (current && body.p_currency !== current.currency && planRows.some((row) => row.gym_id === body.p_gym_id)) {
+        return send(409, { code: "23503", message: 'violates foreign key constraint "membership_plans_gym_currency_fkey"' });
+      }
       gymNames.set(body.p_gym_id, body.p_name);
       settingsRows.set(body.p_gym_id, {
         timezone: body.p_timezone, currency: body.p_currency, opening_hours: body.p_opening_hours,
@@ -281,6 +304,58 @@ async function fakeAuth() {
       && ["POST", "PATCH", "PUT", "DELETE"].includes(request.method)) {
       counts.settingsDirectWrites++;
       return fail(403, "42501");
+    }
+
+    if (uri.pathname === "/rest/v1/membership_plans" && request.method === "GET") {
+      counts.planReads++;
+      const query = uri.searchParams;
+      const gymId = query.get("gym_id")?.split("eq.")[1];
+      if (!managesGym(auth, gymId)) return fail(403, "42501");
+      if (auth.user.email === tenantEmail("plans-pending")) return fail(404, "PGRST205");
+      const offset = Number(query.get("offset"));
+      if (query.get("select") !== "id,name,description,duration_months,price_minor,currency,currency_minor_digits,status,updated_at"
+        || query.get("order") !== "name.asc,id.asc" || query.get("limit") !== "13" || !query.has("offset")
+        || !Number.isSafeInteger(offset) || offset < 0) return fail(400, "unexpected_plan_projection");
+      return send(200, planRows.filter((row) => row.gym_id === gymId)
+        .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+        .slice(offset, offset + 13)
+        .map(({ id, name, description, duration_months, price_minor, currency, currency_minor_digits, status, updated_at }) =>
+          ({ id, name, description, duration_months, price_minor, currency, currency_minor_digits, status, updated_at })));
+    }
+
+    if (uri.pathname === "/rest/v1/membership_plans" && request.method === "POST") {
+      counts.planInserts++;
+      if (!managesGym(auth, body.gym_id) || settingsRows.get(body.gym_id)?.currency !== body.currency) return fail(403, "42501");
+      if (Object.keys(body).sort().join(",") !== "currency,currency_minor_digits,description,duration_months,gym_id,name,price_minor,status"
+        || typeof body.price_minor !== "string" || !/^\d{1,12}$/.test(body.price_minor)
+        || request.headers.prefer?.includes("return=representation") || !request.headers.prefer?.includes("missing=default")) {
+        return fail(400, "unexpected_plan_write");
+      }
+      if (body.status === "active" && hasActivePlanName(body.gym_id, body.name)) return fail(409, "23505");
+      planRows.push({ ...body, price_minor: Number(body.price_minor), id: randomUUID(), updated_at: fixtureUpdatedAt });
+      response.writeHead(201);
+      return response.end();
+    }
+
+    if (uri.pathname === "/rest/v1/membership_plans" && request.method === "PATCH") {
+      counts.planUpdates++;
+      const query = uri.searchParams;
+      const gymId = query.get("gym_id")?.split("eq.")[1];
+      if (!managesGym(auth, gymId)) return fail(403, "42501");
+      if (Object.keys(body).join() !== "status" || !["active", "inactive"].includes(body.status)
+        || [...query.keys()].sort().join(",") !== "gym_id,id,status,updated_at"
+        || !request.headers.prefer?.includes("count=exact") || request.headers.prefer?.includes("return=representation")) {
+        return fail(400, "unexpected_plan_update");
+      }
+      const current = planRows.find((row) => row.gym_id === gymId && query.get("id") === "eq." + row.id
+        && query.get("status") === "eq." + row.status && query.get("updated_at") === "eq." + row.updated_at);
+      if (current) {
+        if (body.status === "active" && hasActivePlanName(gymId, current.name)) return fail(409, "23505");
+        current.status = body.status;
+        current.updated_at = new Date(Date.UTC(2026, 10, 29, 0, 0, counts.planUpdates)).toISOString();
+      }
+      response.writeHead(204, { "Content-Range": current ? "0-0/1" : "*/0" });
+      return response.end();
     }
 
     if (uri.pathname === "/rest/v1/members" && request.method === "POST") {
@@ -376,7 +451,7 @@ async function fakeAuth() {
     fail(404, "unexpected_test_endpoint");
   });
   origin = "http://127.0.0.1:" + await listen(server);
-  return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests, settingsRows,
+  return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests, settingsRows, planRows,
     get recoveryLink() { return recoveryLink; },
     revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; },
     suspend(name) {
@@ -432,7 +507,7 @@ function assertRedirect(result, path) {
     "Expected a server-rendered redirect to " + path);
 }
 
-test("Studio Precision authentication and authorization through Next.js and Supabase SSR", { timeout: 600000 }, async (t) => {
+test("Studio Precision authentication and authorization through Next.js and Supabase SSR", { timeout: 900000 }, async (t) => {
   const auth = await fakeAuth();
   t.after(() => auth.server.close());
   const portProbe = createServer();
@@ -1170,5 +1245,150 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assert.equal(auth.counts.settingsWrites, before.writes);
     assert.equal(auth.settingsRows.get(gymA.id).currency, "GBP");
     assert.equal(auth.settingsRows.has(gymB.id), false);
+  });
+
+  function createPlanForm(view, overrides = {}) {
+    const values = { name: "  Foundation  ", description: "  Studio access  ", duration: "1", price: "149.99", status: "active", ...overrides };
+    const form = formData(view, { name: values.name, price: values.price });
+    const currency = view.body.match(/<input\b(?=[^>]*\bname="reviewedCurrency")[^>]*>/)?.[0]?.match(/\bvalue="([A-Z]{3})"/)?.[1];
+    assert.ok(currency, "The plan form must carry its reviewed currency");
+    for (const [key, value] of Object.entries({ reviewedCurrency: currency, ...values })) form.set(key, value);
+    return form;
+  }
+
+  function planStatusForm(view, label) {
+    const form = [...view.body.matchAll(/<form\b[^>]*>[\s\S]*?<\/form>/g)]
+      .find(([candidate]) => candidate.includes('aria-label="' + label + '"'));
+    assert.ok(form, "Expected an accessible status action for " + label);
+    return formData({ body: form[0] }, {});
+  }
+
+  await t.test("creates exact tenant prices and preserves terms on plan status changes", async () => {
+    const admin = await signInTenant("settings-admin");
+    const path = plans(gymA);
+    assert.ok((await admin.request(portal(gymA, "admin"))).body.includes('href="' + path + '"'));
+    const empty = await admin.request(path);
+    assert.match(empty.body, /No plans yet/);
+    assert.match(empty.body, /Plan price \(GBP\)/);
+    assert.match((await admin.request(path, createPlanForm(empty))).body, /Membership plan created/);
+    const created = auth.planRows[0];
+    assert.deepEqual({ ...created, id: undefined }, {
+      gym_id: gymA.id, name: "Foundation", description: "Studio access", duration_months: 1,
+      price_minor: 14999, currency: "GBP", currency_minor_digits: 2, status: "active", updated_at: fixtureUpdatedAt, id: undefined,
+    });
+    const view = await admin.request(path);
+    assert.match(view.body, /GBP 149\.99/);
+    assert.match((await admin.request(path, createPlanForm(view, { name: "Custom block", duration: "custom", customMonths: "6", price: "0.01", status: "inactive" }))).body, /Membership plan created/);
+    const original = structuredClone(created);
+    const deactivate = planStatusForm(view, "Deactivate Foundation");
+    assert.match((await admin.request(path, deactivate)).body, /Plan deactivated/);
+    assert.equal(created.status, "inactive");
+    assert.match((await admin.request(path, planStatusForm(view, "Deactivate Foundation"))).body, /This plan changed or is unavailable/);
+    const inactive = await admin.request(path);
+    assert.match((await admin.request(path, planStatusForm(inactive, "Reactivate Foundation"))).body, /Plan activated/);
+    assert.deepEqual({ ...created, updated_at: original.updated_at }, original);
+  });
+
+  await t.test("rejects invalid catalogue fields, duplicate names, currency changes and protected fields", async () => {
+    const admin = await signInTenant("settings-admin");
+    const path = plans(gymA);
+    const view = await admin.request(path);
+    const before = auth.counts.planInserts;
+    const invalid = await admin.request(path, createPlanForm(view, { duration: "custom", customMonths: "61", price: "12.345" }));
+    assert.match(invalid.body, /Enter 1 to 60 whole months/);
+    assert.match(invalid.body, /up to 2 decimal places/);
+    assert.match((await admin.request(path, createPlanForm(view, { price: "0.00", status: "inactive" }))).body, /Enter a positive amount/);
+    for (const [field, val] of [["gym_id", gymB.id], ["price_minor", "10"], ["currency", "USD"], ["id", randomUUID()]]) {
+      const poisoned = createPlanForm(view, { name: "Tampered plan" });
+      poisoned.append(field, val);
+      assert.match((await admin.request(path, poisoned)).body, /submission contains unsupported fields/);
+    }
+    const otherAdmin = await signInTenant("other-admin");
+    const otherPath = plans(gymB);
+    auth.settingsRows.set(gymB.id, { currency: "GBP" });
+    try {
+      const staleCurrency = createPlanForm(await otherAdmin.request(otherPath), { name: "Old currency" });
+      auth.settingsRows.set(gymB.id, { currency: "USD" });
+      assert.match((await otherAdmin.request(otherPath, staleCurrency)).body, /gym’s currency changed/);
+    } finally {
+      auth.settingsRows.delete(gymB.id);
+    }
+    assert.equal(auth.counts.planInserts, before);
+    assert.match((await admin.request(path, createPlanForm(view, { name: "foundation" }))).body, /An active plan with this name already exists/);
+    assert.match((await admin.request(path, createPlanForm(view, { name: "custom BLOCK" }))).body, /Membership plan created/);
+    const replacementView = await admin.request(path);
+    assert.match((await admin.request(path, planStatusForm(replacementView, "Reactivate Custom block"))).body,
+      /An active plan already uses this name/);
+    assert.equal(auth.planRows.find((row) => row.name === "Custom block").status, "inactive");
+    const statusAttack = planStatusForm(view, "Deactivate Foundation");
+    statusAttack.append("price_minor", "1");
+    const beforeUpdates = auth.counts.planUpdates;
+    assert.match((await admin.request(path, statusAttack)).body, /This submission is invalid/);
+    assert.equal(auth.counts.planUpdates, beforeUpdates);
+    assert.equal(auth.planRows[0].price_minor, 14999);
+  });
+
+  await t.test("locks gym currency through the settings RPC and allows other settings to save", async () => {
+    const admin = await signInTenant("settings-admin");
+    const path = settings(gymA);
+    const before = structuredClone(auth.settingsRows.get(gymA.id));
+    const view = await admin.request(path);
+    const rejected = await admin.request(path, settingsForm(view, { currency: "USD", displayName: "Blocked rename" }));
+    assert.match(rejected.body, /Currency is locked once the gym has a membership plan/);
+    assert.deepEqual(auth.settingsRows.get(gymA.id), before);
+    assert.match((await admin.request("/account")).body, /Aster Studio/);
+    const saved = await admin.request(path, settingsForm(view, { currency: "GBP", displayName: "Aster Studio", timezone: "Europe/Paris" }));
+    assert.match(saved.body, /Settings saved/);
+    assert.equal(auth.settingsRows.get(gymA.id).timezone, "Europe/Paris");
+    assert.equal(auth.settingsRows.get(gymA.id).currency, "GBP");
+  });
+
+  await t.test("uses zero and three-decimal gym currencies and handles unconfigured and pending catalogues", async () => {
+    auth.settingsRows.set(gymB.id, { currency: "JPY" });
+    auth.settingsRows.set(kuwaitGym.id, { currency: "KWD" });
+    const japanese = await signInTenant("other-admin");
+    const japanPath = plans(gymB);
+    const japaneseForm = await japanese.request(japanPath);
+    assert.doesNotMatch(japaneseForm.body, /Foundation|GBP 149/);
+    assert.match((await japanese.request(japanPath, createPlanForm(japaneseForm, { price: "500.0" }))).body, /whole amount/);
+    assert.match((await japanese.request(japanPath, createPlanForm(japaneseForm, { price: "500" }))).body, /Membership plan created/);
+    assert.match((await japanese.request(japanPath)).body, /JPY 500/);
+    const kuwaiti = await signInTenant("plans-kwd");
+    const kuwaitPath = plans(kuwaitGym);
+    const kuwaitiForm = await kuwaiti.request(kuwaitPath);
+    assert.match((await kuwaiti.request(kuwaitPath, createPlanForm(kuwaitiForm, { price: "1.235" }))).body, /Membership plan created/);
+    assert.match((await kuwaiti.request(kuwaitPath)).body, /KWD 1\.235/);
+    const unconfigured = await signInTenant("plans-unconfigured");
+    assert.match((await unconfigured.request(plans(emptyGym))).body, /Set your gym currency/);
+    const pending = await signInTenant("plans-pending");
+    const pendingPage = await pending.request(plans(gymA));
+    assert.match(pendingPage.body, /Catalogue activation pending/);
+    assert.doesNotMatch(pendingPage.body, /name="reviewedCurrency"/);
+  });
+
+  await t.test("denies wrong roles, cross-gym, signed-out, revoked and suspended plan access", async () => {
+    const admin = await signInTenant("settings-admin");
+    const path = plans(gymA);
+    const view = await admin.request(path);
+    const before = { reads: auth.counts.planReads, inserts: auth.counts.planInserts, updates: auth.counts.planUpdates };
+    const guest = browser(origin);
+    assertRedirect(await guest.request(path), "/login?status=session-required");
+    assertRedirect(await guest.request(path, createPlanForm(view)), "/login?status=session-required");
+    for (const identity of ["trainer", "member", "other-admin", "suspended-admin"]) {
+      const visitor = await signInTenant(identity);
+      assertDenied(await visitor.request(path), gymA);
+      assert.match((await visitor.request(path, createPlanForm(view))).body, /Workspace access denied|Gym Admin access is required/);
+      assert.match((await visitor.request(path, planStatusForm(view, "Deactivate Foundation"))).body, /Workspace access denied|verify Gym Admin access/);
+    }
+    assert.deepEqual({ reads: auth.counts.planReads, inserts: auth.counts.planInserts, updates: auth.counts.planUpdates }, before);
+    for (const [identity, disable] of [["plans-revocable", auth.revoke], ["plans-suspendable", auth.suspend]]) {
+      const visitor = await signInTenant(identity);
+      const editable = await visitor.request(path);
+      disable(identity);
+      assert.match((await visitor.request(path, createPlanForm(editable))).body, /Workspace access denied|Gym Admin access is required/);
+      assert.match((await visitor.request(path, planStatusForm(editable, "Deactivate Foundation"))).body, /Workspace access denied|verify Gym Admin access/);
+    }
+    assert.equal(auth.counts.planInserts, before.inserts);
+    assert.equal(auth.counts.planUpdates, before.updates);
   });
 });
