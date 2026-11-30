@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ListChecks, Plus } from "lucide-react";
+import { CalendarRange, ListChecks, Plus, TicketPlus } from "lucide-react";
 import { connection } from "next/server";
 import { Suspense } from "react";
 
 import { CreatePlanForm, PlanStatusForm } from "@/components/membership-plans/plan-forms";
+import { OperationHeader, PanelHeading } from "@/components/operations/page-header";
+import { OperationReveal } from "@/components/operations/reveal";
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
 import { PortalShell } from "@/components/portal/portal-shell";
 import { Badge } from "@/components/ui/badge";
@@ -42,24 +44,12 @@ async function Catalogue({ params, searchParams }: PageProps) {
   ]);
 
   return (
-    <PortalShell backHref={adminHref} backLabel="Gym Admin">
-      <header className="mt-5 flex flex-wrap items-end justify-between gap-5 border-b border-border pb-6">
-        <div className="flex min-w-0 items-start gap-4">
-          <span className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-sage-soft text-sage-deep">
-            <ListChecks aria-hidden="true" className="size-5" />
-          </span>
-          <div className="min-w-0">
-            <p className="type-label break-words text-sage-deep">{gymName}</p>
-            <h1 className="mt-1 type-section-title text-foreground">Membership Plans</h1>
-            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">Set the terms for memberships your gym can offer.</p>
-          </div>
-        </div>
-        {catalogue.kind === "ready" && currency.kind === "ready" ? (
-          <Button asChild variant="secondary"><a href="#new-plan"><Plus aria-hidden="true" /> New plan</a></Button>
-        ) : null}
-      </header>
+    <PortalShell backHref={adminHref} backLabel="Gym Admin" operational>
+      <OperationHeader gym={gymName} title="Membership Plans" emblem={<ListChecks />}
+        detail="Set prices and durations for the memberships your gym offers."
+        actions={catalogue.kind === "ready" && currency.kind === "ready" ? <Button asChild variant="secondary" size="lg"><a href="#new-plan"><Plus aria-hidden="true" />New plan</a></Button> : undefined} />
       {catalogue.kind !== "ready" ? (
-        <Card className="mt-6 space-y-3 p-5 sm:p-7" role="status">
+        <Card className="mt-6 space-y-3 rounded-2xl p-5 sm:p-7" role="status">
           <h2 className="text-base font-bold">{catalogue.kind === "pending" ? "Catalogue activation pending" : "Catalogue could not be loaded"}</h2>
           <p className="text-sm text-muted-foreground">{catalogue.kind === "pending"
             ? "Membership Plans will be available once this environment has the required database access."
@@ -67,36 +57,41 @@ async function Catalogue({ params, searchParams }: PageProps) {
           <Button asChild variant="secondary"><a href={currentHref}>Reload catalogue</a></Button>
         </Card>
       ) : (
-        <div className="mt-6 grid items-start gap-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+        <div className="mt-5 grid items-start gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
           <section aria-labelledby="catalogue-title" className="min-w-0">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="type-section-title" id="catalogue-title">Catalogue</h2>
-              {currency.kind === "ready" ? <Badge variant="sage">Gym currency · {currency.code}</Badge> : null}
+              <h2 className="text-xl font-bold tracking-tight" id="catalogue-title">Catalogue</h2>
+              {currency.kind === "ready" ? <Badge className="rounded-full" variant="gold">Gym currency · {currency.code}</Badge> : null}
             </div>
             {catalogue.plans.length ? (
-              <ul className="space-y-3">
-                {catalogue.plans.map((plan) => (
+              <ul className="grid gap-4 sm:grid-cols-2">
+                {catalogue.plans.map((plan, index) => (
                   <li key={plan.id}>
-                    <Card className="space-y-4 p-5">
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <h3 className="break-words text-base font-bold">{plan.name}</h3>
-                          <p className="mt-1 text-sm text-muted-foreground">{plan.duration_months} {plan.duration_months === 1 ? "month" : "months"}</p>
+                    <OperationReveal className="h-full" delay={Math.min(index, 4) * 0.055}>
+                    <Card className="motion-control flex h-full min-w-0 flex-col overflow-hidden rounded-2xl transition-[border-color,box-shadow] hover:border-sage/35 hover:shadow-lifted focus-within:border-sage/45">
+                      <div className={plan.status === "active" ? "border-b border-sage/15 bg-[#eaf0e7] px-4 py-4 sm:px-5" : "border-b border-border bg-[#f0ebe0] px-4 py-4 sm:px-5"}>
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <h3 className="min-w-0 flex-1 text-sm leading-snug font-extrabold [overflow-wrap:anywhere] sm:text-base">{plan.name}</h3>
+                          <Badge className="rounded-full bg-surface-raised" variant={plan.status === "active" ? "sage" : "neutral"}>
+                            <span aria-hidden="true" className={plan.status === "active" ? "size-1.5 rounded-full bg-sage-deep" : "size-1.5 rounded-full border border-current"} />
+                            {plan.status === "active" ? "Active" : "Inactive"}
+                          </Badge>
                         </div>
-                        <p className="type-number text-lg font-bold text-foreground">{formatPlanPrice(plan.price_minor, plan.currency, plan.currency_minor_digits)}</p>
+                        <p className="type-number mt-3 text-[clamp(1.5rem,2.2vw,2.1rem)] leading-tight font-extrabold tracking-[-0.03em] text-sage-deep [overflow-wrap:anywhere]">{formatPlanPrice(plan.price_minor, plan.currency, plan.currency_minor_digits)}</p>
+                        <p className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"><CalendarRange aria-hidden="true" className="size-4 shrink-0" />{plan.duration_months} {plan.duration_months === 1 ? "month" : "months"}</p>
                       </div>
-                      {plan.description ? <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">{plan.description}</p> : null}
-                      <div className="flex flex-wrap items-start justify-between gap-3 border-t border-border pt-4">
-                        <Badge variant={plan.status === "active" ? "sage" : "neutral"}>{plan.status === "active" ? "Active" : "Inactive"}</Badge>
+                      {plan.description ? <p className="px-4 pt-4 whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground sm:px-5">{plan.description}</p> : null}
+                      <div className="mt-auto px-4 pt-4 pb-4 sm:px-5">
                         <PlanStatusForm action={changeMembershipPlanStatus.bind(null, authorizedGym, plan.id, plan.status, plan.updated_at)}
                           name={plan.name} permalink={currentHref} status={plan.status} />
                       </div>
                     </Card>
+                    </OperationReveal>
                   </li>
                 ))}
               </ul>
             ) : (
-              <Card className="space-y-2 p-5 sm:p-7">
+              <Card className="space-y-2 rounded-2xl border-dashed p-5 sm:p-7">
                 <h3 className="font-bold">{page === 1 ? "No plans yet" : "No plans on this page"}</h3>
                 <p className="text-sm text-muted-foreground">{page === 1 ? "Create a plan to start your membership catalogue." : "Return to the first page to see the catalogue."}</p>
               </Card>
@@ -113,11 +108,9 @@ async function Catalogue({ params, searchParams }: PageProps) {
           </section>
 
           <section aria-labelledby="create-plan-title" className="min-w-0 scroll-mt-6" id="new-plan" tabIndex={-1}>
-            <Card className="space-y-4 p-5 sm:p-7">
-              <div>
-                <h2 className="type-section-title" id="create-plan-title">Create a plan</h2>
-                <p className="mt-1 text-sm leading-relaxed text-muted-foreground">Price, currency, and duration are fixed once saved.</p>
-              </div>
+            <OperationReveal delay={0.11}>
+            <Card className="space-y-4 rounded-2xl p-4 sm:p-6">
+              <PanelHeading title="Create a plan" id="create-plan-title" icon={<TicketPlus aria-hidden="true" />} detail="Price, currency, and duration are fixed once saved." />
               {currency.kind === "ready" ? (
                 <CreatePlanForm action={createMembershipPlan.bind(null, authorizedGym)} currency={currency.code}
                   digits={currency.digits} permalink={currentHref} />
@@ -132,6 +125,7 @@ async function Catalogue({ params, searchParams }: PageProps) {
                 </div>
               )}
             </Card>
+            </OperationReveal>
           </section>
         </div>
       )}

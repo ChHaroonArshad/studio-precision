@@ -1,10 +1,11 @@
 "use client";
 
-import { Check } from "lucide-react";
 import { useActionState, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import type { CreatePlanState, CreatePlanValues, PlanStatusState } from "@/app/(portal)/gyms/[gymId]/admin/membership-plans/actions";
 import { authInputClassName, FormField } from "@/components/auth/form-field";
+import { OperationNotice, OperationSubmit } from "@/components/operations/form-feedback";
+import { OperationReveal } from "@/components/operations/reveal";
 import { Button } from "@/components/ui/button";
 import { maxPlanPriceMinor, planDurations, formatPlanPrice, type PlanStatus } from "@/lib/membership-plans/catalogue";
 import { cn } from "@/lib/utils";
@@ -71,9 +72,7 @@ function PlanCreationFields({ action, currency, digits, permalink, focusOnMount,
 
   if (state.status === "success") return (
     <div className="space-y-4">
-      <p className="flex items-center gap-2 text-sm font-bold text-sage-deep" ref={feedback} role="status" tabIndex={-1}>
-        <Check aria-hidden="true" className="size-4" /> {state.message}
-      </p>
+      <OperationNotice ref={feedback} tone="success" tabIndex={-1}>{state.message}</OperationNotice>
       <Button asChild variant="secondary">
         <a href={permalink} onClick={(event) => { event.preventDefault(); onStartOver(); }}>Create another plan</a>
       </Button>
@@ -96,13 +95,14 @@ function PlanCreationFields({ action, currency, digits, permalink, focusOnMount,
   return (
     <form action={dispatch} aria-busy={pending} className="space-y-4" noValidate onSubmit={submit} ref={form}>
       <input name="reviewedCurrency" type="hidden" value={draft.reviewedCurrency} />
-      {error ? <p className="rounded-md border border-danger/30 bg-danger-soft p-3 text-sm font-semibold text-danger" ref={feedback} role="alert" tabIndex={-1}>{error.message}</p> : null}
+      {error ? <OperationNotice ref={feedback} tone="error" tabIndex={-1}>{error.message}</OperationNotice> : null}
       <fieldset className="min-w-0 space-y-4" disabled={pending}>
         <FormField label="Plan name" name="name" error={error?.errors?.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} required value={draft.name} />
         <PlanField error={error?.errors?.description} label="Description (optional)" name="description">
           <textarea {...control("description")} className={cn(control("description").className, "h-auto min-h-20 resize-y py-3")}
             onChange={(event) => setDraft({ ...draft, description: event.target.value })} rows={2} />
         </PlanField>
+        <div className="space-y-4 rounded-xl border border-border bg-[#f8f6ef] p-3.5 sm:p-4">
         <PlanField error={error?.errors?.duration} label="Duration" name="duration">
           <select {...control("duration")} onChange={(event) => setDraft({ ...draft, duration: event.target.value })} required>
             <option disabled value="">Select a duration</option>
@@ -110,11 +110,12 @@ function PlanCreationFields({ action, currency, digits, permalink, focusOnMount,
             <option value="custom">Custom duration</option>
           </select>
         </PlanField>
-        {draft.duration === "custom" ? <FormField error={error?.errors?.customMonths} hint="1 to 60 whole months." inputMode="numeric" label="Custom months" name="customMonths"
-          onChange={(event) => setDraft({ ...draft, customMonths: event.target.value })} required value={draft.customMonths} /> : null}
+        {draft.duration === "custom" ? <OperationReveal><FormField error={error?.errors?.customMonths} hint="1 to 60 whole months." inputMode="numeric" label="Custom months" name="customMonths"
+          onChange={(event) => setDraft({ ...draft, customMonths: event.target.value })} required value={draft.customMonths} /></OperationReveal> : null}
         <FormField error={error?.errors?.price} hint={`${priceHint} Maximum ${formatPlanPrice(String(maxPlanPriceMinor), currency, digits)}.`}
           inputMode={digits === 0 ? "numeric" : "decimal"} label={`Plan price (${currency})`} name="price"
           onChange={(event) => setDraft({ ...draft, price: event.target.value })} required value={draft.price} />
+        </div>
         <PlanField error={error?.errors?.status} label="Initial status" name="status">
           <select {...control("status")} onChange={(event) => setDraft({ ...draft, status: event.target.value })} required>
             <option value="active">Active</option>
@@ -122,7 +123,7 @@ function PlanCreationFields({ action, currency, digits, permalink, focusOnMount,
           </select>
         </PlanField>
       </fieldset>
-      <Button disabled={pending} size="lg" type="submit">{pending ? "Saving…" : "Create plan"}</Button>
+      <OperationSubmit pending={pending}>Create plan</OperationSubmit>
     </form>
   );
 }
@@ -134,12 +135,11 @@ export function PlanStatusForm({ action, name, status, permalink }: {
   const actionLabel = status === "active" ? "Deactivate" : "Reactivate";
   return (
     <form action={dispatch} aria-busy={pending} className="space-y-2">
-      <Button aria-label={actionLabel + " " + name} disabled={pending} size="sm" type="submit" variant="secondary">
+      <Button aria-label={actionLabel + " " + name} className="min-h-10" disabled={pending} type="submit" variant={status === "active" ? "secondary" : "primary"}>
         {pending ? "Updating…" : actionLabel}
       </Button>
       {!pending && state.status !== "idle" ? (
-        <p className={cn("text-sm", state.status === "error" ? "text-danger" : "text-sage-deep")}
-          role={state.status === "error" ? "alert" : "status"}>{state.message}</p>
+        <OperationNotice tone={state.status === "error" ? "error" : "success"}>{state.message}</OperationNotice>
       ) : null}
     </form>
   );

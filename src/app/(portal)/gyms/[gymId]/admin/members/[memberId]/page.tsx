@@ -1,14 +1,16 @@
-import { PencilLine } from "lucide-react";
+import { Fingerprint, PencilLine } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
 
 import { EditMemberForm } from "@/components/members/edit-member-form";
+import { memberInitials, MemberStatus } from "@/components/members/member-identity";
 import { MembershipTimeline, MembershipTimelineLoading } from "@/components/memberships/membership-timeline";
+import { OperationHeader, PanelHeading } from "@/components/operations/page-header";
+import { OperationReveal } from "@/components/operations/reveal";
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
 import { PortalShell } from "@/components/portal/portal-shell";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -60,8 +62,8 @@ async function ProfileContent({ params, searchParams }: Props) {
     const missing = result.kind === "missing";
     const pending = !missing && result.grantMissing;
     return (
-      <PortalShell backHref={backHref} backLabel="Back to Members">
-        <Card className="mt-6 p-5 sm:p-6">
+      <PortalShell backHref={backHref} backLabel="Back to Members" operational>
+        <Card className="mt-6 rounded-2xl p-5 sm:p-6">
           <h1 className="type-section-title text-foreground">
             {missing ? "Member not found" : pending ? "Member profile access is pending" : "Member profile could not be loaded"}
           </h1>
@@ -86,28 +88,25 @@ async function ProfileContent({ params, searchParams }: Props) {
   const editHref = profileHref + (profileHref.includes("?") ? "&" : "?") + "edit=1";
 
   return (
-    <PortalShell backHref={backHref} backLabel="Back to Members">
-      <header className="mt-6 flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
-        <div className="min-w-0">
-          <p className="type-label break-words text-sage-deep">{gym.gymName}</p>
-          <h1 className="mt-2 type-section-title text-foreground [overflow-wrap:anywhere]">{member.full_name}</h1>
-        </div>
-        {active && !editing ? (
-          <Button asChild><Link href={editHref + "#edit-member"} prefetch={false}><PencilLine aria-hidden="true" />Edit full name</Link></Button>
-        ) : null}
-      </header>
-      <Card className="mt-6 p-5 sm:p-6">
+    <PortalShell backHref={backHref} backLabel="Back to Members" operational>
+      <OperationHeader compact={editing || query.membership === "manage"} gym={gym.gymName} title={member.full_name}
+        emblem={<span className="text-lg font-extrabold sm:text-xl">{memberInitials(member.full_name)}</span>}
+        detail={<span className="flex flex-wrap items-center gap-2.5"><span className="type-number [overflow-wrap:anywhere]">{member.member_number}</span><MemberStatus active={active} /></span>}
+        actions={active && !editing ? <Button asChild variant="secondary"><Link href={editHref + "#edit-member"} prefetch={false}><PencilLine aria-hidden="true" />Edit full name</Link></Button> : undefined} />
+      {editing ? (
+        <OperationReveal className="mt-5" delay={0.055}>
+          <Card className="scroll-mt-4 rounded-2xl border-gold/40 p-4 sm:p-6" id="edit-member" tabIndex={-1}>
+            <EditMemberForm action={editMemberName.bind(null, gym.gymId, member.id)} currentName={member.full_name}
+              key={editHref} permalink={editHref} profileHref={profileHref} />
+          </Card>
+        </OperationReveal>
+      ) : null}
+      <div className="mt-5 grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]">
+      <OperationReveal delay={0.055}>
+      <Card className="rounded-2xl p-4 sm:p-6">
         <section aria-labelledby="member-details">
-          <h2 className="type-section-title text-foreground" id="member-details">Member details</h2>
-          <dl className="mt-5 grid grid-cols-1 gap-x-6 gap-y-5 text-sm min-[420px]:grid-cols-2">
-            <div>
-              <dt className="font-semibold text-muted-foreground">Member number</dt>
-              <dd className="mt-1 font-semibold tabular-nums text-foreground [overflow-wrap:anywhere]">{member.member_number}</dd>
-            </div>
-            <div>
-              <dt className="font-semibold text-muted-foreground">Status</dt>
-              <dd className="mt-1"><Badge variant={active ? "sage" : "neutral"}>{active ? "Active" : "Archived"}</Badge></dd>
-            </div>
+          <PanelHeading title="Member details" id="member-details" icon={<Fingerprint aria-hidden="true" />} />
+          <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-border pt-4 text-sm xl:grid-cols-1">
             <div>
               <dt className="font-semibold text-muted-foreground">Created</dt>
               <dd className="mt-1 tabular-nums text-foreground"><MemberTimestamp value={member.created_at} /></dd>
@@ -120,16 +119,12 @@ async function ProfileContent({ params, searchParams }: Props) {
           {!active ? <p className="mt-5 border-t border-border pt-4 text-sm text-muted-foreground">Archived members are read-only.</p> : null}
         </section>
       </Card>
-      {editing ? (
-        <Card className="mt-6 scroll-mt-4 p-5 sm:p-6" id="edit-member" tabIndex={-1}>
-          <EditMemberForm action={editMemberName.bind(null, gym.gymId, member.id)} currentName={member.full_name}
-            key={editHref} permalink={editHref} profileHref={profileHref} />
-        </Card>
-      ) : null}
+      </OperationReveal>
       <Suspense fallback={<MembershipTimelineLoading />}>
         <MembershipTimeline profile={result} profileHref={profileHref} editing={query.membership === "manage"}
           page={membershipHistoryPage(query.membershipPage)} />
       </Suspense>
+      </div>
     </PortalShell>
   );
 }

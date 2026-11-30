@@ -1,18 +1,18 @@
-import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, ListFilter, Search } from "lucide-react";
 import Form from "next/form";
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
 import { memberSearchLimit, membersDirectoryHref, type DirectoryFilters } from "@/lib/members/directory-filters";
 
-const controlClass = "motion-control h-11 w-full rounded-md border border-border-strong bg-surface-raised px-3 text-sm text-foreground transition-colors hover:border-sage focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage-deep";
+const controlClass = "motion-control h-11 w-full min-w-0 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-foreground shadow-sm transition-[border-color,box-shadow] placeholder:text-muted-foreground hover:border-sage focus-visible:border-sage-deep focus-visible:ring-2 focus-visible:ring-sage/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage-deep";
 
 export function DirectoryFiltersForm({ gymId, filters }: { gymId: string; filters: DirectoryFilters }) {
   const filtered = filters.search || filters.status !== "all";
   return (
     <Form
       action={membersDirectoryHref(gymId)}
-      className="grid gap-3 sm:grid-cols-[minmax(12rem,1fr)_minmax(9rem,11rem)_auto] sm:items-end"
+      className="grid gap-x-4 gap-y-3 min-[480px]:grid-cols-[minmax(0,1fr)_minmax(8rem,0.45fr)] lg:grid-cols-[minmax(0,1.3fr)_minmax(8rem,0.55fr)_auto] lg:items-end"
       key={JSON.stringify([filters.search, filters.status])}
       prefetch={false}
       role="search"
@@ -40,8 +40,8 @@ export function DirectoryFiltersForm({ gymId, filters }: { gymId: string; filter
           <option value="archived">Archived</option>
         </select>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button size="lg" type="submit">Apply filters</Button>
+      <div className="flex flex-wrap items-center gap-2 min-[480px]:col-span-2 lg:col-span-1">
+        <Button className="min-h-11 border-sage/35 hover:border-sage hover:bg-sage-soft/70" size="lg" type="submit" variant="secondary"><ListFilter aria-hidden="true" />Apply filters</Button>
         {filtered ? (
           <Button asChild size="lg" variant="ghost">
             <Link href={membersDirectoryHref(gymId)} prefetch={false}>Clear filters</Link>

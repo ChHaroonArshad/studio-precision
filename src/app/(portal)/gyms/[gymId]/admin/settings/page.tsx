@@ -5,6 +5,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 
 import { GymSettingsForm } from "@/components/gyms/gym-settings-form";
+import { OperationHeader } from "@/components/operations/page-header";
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
 import { PortalShell } from "@/components/portal/portal-shell";
 import { Button } from "@/components/ui/button";
@@ -50,19 +51,11 @@ async function SettingsContent({ params }: { params: Promise<{ gymId: string }> 
   const currencyNames = new Intl.DisplayNames("en", { type: "currency" });
 
   return (
-    <PortalShell backHref={adminHref} backLabel="Gym Admin">
-      <header className="mt-5 flex items-start gap-4 border-b border-border pb-6">
-        <span className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-sage-soft text-sage-deep">
-          <Settings2 aria-hidden="true" className="size-5" />
-        </span>
-        <div className="min-w-0">
-          <p className="type-label break-words text-sage-deep">{gymName}</p>
-          <h1 className="mt-1 type-section-title text-foreground">Gym Settings</h1>
-          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">Manage how your gym is named and configure its local time, currency, and weekly hours.</p>
-        </div>
-      </header>
+    <PortalShell backHref={adminHref} backLabel="Gym Admin" operational>
+      <OperationHeader gym={gymName} title="Gym Settings" emblem={<Settings2 />}
+        detail="Update your gym profile, local time, billing currency, and weekly hours." />
       {unavailable ? (
-        <Card className="mt-6 space-y-3 px-5 py-6 sm:px-7" role="status">
+        <Card className="mt-6 space-y-3 rounded-2xl px-5 py-6 sm:px-7" role="status">
           <h2 className="text-base font-bold text-foreground">{pending ? "Settings activation pending" : "Settings could not be loaded"}</h2>
           <p className="text-sm text-muted-foreground">
             {pending ? "Gym Settings will be editable once this environment has the required database access." : "Try refreshing the page."}

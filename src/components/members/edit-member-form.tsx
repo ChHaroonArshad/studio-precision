@@ -1,10 +1,14 @@
 "use client";
 
 import Link from "next/link";
+import { PencilLine } from "lucide-react";
 import { useActionState, useEffect, useRef, useState, type FormEvent } from "react";
 
 import type { EditMemberState } from "@/app/(portal)/gyms/[gymId]/admin/members/[memberId]/actions";
 import { FormField } from "@/components/auth/form-field";
+import { OperationNotice, OperationSubmit } from "@/components/operations/form-feedback";
+import { PanelHeading } from "@/components/operations/page-header";
+import { OperationReveal } from "@/components/operations/reveal";
 import { Button } from "@/components/ui/button";
 
 export function EditMemberForm({ action, currentName, profileHref, permalink }: {
@@ -39,28 +43,30 @@ export function EditMemberForm({ action, currentName, profileHref, permalink }: 
 
   if (state.status === "success") {
     return (
+      <OperationReveal>
       <section className="space-y-4" aria-labelledby="member-name-updated">
-        <div role="status">
+        <div className="rounded-xl border border-sage/25 bg-sage-soft/60 p-4" role="status">
           <h2 className="type-section-title text-foreground" id="member-name-updated" ref={confirmation} tabIndex={-1}>Member name updated</h2>
         </div>
         <Button asChild variant="secondary"><Link href={profileHref} prefetch={false}>Done</Link></Button>
       </section>
+      </OperationReveal>
     );
   }
 
   const error = state.status === "error" && !pending ? state : undefined;
   return (
-    <form action={formAction} aria-busy={pending} className="max-w-lg space-y-5" onSubmit={handleSubmit} ref={form}>
-      <h2 className="type-section-title text-foreground">Edit full name</h2>
+    <form action={formAction} aria-busy={pending} className="space-y-5" onSubmit={handleSubmit} ref={form}>
+      <PanelHeading title="Edit full name" icon={<PencilLine aria-hidden="true" />} />
       {error?.message ? (
-        <p className="rounded-md border border-border bg-background/60 p-3 text-sm font-semibold text-foreground" data-form-error role="alert" tabIndex={-1}>
+        <OperationNotice data-form-error tone="error" tabIndex={-1}>
           {error.message}
-        </p>
+        </OperationNotice>
       ) : null}
       <FormField disabled={pending} error={error?.fieldError} id="member-full-name" label="Full name" name="fullName"
         onChange={(event) => setName(event.target.value)} required value={name} />
       <div className="flex flex-wrap gap-2">
-        <Button disabled={pending} size="lg" type="submit">{pending ? "Saving…" : "Save name"}</Button>
+        <OperationSubmit pending={pending}>Save name</OperationSubmit>
         {pending ? <span className="sr-only" role="status">Saving member name.</span> : (
           <Button asChild size="lg" variant="secondary"><Link href={profileHref} prefetch={false}>Cancel</Link></Button>
         )}
