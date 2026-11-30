@@ -1,10 +1,12 @@
-import { ArrowDownRight, LockKeyhole } from "lucide-react";
+import { ArrowDownRight, CreditCard, LockKeyhole } from "lucide-react";
 import Image from "next/image";
 
 import { Badge } from "@/components/ui/badge";
+import { MemberDashboardMemberships } from "@/components/memberships/member-dashboard-memberships";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Reveal } from "@/components/ui/reveal";
+import type { MemberDashboardData } from "@/lib/memberships/member-dashboard";
 import { cn } from "@/lib/utils";
 
 import { dashboardDefinitions, type DashboardRole } from "./config";
@@ -12,8 +14,9 @@ import type { DashboardPanelData, DashboardPreview } from "./dashboard-data";
 import { RoleDashboardShell } from "./dashboard-shell";
 
 type DashboardProps =
-  | { role: Exclude<DashboardRole, "super-admin">; scope: string; firstName?: string; preview?: never }
-  | { role: DashboardRole; scope: string; firstName?: string; preview: DashboardPreview };
+  | { role: "trainer"; scope: string; firstName?: string; preview?: never; liveMembership?: never }
+  | { role: DashboardRole; scope: string; firstName?: string; preview: DashboardPreview; liveMembership?: never }
+  | { role: "member"; scope: string; firstName?: string; preview?: never; liveMembership: { data: MemberDashboardData; href: string; page: number } };
 
 const heroSurfaces: Record<DashboardRole, string> = {
   trainer: "bg-[#293b32]",
@@ -21,7 +24,7 @@ const heroSurfaces: Record<DashboardRole, string> = {
   "super-admin": "bg-[#302822]",
 };
 
-function DashboardHero({ role, firstName, preview }: DashboardProps) {
+function DashboardHero({ role, scope, firstName, preview, liveMembership }: DashboardProps) {
   const definition = dashboardDefinitions[role];
   const label = role === "super-admin" ? "Platform overview" : firstName
     ? (role === "trainer" ? "Good to see you, " : "Welcome back, ") + firstName
@@ -50,14 +53,14 @@ function DashboardHero({ role, firstName, preview }: DashboardProps) {
         <h1 className="mt-3 max-w-[22ch] font-sans text-[clamp(1.85rem,4vw,3.4rem)] leading-[1.12] font-semibold tracking-[-0.035em] [overflow-wrap:anywhere]" id="role-heading">
           {label}
         </h1>
-        <p className="mt-3 max-w-xl text-sm leading-relaxed text-[#f3f0e8] sm:text-base">{definition.intro}</p>
+        <p className="mt-3 max-w-xl text-sm leading-relaxed text-[#f3f0e8] sm:text-base">{liveMembership ? "See your membership dates, upcoming renewals, and past terms." : definition.intro}</p>
       </div>
       <div className={cn("relative min-w-0 rounded-lg border border-white/20 p-4 sm:max-w-md sm:p-5", role === "super-admin" ? "bg-[#211b17]/75" : "bg-[#1e3028]/80")}>
         <div className="flex items-center justify-between gap-3">
-          <p className="text-xs font-bold tracking-[0.08em] text-[#eee3cd] uppercase">{definition.featureLabel}</p>
+          <p className="text-xs font-bold tracking-[0.08em] text-[#eee3cd] uppercase">{liveMembership ? "Your gym" : definition.featureLabel}</p>
           <FeatureIcon aria-hidden="true" className="size-4 shrink-0 text-[#eee3cd]" />
         </div>
-        <p className="mt-2 text-base leading-snug font-semibold text-white sm:text-lg">{preview?.feature.title ?? definition.featurePending}</p>
+        <p className="mt-2 text-base leading-snug font-semibold text-white sm:text-lg [overflow-wrap:anywhere]">{liveMembership ? scope : preview?.feature.title ?? definition.featurePending}</p>
         {preview?.feature.detail ? <p className="mt-1 text-sm leading-relaxed text-[#f3f0e8]">{preview.feature.detail}</p> : null}
       </div>
     </section>
@@ -164,8 +167,12 @@ function DashboardPanel({ panel, data }: { panel: SectionDefinition; data?: Dash
 }
 
 export function RoleDashboard(props: DashboardProps) {
-  const { role, scope, preview } = props;
+  const { role, scope, preview, liveMembership } = props;
   const definition = dashboardDefinitions[role];
+  const panels = liveMembership ? [
+    ...definition.panels.filter(({ id }) => id !== "membership"),
+    { id: "payments", title: "Payments", icon: CreditCard, empty: "Payment information will appear when billing is connected." },
+  ] : definition.panels;
   return (
     <RoleDashboardShell preview={Boolean(preview)} role={role} scope={scope}>
       {preview ? (
@@ -174,9 +181,11 @@ export function RoleDashboard(props: DashboardProps) {
         </p>
       ) : null}
       <Reveal><DashboardHero {...props} /></Reveal>
-      <Reveal className="mt-5 sm:mt-6" delay={0.06}><Metrics role={role} values={preview?.metrics} /></Reveal>
+      <Reveal className="mt-5 sm:mt-6" delay={0.06}>
+        {liveMembership ? <MemberDashboardMemberships {...liveMembership} /> : <Metrics role={role} values={preview?.metrics} />}
+      </Reveal>
       <div className="mt-4 grid gap-4 xl:mt-5 xl:grid-cols-5 xl:gap-5">
-        {definition.panels.map((panel, index) => (
+        {panels.map((panel: SectionDefinition, index) => (
           <Reveal className={cn("min-w-0", panel.wide ? "xl:col-span-3" : "xl:col-span-2")} delay={Math.min(index, 3) * 0.035} key={panel.id}>
             <DashboardPanel data={preview?.panels[panel.id]} panel={panel} />
           </Reveal>

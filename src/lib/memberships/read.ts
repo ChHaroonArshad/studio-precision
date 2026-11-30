@@ -17,7 +17,7 @@ const planTerms = z.object({
   currency: z.string().regex(/^[A-Z]{3}$/),
   currency_minor_digits: z.number().int().min(0).max(3),
 });
-const assignment = planTerms.extend({
+export const membershipAssignmentSchema = planTerms.extend({
   id: z.uuid(),
   previous_id: z.uuid().nullable(),
   plan_name: z.string().min(1),
@@ -26,17 +26,18 @@ const assignment = planTerms.extend({
 });
 const planOption = planTerms.extend({ id: z.uuid(), name: z.string().min(1) });
 
-export type MembershipAssignment = z.infer<typeof assignment>;
+export type MembershipAssignment = z.infer<typeof membershipAssignmentSchema>;
 export type AssignmentPlanOption = z.infer<typeof planOption>;
-const fields = "id,previous_id,plan_name,starts_on,ends_before,duration_months,price_minor,currency,currency_minor_digits";
-const pageSize = 12;
+export const membershipAssignmentFields = "id,previous_id,plan_name,starts_on,ends_before,duration_months,price_minor,currency,currency_minor_digits";
+export const membershipHistoryPageSize = 12;
+const pageSize = membershipHistoryPageSize;
 
 export function membershipHistoryPage(page?: string | string[]) {
   return typeof page === "string" && /^[1-9][0-9]{0,5}$/.test(page) ? Number(page) : 1;
 }
 
 export async function readMembershipTimeline(supabase: Supabase, gymId: string, memberId: string, page: number) {
-  const entries = () => supabase.from("membership_assignments").select(fields).eq("gym_id", gymId).eq("member_id", memberId);
+  const entries = () => supabase.from("membership_assignments").select(membershipAssignmentFields).eq("gym_id", gymId).eq("member_id", memberId);
   const start = (page - 1) * pageSize;
   try {
     const [history, settings] = await Promise.all([
@@ -44,7 +45,7 @@ export async function readMembershipTimeline(supabase: Supabase, gymId: string, 
       supabase.from("gym_settings").select("timezone").eq("gym_id", gymId).maybeSingle(),
     ]);
     if (history.error) return { kind: ["PGRST205", "42P01", "42501"].includes(history.error.code) ? "pending" : "unavailable" } as const;
-    const parsed = z.array(assignment).safeParse(history.data);
+    const parsed = z.array(membershipAssignmentSchema).safeParse(history.data);
     if (!parsed.success || settings.error) return { kind: "unavailable" } as const;
     const zone = z.object({ timezone: z.string().min(1) }).nullable().safeParse(settings.data);
     if (!zone.success) return { kind: "unavailable" } as const;
@@ -56,8 +57,8 @@ export async function readMembershipTimeline(supabase: Supabase, gymId: string, 
       today ? entries().lte("starts_on", today).gt("ends_before", today).maybeSingle() : null,
     ]);
     if (latestResponse?.error || currentResponse?.error) return { kind: "unavailable" } as const;
-    const latest = assignment.nullable().safeParse(latestResponse ? latestResponse.data : parsed.data[0] ?? null);
-    const current = assignment.nullable().safeParse(currentResponse?.data ?? null);
+    const latest = membershipAssignmentSchema.nullable().safeParse(latestResponse ? latestResponse.data : parsed.data[0] ?? null);
+    const current = membershipAssignmentSchema.nullable().safeParse(currentResponse?.data ?? null);
     if (!latest.success || !current.success) return { kind: "unavailable" } as const;
     return { kind: "ready", timezone, today, latest: latest.data, current: current.data,
       history: parsed.data.slice(0, pageSize), hasNext: parsed.data.length > pageSize } as const;

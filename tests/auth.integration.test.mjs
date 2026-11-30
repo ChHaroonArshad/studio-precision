@@ -137,6 +137,46 @@ async function fakeAuth() {
   tenant("assignment-customer", [[assignmentGym, "member"]]);
   tenant("assignment-revocable", [[assignmentGym, "gym_admin"]]);
   tenant("assignment-suspendable", [[assignmentGym, "gym_admin"]]);
+  tenant("dashboard-member", [[gymA, "member"], [gymB, "member"]], { first_name: "Metadata name" });
+  tenant("dashboard-unlinked", [[gymA, "member"]]);
+  tenant("dashboard-empty", [[gymA, "member"]]);
+  tenant("dashboard-expired", [[gymA, "member"]]);
+  tenant("dashboard-no-timezone", [[gymA, "member"]]);
+  tenant("dashboard-pending", [[gymA, "member"]]);
+  tenant("dashboard-error", [[gymA, "member"]]);
+  tenant("dashboard-revoked", [[gymA, "member", "revoked"]]);
+  tenant("dashboard-suspended", [[suspendedGym, "member"]]);
+  tenant("dashboard-anonymous", [[gymA, "member"]], {}, true);
+  const assignmentFields = "id,previous_id,plan_name,starts_on,ends_before,duration_months,price_minor,currency,currency_minor_digits";
+  const dashboardRequests = [];
+  const dashboardContexts = new Map();
+  const timezone = "America/New_York";
+  const today = calendarDateInZone(timezone);
+  const date = new Date(today + "T00:00:00Z");
+  date.setUTCDate(date.getUTCDate() - 1);
+  const start = date.toISOString().slice(0, 10);
+  const renewalStart = membershipEndDate(start, 1);
+  function dashboard(name, gym, fullName, periods, zone = timezone) {
+    const rows = [];
+    for (const [plan, startsOn] of periods) {
+      rows.push({ id: randomUUID(), previous_id: rows.at(-1)?.id ?? null, plan_name: plan,
+        starts_on: startsOn, ends_before: membershipEndDate(startsOn, 1), duration_months: 1,
+        price_minor: plan === "My next renewal" ? 250000 : 200000, currency: "PKR", currency_minor_digits: 2 });
+    }
+    dashboardContexts.set(tenantEmail(name) + gym.id, {
+      context: { full_name: fullName, member_id: name === "dashboard-unlinked" ? null : randomUUID(), timezone: zone }, rows,
+    });
+  }
+  dashboard("member", gymA, "Riley Morgan", []);
+  const past = Array.from({ length: 12 }, (_, index) => ["Past plan " + (index + 1), new Date(Date.UTC(2024, index, 1)).toISOString().slice(0, 10)]);
+  dashboard("dashboard-member", gymA, "  Samira Patel  ", [...past, ["My current snapshot", start], ["My next renewal", renewalStart],
+    ["Third booked term", membershipEndDate(renewalStart, 1)]]);
+  dashboard("dashboard-member", gymB, "Samira Patel", [["Birch future snapshot", renewalStart]]);
+  dashboard("dashboard-unlinked", gymA, "Casey Unlinked", []);
+  dashboard("dashboard-empty", gymA, null, []);
+  dashboard("dashboard-expired", gymA, "Expired Member", [["Previous snapshot", "2024-02-29"]]);
+  dashboard("dashboard-no-timezone", gymA, "Missing Zone", [["Dated history", "2024-02-29"]], null);
+  dashboard("dashboard-error", gymA, "Provider Error", [["Failed history", start]]);
   let password = fixturePassword;
   const directoryRequests = [];
   const memberPayloads = [];
@@ -147,6 +187,12 @@ async function fakeAuth() {
   function managesGym(auth, gymId) {
     return tenantFixtures.get(auth?.user.email)?.rows.some((row) => row.gym_id === gymId && row.role === "gym_admin"
       && row.status === "active" && row.gyms.status === "active");
+  }
+  function dashboardFor(auth, gymId) {
+    const fixture = tenantFixtures.get(auth?.user.email);
+    if (!fixture || fixture.isAnonymous || !fixture.rows.some((row) => row.gym_id === gymId
+      && row.role === "member" && row.status === "active" && row.gyms.status === "active")) return undefined;
+    return dashboardContexts.get(auth.user.email + gymId);
   }
 
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -345,13 +391,44 @@ async function fakeAuth() {
           ({ id, name, description, duration_months, price_minor, currency, currency_minor_digits, status, updated_at })));
     }
 
+    if (uri.pathname === "/rest/v1/rpc/member_dashboard_context" && request.method === "GET") {
+      const gymId = uri.searchParams.get("p_gym_id");
+      dashboardRequests.push({ kind: "context", gymId });
+      if ([...uri.searchParams.keys()].join(",") !== "p_gym_id") return fail(400, "unexpected_dashboard_context");
+      if (auth?.user.email === tenantEmail("dashboard-pending")) return fail(404, "PGRST202");
+      const fixture = dashboardFor(auth, gymId);
+      return send(200, fixture ? [fixture.context] : []);
+    }
+
     if (uri.pathname === "/rest/v1/membership_assignments" && request.method === "GET") {
-      if (!assignmentState.ready) return fail(404, "PGRST205");
       const query = uri.searchParams;
       const gymId = query.get("gym_id")?.split("eq.")[1];
       const memberId = query.get("member_id")?.split("eq.")[1];
+      if (query.get("select") === assignmentFields && !managesGym(auth, gymId)) {
+        const fixture = dashboardFor(auth, gymId);
+        if (!fixture || memberId !== fixture.context.member_id) return fail(403, "42501");
+        dashboardRequests.push({ kind: "history", gymId, memberId, ...Object.fromEntries(query) });
+        if (auth.user.email === tenantEmail("dashboard-error")) {
+          return send(500, { code: "fixture_outage", message: "private history provider detail" });
+        }
+        const from = query.get("starts_on");
+        const until = query.get("ends_before");
+        const offset = Number(query.get("offset"));
+        const limit = Number(query.get("limit"));
+        if (from?.startsWith("lte.") && until === "gt." + from.slice(4)) {
+          return send(200, fixture.rows.filter((row) => row.starts_on <= from.slice(4) && row.ends_before > until.slice(3)));
+        }
+        if (from?.startsWith("gt.") && query.get("order") === "starts_on.asc" && limit === 1) {
+          return send(200, fixture.rows.filter((row) => row.starts_on > from.slice(3)).slice(0, 1));
+        }
+        if (query.get("order") === "starts_on.desc" && [1, 13].includes(limit) && !from && !until) {
+          return send(200, fixture.rows.toReversed().slice(offset, offset + limit));
+        }
+        return fail(400, "unexpected_dashboard_history_filters");
+      }
+      if (!assignmentState.ready) return fail(404, "PGRST205");
       if (!managesGym(auth, gymId) || !memberId) return fail(403, "42501");
-      if (query.get("select") !== "id,previous_id,plan_name,starts_on,ends_before,duration_months,price_minor,currency,currency_minor_digits") {
+      if (query.get("select") !== assignmentFields) {
         return fail(400, "unexpected_assignment_projection");
       }
       const rows = assignmentRows.filter((row) => row.gym_id === gymId && row.member_id === memberId)
@@ -515,7 +592,7 @@ async function fakeAuth() {
   });
   origin = "http://127.0.0.1:" + await listen(server);
   return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests, settingsRows, planRows,
-    assignmentRows, assignmentState,
+    assignmentRows, assignmentState, dashboardRequests,
     get recoveryLink() { return recoveryLink; },
     revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; },
     suspend(name) {
@@ -820,7 +897,66 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assert.doesNotMatch(memberPage.body, /Monthly studio and group training plan|Preview data/);
     assertDenied(await member.request(portal(gymA, "trainer")), gymA);
     assertDenied(await member.request(portal(gymB, "member")), gymB);
-    assert.equal(auth.counts.dataRequests - requestsBefore, auth.counts.membership - membershipsBefore);
+    assert.equal(auth.counts.dataRequests - requestsBefore, auth.counts.membership - membershipsBefore + 4);
+  });
+
+  await t.test("shows verified member snapshots and the closest renewal with scoped server pagination", async () => {
+    const member = await signInTenant("dashboard-member");
+    const first = await member.request(portal(gymA, "member") + "?memberId=" + foreignMember.id);
+    assertPortal(first, gymA, "Member", "Welcome back, Samira");
+    assert.match(first.body, /data-membership-status="Active"/);
+    assert.match(first.body, /My current snapshot/);
+    assert.match(first.body, /PKR 2,000\.00/);
+    assert.match(first.body, /PKR 2,500\.00/);
+    assert.match(first.body, /Upcoming renewal<\/strong><br\/>My next renewal/);
+    assert.match(first.body, /Days remaining/);
+    assert.match(first.body, /membershipPage=2#membership-history/);
+    assert.match(first.body, /America\/New_York/);
+    assert.doesNotMatch(first.body, /Birch future snapshot|Past plan 1<|Preview data|Studio visits|Metadata name|Mark as paid/);
+    const second = await member.request(portal(gymA, "member") + "?membershipPage=2");
+    assert.match(second.body, /My current snapshot/);
+    assert.match(second.body.replaceAll("<!-- -->", ""), /Page 2/);
+    assert.match(second.body, /Past plan 1</);
+    assert.match(second.body, /Newer terms/);
+    const anotherGym = await member.request(portal(gymB, "member"));
+    assert.match(anotherGym.body, /data-membership-status="Upcoming"/);
+    assert.match(anotherGym.body, /Birch future snapshot/);
+    assert.doesNotMatch(anotherGym.body, /My current snapshot|Past plan/);
+    assert.ok(auth.dashboardRequests.some((entry) => entry.gymId === gymA.id && entry.limit === "13" && entry.offset === "12"));
+    assert.ok(auth.dashboardRequests.every((entry) => entry.memberId !== foreignMember.id));
+  });
+
+  await t.test("handles expired, unlinked, empty, missing timezone and unavailable Member data", async () => {
+    for (const [account, pattern] of [
+      ["dashboard-expired", /data-membership-status="Expired"/], ["dashboard-unlinked", /No linked member record/],
+      ["dashboard-empty", /No membership assigned/], ["dashboard-no-timezone", /once your gym sets its timezone/],
+      ["dashboard-pending", /Membership access pending/], ["dashboard-error", /Membership could not be loaded/],
+    ]) {
+      const user = await signInTenant(account);
+      const requestsBefore = auth.dashboardRequests.length;
+      const page = await user.request(portal(gymA, "member"));
+      assert.match(page.body, pattern);
+      assert.doesNotMatch(page.body, /private history provider detail|Preview data/);
+      if (account === "dashboard-unlinked") assert.equal(auth.dashboardRequests.length - requestsBefore, 1);
+      if (account === "dashboard-empty") assertPortal(page, gymA, "Member", "Welcome back");
+      if (account === "dashboard-no-timezone") assert.match(page.body, /Dated history/);
+      if (account === "dashboard-error") assert.match(page.body, /Reload membership/);
+    }
+  });
+
+  await t.test("blocks revoked, suspended, wrong-role, signed-out and anonymous Auth before Member data reads", async () => {
+    const requestsBefore = auth.dashboardRequests.length;
+    for (const [account, gym] of [["dashboard-revoked", gymA], ["dashboard-suspended", suspendedGym],
+      ["other-admin", gymB], ["trainer", gymA], ["member", gymB]]) {
+      const user = await signInTenant(account);
+      assertDenied(await user.request(portal(gym, "member")), gym);
+    }
+    const member = await signInTenant("dashboard-member");
+    assertDenied(await member.request(portal(gymA, "admin")), gymA);
+    const anonymous = await signInTenant("dashboard-anonymous");
+    assertRedirect(await anonymous.request(portal(gymA, "member")), "/login?status=session-required");
+    assertRedirect(await browser(origin).request(portal(gymA, "member")), "/login?status=session-required");
+    assert.equal(auth.dashboardRequests.length, requestsBefore);
   });
 
   await t.test("serves development role previews with synthetic data and zero Supabase requests", async () => {

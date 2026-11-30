@@ -12,19 +12,22 @@ import { RoleDashboard } from "@/components/role-dashboard/role-dashboard";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
-import { gymPortals, roleForPortal } from "@/config/portals";
+import { gymPortalHref, gymPortals, roleForPortal } from "@/config/portals";
 import { requireGymRole } from "@/lib/auth/gym-access";
 import { gymSettingsHref } from "@/lib/gyms/settings";
 import { membersDirectoryHref } from "@/lib/members/directory-filters";
 import { membershipPlansHref } from "@/lib/membership-plans/catalogue";
+import { readMemberDashboard } from "@/lib/memberships/member-dashboard";
+import { membershipHistoryPage } from "@/lib/memberships/read";
 
 export const metadata: Metadata = { title: "Studio workspace", robots: { index: false } };
 
 type PortalProps = {
   params: Promise<{ gymId: string; portal: string }>;
+  searchParams: Promise<{ membershipPage?: string | string[] }>;
 };
 
-async function PortalContent({ params }: PortalProps) {
+async function PortalContent({ params, searchParams }: PortalProps) {
   await connection();
   const { gymId, portal } = await params;
   const role = roleForPortal(portal);
@@ -35,7 +38,16 @@ async function PortalContent({ params }: PortalProps) {
     return <PortalAccessMessage unavailable={access.kind === "unavailable"} />;
   }
 
-  if (role === "trainer" || role === "member") {
+  if (role === "member") {
+    const { gymId, gymName } = access.membership;
+    const page = membershipHistoryPage((await searchParams).membershipPage);
+    const data = await readMemberDashboard(access.supabase, gymId, page);
+    const firstName = data.kind === "ready" || data.kind === "unlinked" ? data.firstName : undefined;
+    return <RoleDashboard firstName={firstName} role="member" scope={gymName}
+      liveMembership={{ data, href: gymPortalHref(gymId, "member"), page }} />;
+  }
+
+  if (role === "trainer") {
     return <RoleDashboard firstName={access.firstName} role={role} scope={access.membership.gymName} />;
   }
 

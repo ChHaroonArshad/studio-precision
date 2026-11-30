@@ -29,3 +29,14 @@ export function calendarDateInZone(timezone: string, now = new Date()) {
 export function formatMembershipDate(value: string) {
   return dateFormatter.format(new Date(value + "T00:00:00.000Z"));
 }
+
+export function termStatus(today: string, startsOn: string, endsBefore: string) {
+  if (today < startsOn) return "Upcoming";
+  return today < endsBefore ? "Active" : "Expired";
+}
+
+export function membershipDaysRemaining(today: string, endsBefore: string) {
+  // Use UTC midnights as calendar-day ordinals after resolving the local date.
+  const difference = Date.parse(endsBefore + "T00:00:00Z") - Date.parse(today + "T00:00:00Z");
+  return Math.max(0, difference / 86_400_000);
+}

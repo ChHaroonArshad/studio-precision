@@ -105,7 +105,7 @@ select is((select count(id) from public.membership_assignments),0::bigint,'train
 select throws_ok($$select public.append_membership_assignment('5c020000-0000-4000-8000-000000000001','5c030000-0000-4000-8000-000000000001','5c040000-0000-4000-8000-000000000001','2024-01-31',null)$$,'42501',null,'trainer cannot append');
 set local request.jwt.claim.sub='5c010000-0000-4000-8000-000000000003';
 set local "request.jwt.claims"='{"sub":"5c010000-0000-4000-8000-000000000003","role":"authenticated"}';
-select is((select count(id) from public.membership_assignments),0::bigint,'customer cannot see even own history in this phase');
+select is((select count(id) from public.membership_assignments),2::bigint,'customer sees only their linked history');
 select throws_ok($$select public.append_membership_assignment('5c020000-0000-4000-8000-000000000001','5c030000-0000-4000-8000-000000000001','5c040000-0000-4000-8000-000000000001','2024-01-31',null)$$,'42501',null,'customer cannot append');
 set local request.jwt.claim.sub='5c010000-0000-4000-8000-000000000004';
 set local "request.jwt.claims"='{"sub":"5c010000-0000-4000-8000-000000000004","role":"authenticated"}';

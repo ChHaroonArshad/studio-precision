@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calendarDateInZone, isCalendarDate, membershipEndDate } from "../src/lib/memberships/dates.ts";
+import { calendarDateInZone, isCalendarDate, membershipDaysRemaining, membershipEndDate, termStatus } from "../src/lib/memberships/dates.ts";
 
 test("membership dates reject rollover, timestamps, zero years and invalid durations", () => {
   for (const value of ["2025-02-29", "2024-04-31", "2024-2-01", "0000-01-01", "2024-03-01T00:00:00Z"]) {
@@ -25,4 +25,14 @@ test("the membership day follows the gym timezone across UTC midnight and DST", 
   assert.equal(calendarDateInZone("Asia/Karachi", instant), "2026-11-30");
   assert.equal(calendarDateInZone("America/New_York", instant), "2026-11-29");
   assert.equal(calendarDateInZone("America/New_York", new Date("2025-03-09T07:01:00.000Z")), "2025-03-09");
+});
+
+test("member status uses inclusive starts and exclusive expiry across renewals and DST", () => {
+  assert.equal(termStatus("2024-02-28", "2024-02-29", "2024-03-29"), "Upcoming");
+  assert.equal(termStatus("2024-02-29", "2024-02-29", "2024-03-29"), "Active");
+  assert.equal(termStatus("2024-03-29", "2024-02-29", "2024-03-29"), "Expired");
+  assert.equal(termStatus("2024-03-29", "2024-03-29", "2024-04-29"), "Active");
+  assert.equal(membershipDaysRemaining("2024-03-09", "2024-03-11"), 2);
+  assert.equal(membershipDaysRemaining("2024-04-01", "2024-03-29"), 0);
+  assert.equal(membershipDaysRemaining("2024-02-28", "2024-03-01"), 2);
 });
