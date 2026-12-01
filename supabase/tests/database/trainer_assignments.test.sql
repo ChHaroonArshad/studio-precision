@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = extensions, public, pg_catalog;
-select plan(55);
+select plan(66);
 
 insert into auth.users (id,email)
 select ('71010000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid, 'trainer-qa-' || n || '@example.test'
@@ -41,6 +41,12 @@ select ok(not pg_has_role('authenticated','studio_trainer_directory_reader','MEM
   and not pg_has_role('authenticated','studio_trainer_assignment_writer','MEMBER')
   and not has_schema_privilege('studio_trainer_directory_reader','studio_private','CREATE')
   and not has_schema_privilege('studio_trainer_assignment_writer','studio_private','CREATE'),'API callers cannot assume function owners or modify private schema');
+select ok(not pg_has_role('authenticated','studio_trainer_lifecycle_writer','MEMBER')
+  and not has_function_privilege('authenticated','studio_private.end_trainer_assignments_on_ineligibility()','EXECUTE')
+  and not has_any_column_privilege('authenticated','studio_private.trainer_assignment_fences','SELECT,INSERT,UPDATE'), 'lifecycle and serialization remain private to database operations');
+select ok(not has_any_column_privilege('studio_trainer_lifecycle_writer','public.trainer_assignments','INSERT')
+  and not has_column_privilege('studio_trainer_lifecycle_writer','public.trainer_assignments','assigned_at','UPDATE')
+  and not has_table_privilege('studio_trainer_lifecycle_writer','public.trainer_assignments','DELETE'),'lifecycle can close rows but cannot create, rewrite or remove history');
 select ok((select not prosecdef and proconfig=array['search_path=""'] from pg_proc where oid='public.change_trainer_assignment(uuid,uuid,uuid,uuid)'::regprocedure)
   and (select prosecdef and proconfig=array['search_path=""'] and pg_get_userbyid(proowner)='studio_trainer_assignment_writer'
     from pg_proc where oid='studio_private.change_trainer_assignment(uuid,uuid,uuid,uuid)'::regprocedure),'write wrapper and definer pin the search path');
@@ -131,5 +137,29 @@ set local request.jwt.claim.sub='71010000-0000-4000-8000-000000000003';
 set local "request.jwt.claims"='{"sub":"71010000-0000-4000-8000-000000000003","role":"authenticated","is_anonymous":false}';
 select is((select count(*) from public.trainer_assignment_members('71020000-0000-4000-8000-000000000001')),0::bigint,'revoking access immediately hides a previously assigned member');
 reset role;
+select is((select count(*) from public.trainer_assignments where member_id='71030000-0000-4000-8000-000000000002' and ended_at is not null),1::bigint,'revocation closes the assignment in the same transaction');
+update public.gym_members set status='active' where gym_id='71020000-0000-4000-8000-000000000001' and user_id='71010000-0000-4000-8000-000000000003';
+set local role authenticated;
+select is((select count(*) from public.trainer_assignment_members('71020000-0000-4000-8000-000000000001')),0::bigint,'restoring Trainer membership does not reopen ended assignments');
+reset role;
+set local role authenticated;
+set local request.jwt.claim.sub='71010000-0000-4000-8000-000000000001';
+set local "request.jwt.claims"='{"sub":"71010000-0000-4000-8000-000000000001","role":"authenticated","is_anonymous":false}';
+select is(public.change_trainer_assignment('71020000-0000-4000-8000-000000000001','71030000-0000-4000-8000-000000000002','71010000-0000-4000-8000-000000000003',null),'assigned','Gym Admin can explicitly assign the restored trainer');
+set local request.jwt.claim.sub='71010000-0000-4000-8000-000000000003';
+set local "request.jwt.claims"='{"sub":"71010000-0000-4000-8000-000000000003","role":"authenticated","is_anonymous":false}';
+select is((select count(*) from public.trainer_assignment_members('71020000-0000-4000-8000-000000000001')),1::bigint,'fresh assignment restores access to the intended member');
+reset role;
+update public.members set status='archived' where id='71030000-0000-4000-8000-000000000002';
+set local role authenticated;
+select is((select count(*) from public.trainer_assignment_members('71020000-0000-4000-8000-000000000001')),0::bigint,'archiving the member hides their assignment');
+reset role;
+update public.members set status='active' where id='71030000-0000-4000-8000-000000000002';
+set local role authenticated;
+select is((select count(*) from public.trainer_assignment_members('71020000-0000-4000-8000-000000000001')),0::bigint,'restoring a member does not reopen ended assignments');
+reset role;
+select is((select count(*) from public.trainer_assignments where member_id='71030000-0000-4000-8000-000000000002' and ended_at is not null),2::bigint,'both lifecycle endings preserve their assignment history');
+select is((select count(*) from public.trainer_assignments where gym_id='71020000-0000-4000-8000-000000000002' and ended_at is null),1::bigint,'lifecycle actions did not modify another gym');
+select ok((select bool_and(ended_at >= assigned_at) from public.trainer_assignments where member_id='71030000-0000-4000-8000-000000000002'),'both preserved periods have consistent boundaries');
 select * from finish();
 rollback;

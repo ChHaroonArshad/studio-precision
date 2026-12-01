@@ -97,7 +97,7 @@ test("PostgreSQL serializes pricing, membership, attendance, and trainer assignm
         ('${settingsFirstGym}','UTC','GBP','${closed}');
     `);
 
-    async function assertRace(first, second, expectedError) {
+    async function assertRace(first, second, expectedError, { firstSetup = claim, secondSetup = claim, secondBegin = "begin;" } = {}) {
       const leader = spawn(program("psql"), psql, {
         env: { ...isolatedEnv, PGAPPNAME: "plan_race_first", PGOPTIONS: "-c statement_timeout=25000" },
         windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
@@ -109,11 +109,11 @@ test("PostgreSQL serializes pricing, membership, attendance, and trainer assignm
       leader.stderr.on("data", (chunk) => { errors += chunk; });
       let follower;
       try {
-        leader.stdin.write(`begin;\n${claim}\n${first}\nselect 'race leader ready';\n`);
+        leader.stdin.write(`begin;\n${firstSetup}\n${first}\nselect 'race leader ready';\n`);
         const deadline = Date.now() + 12000;
         while (!output.includes("race leader ready") && leader.exitCode === null && Date.now() < deadline) await delay(50);
         assert.match(output, /race leader ready/, errors);
-        follower = query(`begin; ${claim} ${second} commit;`, "plan_race_second")
+        follower = query(`${secondBegin} ${secondSetup} ${second} commit;`, "plan_race_second")
           .then((stdout) => ({ stdout }), (error) => ({ error }));
         let blocked = false;
         while (!blocked && Date.now() < deadline) {
@@ -205,6 +205,40 @@ test("PostgreSQL serializes pricing, membership, attendance, and trainer assignm
       assert.equal(await query(`select count(*), bool_and(ended_at is not null) from public.trainer_assignments where member_id='${member}';`), "2|t");
       assert.equal(await query(`select before.ended_at = after.assigned_at from public.trainer_assignments before,
         public.trainer_assignments after where before.id='${original}' and after.id='${latest}';`), "t");
+    });
+
+    await t.test("trainer revocation and member archival serialize with assignment writes and cannot reopen a link", async () => {
+      const member = "61920000-0000-4000-8000-000000000004";
+      const trainer = "61900000-0000-4000-8000-000000000005";
+      const gym = planFirstGym;
+      await query(`insert into auth.users (id,email) values ('${trainer}','trainer-lifecycle@example.test');
+        insert into public.gym_members (gym_id,user_id,role,status) values ('${gym}','${trainer}','trainer','active');
+        insert into public.members (id,gym_id,member_number,full_name) values ('${member}','${gym}','RACE-004','Lifecycle Race Member');`);
+      const assign = `select public.change_trainer_assignment('${gym}','${member}','${trainer}',null);`;
+      const changeTrainer = status => `update public.gym_members set status='${status}' where gym_id='${gym}' and user_id='${trainer}';`;
+      const changeMember = status => `update public.members set status='${status}' where gym_id='${gym}' and id='${member}';`;
+      const counts = () => query(`select count(*), count(ended_at) from public.trainer_assignments where member_id='${member}';`);
+
+      const revoke = await assertRace(assign, changeTrainer('revoked'), undefined, { secondSetup: '' });
+      assert.match(revoke.leader, /^assigned$/m);
+      assert.equal(await counts(), '1|1');
+      await query(changeTrainer('active'));
+      assert.equal(await counts(), '1|1');
+
+      // The follower establishes its snapshot while the leader's assignment is uncommitted.
+      // A plain mutex would let the follower miss the new row under repeatable read.
+      const archive = await assertRace(assign, changeMember('archived'), /40001:/, {
+        secondBegin: 'begin isolation level repeatable read;',
+        secondSetup: `select count(*) from public.trainer_assignments where member_id='${member}';`,
+      });
+      assert.match(archive.leader, /^assigned$/m);
+      assert.equal(await counts(), '2|1');
+      await query(changeMember('archived'));
+      assert.equal(await counts(), '2|2');
+      await query(changeMember('active'));
+      const archiveFirst = await assertRace(changeMember('archived'), assign, undefined, { firstSetup: '' });
+      assert.equal(archiveFirst.follower, 'not_eligible');
+      assert.equal(await counts(), '2|2');
     });
   } finally {
     if (started) await run("pg_ctl", [...ctl, "-m", "fast", "stop"]);

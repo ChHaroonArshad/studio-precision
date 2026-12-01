@@ -19,10 +19,19 @@ create index trainer_assignments_trainer_active on public.trainer_assignments (g
 alter table public.trainer_assignments enable row level security;
 revoke all on public.trainer_assignments from public, anon, authenticated, service_role;
 
+-- A write to this row serializes assignments and eligibility changes in one gym.
+-- The row version also rejects stale snapshots under repeatable read or serializable.
+create table studio_private.trainer_assignment_fences (
+  gym_id uuid primary key references public.gyms (id) on update restrict on delete cascade
+);
+alter table studio_private.trainer_assignment_fences enable row level security;
+revoke all on studio_private.trainer_assignment_fences from public, anon, authenticated, service_role;
+
 create role studio_trainer_directory_reader nologin noinherit nosuperuser nocreatedb nocreaterole noreplication nobypassrls;
 create role studio_trainer_assignment_writer nologin noinherit nosuperuser nocreatedb nocreaterole noreplication nobypassrls;
-grant studio_trainer_directory_reader, studio_trainer_assignment_writer to current_user with inherit false, set true;
-grant usage on schema public, studio_private to studio_trainer_directory_reader, studio_trainer_assignment_writer;
+create role studio_trainer_lifecycle_writer nologin noinherit nosuperuser nocreatedb nocreaterole noreplication nobypassrls;
+grant studio_trainer_directory_reader, studio_trainer_assignment_writer, studio_trainer_lifecycle_writer to current_user with inherit false, set true;
+grant usage on schema public, studio_private to studio_trainer_directory_reader, studio_trainer_assignment_writer, studio_trainer_lifecycle_writer;
 grant execute on function studio_private.request_user_id() to studio_trainer_directory_reader;
 grant studio_tenant_policy_reader to current_user with inherit true, set false;
 grant execute on function studio_private.has_active_gym_access(uuid, text) to studio_trainer_directory_reader, studio_trainer_assignment_writer;
@@ -36,6 +45,16 @@ grant select (id, gym_id, member_id, trainer_id, assigned_at, ended_at) on publi
 grant select (id, gym_id, member_id, trainer_id, assigned_at, ended_at),
   insert (gym_id, member_id, trainer_id, assigned_at), update (ended_at)
   on public.trainer_assignments to studio_trainer_assignment_writer;
+grant select (gym_id, member_id, trainer_id, assigned_at, ended_at), update (ended_at)
+  on public.trainer_assignments to studio_trainer_lifecycle_writer;
+grant select (gym_id), insert (gym_id), update (gym_id) on studio_private.trainer_assignment_fences
+  to studio_trainer_assignment_writer, studio_trainer_lifecycle_writer;
+
+create policy trainer_fence_admin on studio_private.trainer_assignment_fences for all to studio_trainer_assignment_writer
+  using (studio_private.has_active_gym_access(gym_id, 'gym_admin'))
+  with check (studio_private.has_active_gym_access(gym_id, 'gym_admin'));
+create policy trainer_fence_lifecycle on studio_private.trainer_assignment_fences for all to studio_trainer_lifecycle_writer
+  using (true) with check (true);
 
 create policy trainer_directory_roster on public.gym_members for select to studio_trainer_directory_reader
   using (role = 'trainer' and studio_private.has_active_gym_access(gym_id, 'gym_admin'));
@@ -68,6 +87,40 @@ create policy trainer_writer_insert on public.trainer_assignments for insert to 
 create policy trainer_writer_end on public.trainer_assignments for update to studio_trainer_assignment_writer
   using (ended_at is null and studio_private.has_active_gym_access(gym_id, 'gym_admin'))
   with check (ended_at is not null and studio_private.has_active_gym_access(gym_id, 'gym_admin'));
+create policy trainer_lifecycle_read on public.trainer_assignments for select to studio_trainer_lifecycle_writer
+  using (true);
+create policy trainer_lifecycle_end on public.trainer_assignments for update to studio_trainer_lifecycle_writer
+  using (ended_at is null) with check (ended_at is not null);
+
+create function studio_private.end_trainer_assignments_on_ineligibility()
+returns trigger
+language plpgsql volatile security definer set search_path = ''
+as $function$
+begin
+  -- The tenant and identity come from the trusted row that is becoming ineligible.
+  insert into studio_private.trainer_assignment_fences (gym_id) values (old.gym_id)
+  on conflict (gym_id) do update set gym_id = excluded.gym_id;
+
+  if tg_relid = 'public.gym_members'::pg_catalog.regclass then
+    update public.trainer_assignments set ended_at = greatest(pg_catalog.clock_timestamp(), assigned_at)
+    where gym_id = old.gym_id and trainer_id = old.user_id and ended_at is null;
+  elsif tg_relid = 'public.members'::pg_catalog.regclass then
+    update public.trainer_assignments set ended_at = greatest(pg_catalog.clock_timestamp(), assigned_at)
+    where gym_id = old.gym_id and member_id = old.id and ended_at is null;
+  else
+    raise exception 'Unexpected trainer assignment lifecycle source' using errcode = '42501';
+  end if;
+  return null;
+end;
+$function$;
+
+revoke all on function studio_private.end_trainer_assignments_on_ineligibility() from public, anon, authenticated, service_role;
+create trigger trainer_assignments_end_on_trainer_change after update of status, role on public.gym_members
+  for each row when (old.role = 'trainer' and old.status = 'active' and (new.status <> 'active' or new.role <> 'trainer'))
+  execute function studio_private.end_trainer_assignments_on_ineligibility();
+create trigger trainer_assignments_end_on_member_archive after update of status on public.members
+  for each row when (old.status = 'active' and new.status <> 'active')
+  execute function studio_private.end_trainer_assignments_on_ineligibility();
 
 create function studio_private.trainer_roster(p_gym_id uuid, p_trainer_id uuid, p_active_only boolean, p_offset integer, p_limit integer)
 returns table (trainer_id uuid, trainer_name text, trainer_status text, member_count bigint)
@@ -144,8 +197,9 @@ begin
   end if;
   if p_member_id is null then return 'not_eligible'; end if;
 
-  -- Serialize the history transition for this member and compare the form against the committed primary assignment.
-  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('studio:trainer:' || p_gym_id::text || ':' || p_member_id::text, 0));
+  -- Wait for status transitions in this gym, then recheck eligibility and the expected primary assignment.
+  insert into studio_private.trainer_assignment_fences (gym_id) values (p_gym_id)
+  on conflict (gym_id) do update set gym_id = excluded.gym_id;
   if not studio_private.has_active_gym_access(p_gym_id, 'gym_admin') then
     raise exception 'Trainer assignment access denied' using errcode = '42501';
   end if;
@@ -184,22 +238,24 @@ revoke all on function studio_private.trainer_roster(uuid, uuid, boolean, intege
 grant execute on function studio_private.trainer_roster(uuid, uuid, boolean, integer, integer),
   studio_private.trainer_assignment_members(uuid, uuid, uuid, boolean, text, integer, integer),
   studio_private.change_trainer_assignment(uuid, uuid, uuid, uuid) to authenticated;
-grant create on schema studio_private to studio_trainer_directory_reader, studio_trainer_assignment_writer;
+grant create on schema studio_private to studio_trainer_directory_reader, studio_trainer_assignment_writer, studio_trainer_lifecycle_writer;
 alter function studio_private.trainer_roster(uuid, uuid, boolean, integer, integer) owner to studio_trainer_directory_reader;
 alter function studio_private.trainer_assignment_members(uuid, uuid, uuid, boolean, text, integer, integer) owner to studio_trainer_directory_reader;
 alter function studio_private.change_trainer_assignment(uuid, uuid, uuid, uuid) owner to studio_trainer_assignment_writer;
-revoke create on schema studio_private from studio_trainer_directory_reader, studio_trainer_assignment_writer;
-revoke studio_trainer_directory_reader, studio_trainer_assignment_writer from current_user;
+alter function studio_private.end_trainer_assignments_on_ineligibility() owner to studio_trainer_lifecycle_writer;
+revoke create on schema studio_private from studio_trainer_directory_reader, studio_trainer_assignment_writer, studio_trainer_lifecycle_writer;
+revoke studio_trainer_directory_reader, studio_trainer_assignment_writer, studio_trainer_lifecycle_writer from current_user;
 
 do $verify_trainer_roles$
 declare restricted_role text;
 begin
-  foreach restricted_role in array array['studio_trainer_directory_reader', 'studio_trainer_assignment_writer'] loop
+  foreach restricted_role in array array['studio_trainer_directory_reader', 'studio_trainer_assignment_writer', 'studio_trainer_lifecycle_writer'] loop
     if not pg_catalog.has_schema_privilege(restricted_role, 'public', 'USAGE')
       or not pg_catalog.has_schema_privilege(restricted_role, 'studio_private', 'USAGE')
       or pg_catalog.has_schema_privilege(restricted_role, 'public', 'CREATE')
       or pg_catalog.has_schema_privilege(restricted_role, 'studio_private', 'CREATE')
-      or not pg_catalog.has_function_privilege(restricted_role, 'studio_private.has_active_gym_access(uuid,text)', 'EXECUTE')
+      or (restricted_role <> 'studio_trainer_lifecycle_writer'
+        and not pg_catalog.has_function_privilege(restricted_role, 'studio_private.has_active_gym_access(uuid,text)', 'EXECUTE'))
     then raise exception 'Unexpected trainer operation privileges' using errcode = '42501'; end if;
   end loop;
   if not pg_catalog.has_function_privilege('studio_trainer_directory_reader', 'studio_private.request_user_id()', 'EXECUTE')

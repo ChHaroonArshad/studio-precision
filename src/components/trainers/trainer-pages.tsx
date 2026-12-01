@@ -142,7 +142,7 @@ export async function AdminTrainerDetails({ membership, supabase, trainerId, his
             {trainer.trainer_status === "active" ? <Button asChild><Link href={membersDirectoryHref(gymId)} prefetch={false}>Find a member <ArrowUpRight aria-hidden="true" /></Link></Button> : null}
           </div>
         </div>
-        {!history && trainer.trainer_status === "revoked" ? <p className="mb-4 rounded-xl border border-gold/40 bg-gold-soft/60 p-3 text-sm text-foreground">This trainer has no access. You can reassign or end any remaining links from a member’s profile.</p> : null}
+        {!history && trainer.trainer_status === "revoked" ? <p className="mb-4 rounded-xl border border-gold/40 bg-gold-soft/60 p-3 text-sm text-foreground">Revocation ends current assignments. You can review those assignments in history.</p> : null}
         {assignments.kind !== "ready" ? <ReadFailure kind={assignments.kind} retry={trainerListingHref(base, { history, page })} /> : (
           <>
             {assignments.rows.length ? <AssignmentCards rows={assignments.rows} gymId={gymId} admin /> :
