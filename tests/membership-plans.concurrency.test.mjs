@@ -31,7 +31,7 @@ function changeCurrency(gym) {
     (select updated_at from public.gym_settings where gym_id='${gym}'));`;
 }
 
-test("PostgreSQL serializes pricing, membership, and attendance conflicts", { timeout: 180000 }, async (t) => {
+test("PostgreSQL serializes pricing, membership, attendance, and trainer assignment conflicts", { timeout: 180000 }, async (t) => {
   assert.ok(binaries, "Set STUDIO_TEST_POSTGRES_BIN to the bin directory of a local PostgreSQL 17+ distribution.");
   const isolatedEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PG/i.test(key)));
   const program = (name) => join(binaries, name + (process.platform === "win32" ? ".exe" : ""));
@@ -176,6 +176,35 @@ test("PostgreSQL serializes pricing, membership, and attendance conflicts", { ti
       assert.match(result.leader, /^recorded$/m);
       assert.equal(result.follower, "already_checked_in");
       assert.equal(await query(`select count(*) from public.attendance where member_id='${member}';`), "1");
+    });
+
+    await t.test("competing trainer assignments, reassignments, and end requests preserve a single primary", async () => {
+      const member = "61920000-0000-4000-8000-000000000003";
+      const trainers = [2, 3, 4].map(n => `61900000-0000-4000-8000-00000000000${n}`);
+      await query(`insert into public.members (id,gym_id,member_number,full_name) values
+        ('${member}','${planFirstGym}','RACE-003','Training Race Member');
+        insert into auth.users (id,email) values ${trainers.map((id, index) => `('${id}','trainer-race-${index}@example.test')`).join(",")};
+        insert into public.gym_members (gym_id,user_id,role,status) values
+          ${trainers.map(id => `('${planFirstGym}','${id}','trainer','active')`).join(",")};`);
+      const assign = (trainer, expected) => `select public.change_trainer_assignment('${planFirstGym}', '${member}',
+        ${trainer ? `'${trainer}'` : "null"}, ${expected ? `'${expected}'` : "null"});`;
+      const current = () => query(`select id from public.trainer_assignments where member_id='${member}' and ended_at is null;`);
+      const first = await assertRace(assign(trainers[0]), assign(trainers[1]));
+      assert.match(first.leader, /^assigned$/m);
+      assert.equal(first.follower, "conflict");
+      const original = await current();
+      const replacement = await assertRace(assign(trainers[1], original), assign(trainers[2], original));
+      assert.match(replacement.leader, /^assigned$/m);
+      assert.equal(replacement.follower, "conflict");
+      const latest = await current();
+      assert.notEqual(latest, original);
+      const end = await assertRace(assign(null, latest), assign(trainers[2], latest));
+      assert.match(end.leader, /^ended$/m);
+      assert.equal(end.follower, "conflict");
+      assert.equal(await current(), "");
+      assert.equal(await query(`select count(*), bool_and(ended_at is not null) from public.trainer_assignments where member_id='${member}';`), "2|t");
+      assert.equal(await query(`select before.ended_at = after.assigned_at from public.trainer_assignments before,
+        public.trainer_assignments after where before.id='${original}' and after.id='${latest}';`), "t");
     });
   } finally {
     if (started) await run("pg_ctl", [...ctl, "-m", "fast", "stop"]);

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { Building2, CalendarDays, ListChecks, ScanLine, Settings2, UsersRound } from "lucide-react";
+import { Building2, CalendarDays, ListChecks, ScanLine, Settings2, UserRoundCheck, UsersRound } from "lucide-react";
 import { Suspense } from "react";
 
 import { OperationReveal } from "@/components/operations/reveal";
@@ -15,6 +15,7 @@ import { membersDirectoryHref } from "@/lib/members/directory-filters";
 import { membershipPlansHref } from "@/lib/membership-plans/catalogue";
 import { formatMembershipDate } from "@/lib/memberships/dates";
 import { studioMotion } from "@/lib/motion";
+import { trainerRosterHref } from "@/lib/trainers/routes";
 
 type Supabase = AuthenticatedUser["supabase"];
 type GymClock = ReturnType<typeof readAttendanceClock>;
@@ -87,6 +88,7 @@ export function GymAdminWorkspace({ membership, supabase }: { membership: GymMem
     { title: "Members Directory", description: "Find member profiles and manage membership terms.", href: membersDirectoryHref(gymId), icon: UsersRound },
     { title: "Membership Plans", description: "Manage the plans available for new memberships.", href: membershipPlansHref(gymId), icon: ListChecks, gold: true },
     { title: "Gym Settings", description: "Manage the gym name, timezone, currency, and opening hours.", href: gymSettingsHref(gymId), icon: Settings2 },
+    { title: "Trainers", description: "Review trainer access and manage member assignments.", href: trainerRosterHref(gymId), icon: UserRoundCheck },
   ];
 
   return (
@@ -119,7 +121,7 @@ export function GymAdminWorkspace({ membership, supabase }: { membership: GymMem
           <ul className="mt-3 grid gap-3 sm:grid-cols-2 sm:gap-4">
             {links.map(({ title, description, href, icon: Icon, gold }, index) => (
               <li key={href} className="min-w-0">
-                {/* // MOTION: Stagger the four cards using the shared operational reveal without delaying keyboard access. */}
+                {/* // MOTION: Stagger the cards using the shared operational reveal without delaying keyboard access. */}
                 <OperationReveal className="h-full" delay={index * studioMotion.stagger}>
                   <WorkspaceLink href={href} title={title} description={description} icon={<Icon />} gold={gold} />
                 </OperationReveal>

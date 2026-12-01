@@ -8,17 +8,19 @@ import { GymAdminWorkspace } from "@/components/portal/gym-admin-workspace";
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
 import { RoleDashboardLoading } from "@/components/role-dashboard/dashboard-shell";
 import { RoleDashboard } from "@/components/role-dashboard/role-dashboard";
+import { TrainerWorkspace } from "@/components/trainers/trainer-pages";
 import { gymPortalHref, roleForPortal } from "@/config/portals";
 import { attendancePage } from "@/lib/attendance/filters";
 import { requireGymRole } from "@/lib/auth/gym-access";
 import { readMemberDashboard } from "@/lib/memberships/member-dashboard";
 import { membershipHistoryPage } from "@/lib/memberships/read";
+import { trainerPage, trainerSearch } from "@/lib/trainers/routes";
 
 export const metadata: Metadata = { title: "Studio workspace", robots: { index: false } };
 
 type PortalProps = {
   params: Promise<{ gymId: string; portal: string }>;
-  searchParams: Promise<{ membershipPage?: string | string[]; attendancePage?: string | string[] }>;
+  searchParams: Promise<{ membershipPage?: string | string[]; attendancePage?: string | string[]; q?: string | string[]; page?: string | string[] }>;
 };
 
 async function PortalContent({ params, searchParams }: PortalProps) {
@@ -47,7 +49,9 @@ async function PortalContent({ params, searchParams }: PortalProps) {
   }
 
   if (role === "trainer") {
-    return <RoleDashboard firstName={access.firstName} role={role} scope={access.membership.gymName} />;
+    const query = await searchParams;
+    return <TrainerWorkspace membership={access.membership} supabase={access.supabase} firstName={access.firstName}
+      search={trainerSearch(query.q)} page={trainerPage(query.page)} />;
   }
 
   return <GymAdminWorkspace membership={access.membership} supabase={access.supabase} />;

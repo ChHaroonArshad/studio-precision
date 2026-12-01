@@ -4,12 +4,13 @@ import { cn } from "@/lib/utils";
 
 import { OperationReveal } from "./reveal";
 
-export function OperationHeader({ gym, title, detail, emblem, actions, compact = false }: {
+export function OperationHeader({ gym, title, detail, emblem, actions, headingId, compact = false }: {
   gym: string;
   title: string;
   detail: ReactNode;
   emblem: ReactNode;
   actions?: ReactNode;
+  headingId?: string;
   compact?: boolean;
 }) {
   return (
@@ -22,7 +23,7 @@ export function OperationHeader({ gym, title, detail, emblem, actions, compact =
             <div aria-hidden="true" className={cn("mt-1 grid shrink-0 place-items-center rounded-xl border border-[#edd7a4]/35 bg-[#f4e3bd]/10 text-[#f4e3bd] [&_svg]:size-5", compact ? "size-10 sm:size-11" : "size-11 sm:size-14 sm:[&_svg]:size-6")}>{emblem}</div>
             <div className="min-w-0">
               <p className="break-words text-[0.7rem] font-extrabold tracking-[0.13em] text-[#f3e2bd] uppercase">{gym}</p>
-              <h1 className={cn("mt-1 font-sans leading-[1.13] font-bold tracking-[-0.035em] [overflow-wrap:anywhere]", compact ? "text-[clamp(1.45rem,3vw,2rem)]" : "text-[clamp(1.65rem,3.5vw,2.65rem)]")}>{title}</h1>
+              <h1 className={cn("mt-1 font-sans leading-[1.13] font-bold tracking-[-0.035em] [overflow-wrap:anywhere]", compact ? "text-[clamp(1.45rem,3vw,2rem)]" : "text-[clamp(1.65rem,3.5vw,2.65rem)]")} id={headingId}>{title}</h1>
               <div className={cn("max-w-2xl text-sm leading-relaxed text-[#f3f0e9]", compact ? "mt-1" : "mt-2")}>{detail}</div>
             </div>
           </div>

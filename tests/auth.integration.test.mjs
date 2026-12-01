@@ -68,6 +68,14 @@ function plans(gym) {
   return portal(gym, "admin") + "/membership-plans";
 }
 
+function trainers(gym) {
+  return portal(gym, "admin") + "/trainers";
+}
+
+function assignedMember(gym, member) {
+  return portal(gym, "trainer") + "/members/" + member.id;
+}
+
 async function listen(server) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -86,6 +94,8 @@ async function fakeAuth() {
   const planRows = [];
   const assignmentRows = [];
   const assignmentState = { ready: false, calls: 0 };
+  const trainerAssignments = [];
+  const trainerState = { ready: true, reads: 0, writes: 0, failure: false };
   const attendanceRows = [];
   const attendanceState = { ready: false, reads: 0, calls: 0, delayed: false, failure: false };
   function hasActivePlanName(gymId, name) {
@@ -102,6 +112,13 @@ async function fakeAuth() {
   tenant("gym-admin", [[gymA, "gym_admin"]]);
   tenant("attendance-admin", [[gymA, "gym_admin"]]);
   tenant("trainer", [[gymA, "trainer"]], { role: "gym_admin", full_name: "Jordan Ellis" });
+  tenant("trainer-assignment-a", [[gymA, "trainer"]], { full_name: "Avery Trainer" });
+  tenant("trainer-assignment-b", [[gymA, "trainer"]], { full_name: "Casey Trainer" });
+  tenant("trainer-assignment-revoked", [[gymA, "trainer", "revoked"]], { full_name: "Revoked Trainer" });
+  tenant("trainer-assignment-foreign", [[gymB, "trainer"]], { full_name: "Foreign Trainer" });
+  tenant("trainer-assignment-admin", [[gymA, "gym_admin"]]);
+  tenant("trainer-assignment-revocable", [[gymA, "gym_admin"]]);
+  tenant("trainer-assignment-suspended", [[suspendedGym, "trainer"]]);
   tenant("member", [[gymA, "member"]], { first_name: "Riley" });
   tenant("other-admin", [[gymB, "gym_admin"]]);
   tenant("revoked-member", [[gymA, "member", "revoked"]]);
@@ -187,9 +204,16 @@ async function fakeAuth() {
   let recoveryLink;
   let origin;
 
-  function managesGym(auth, gymId) {
-    return tenantFixtures.get(auth?.user.email)?.rows.some((row) => row.gym_id === gymId && row.role === "gym_admin"
+  function hasRole(auth, gymId, role) {
+    return !auth?.user.is_anonymous && tenantFixtures.get(auth?.user.email)?.rows.some((row) => row.gym_id === gymId && row.role === role
       && row.status === "active" && row.gyms.status === "active");
+  }
+  function managesGym(auth, gymId) {
+    return hasRole(auth, gymId, "gym_admin");
+  }
+  function trainerRoster(gymId) {
+    return [...tenantFixtures.values()].flatMap(fixture => fixture.rows.filter(row => row.gym_id === gymId && row.role === "trainer")
+      .map(row => ({ trainer_id: row.user_id, trainer_name: fixture.metadata.full_name ?? null, trainer_status: row.status })));
   }
   function dashboardFor(auth, gymId) {
     const fixture = tenantFixtures.get(auth?.user.email);
@@ -318,6 +342,63 @@ async function fakeAuth() {
         filters.get("user_id") === "eq." + row.user_id && row.status === "active" && row.gyms.status === "active"
         && (!target || target === "eq." + row.gym_id))
         .map((row) => ({ ...row, gyms: { ...row.gyms, name: (returnStaleName ? undefined : gymNames.get(row.gym_id)) ?? row.gyms.name } })));
+    }
+
+    if (uri.pathname.startsWith("/rest/v1/rpc/trainer_") && request.method === "GET") {
+      trainerState.reads++;
+      if (!trainerState.ready) return fail(404, "PGRST202");
+      if (trainerState.failure) return fail(500, "private_trainer_provider_error");
+      const params = uri.searchParams;
+      const gymId = params.get("p_gym_id");
+      const offset = Number(params.get("p_offset"));
+      const limit = Number(params.get("p_limit"));
+      const trainerId = params.get("p_trainer_id");
+      const roster = trainerRoster(gymId);
+      if (uri.pathname.endsWith("trainer_roster")) {
+        if (!managesGym(auth, gymId)) return send(200, []);
+        return send(200, roster.filter(row => (!trainerId || row.trainer_id === trainerId)
+          && (params.get("p_active_only") !== "true" || row.trainer_status === "active"))
+          .sort((a, b) => (a.trainer_name ?? "").localeCompare(b.trainer_name ?? "")).slice(offset, offset + limit)
+          .map(row => ({ ...row, member_count: row.trainer_status === "active" ? trainerAssignments.filter(assignment =>
+            assignment.gym_id === gymId && assignment.trainer_id === row.trainer_id && !assignment.ended_at
+            && directoryRows.some(member => member.id === assignment.member_id && member.status === "active")).length : 0 })));
+      }
+      if (uri.pathname.endsWith("trainer_assignment_members")) {
+        const admin = managesGym(auth, gymId);
+        const history = params.get("p_history") === "true";
+        const memberId = params.get("p_member_id");
+        const search = (params.get("p_query") ?? "").toLowerCase();
+        if (!admin && (!hasRole(auth, gymId, "trainer") || history || trainerId)) return send(200, []);
+        const rows = trainerAssignments.filter(row => row.gym_id === gymId && (!memberId || row.member_id === memberId)
+          && Boolean(row.ended_at) === history && (admin ? !trainerId || trainerId === row.trainer_id : row.trainer_id === auth.user.id))
+          .flatMap(row => {
+            const member = directoryRows.find(member => member.gym_id === gymId && member.id === row.member_id);
+            if (!member || (!admin && member.status !== "active") || (search && !member.full_name.toLowerCase().includes(search)
+              && !member.member_number.toLowerCase().includes(search))) return [];
+            const staff = admin ? roster.find(value => value.trainer_id === row.trainer_id) : undefined;
+            return [{ assignment_id: row.id, trainer_id: admin ? row.trainer_id : null, trainer_name: staff?.trainer_name ?? null,
+              trainer_status: staff?.trainer_status ?? null, member_id: row.member_id, full_name: member.full_name,
+              member_number: member.member_number, member_status: member.status, assigned_at: row.assigned_at, ended_at: row.ended_at }];
+          });
+        return send(200, rows.slice(offset, offset + limit).map(row => ({ ...row, total_count: rows.length })));
+      }
+    }
+
+    if (uri.pathname === "/rest/v1/rpc/change_trainer_assignment" && request.method === "POST") {
+      trainerState.writes++;
+      if (!trainerState.ready) return fail(404, "PGRST202");
+      if (!managesGym(auth, body.p_gym_id)) return fail(403, "42501");
+      if (Object.keys(body).sort().join(",") !== "p_expected_assignment_id,p_gym_id,p_member_id,p_trainer_id") return fail(400, "unexpected_trainer_assignment_payload");
+      const current = trainerAssignments.find(row => row.gym_id === body.p_gym_id && row.member_id === body.p_member_id && !row.ended_at);
+      if ((current?.id ?? null) !== body.p_expected_assignment_id) return send(200, "conflict");
+      if (body.p_trainer_id && (!trainerRoster(body.p_gym_id).some(row => row.trainer_id === body.p_trainer_id && row.trainer_status === "active")
+        || !directoryRows.some(row => row.gym_id === body.p_gym_id && row.id === body.p_member_id && row.status === "active"))) return send(200, "not_eligible");
+      if ((current?.trainer_id ?? null) === body.p_trainer_id) return send(200, "unchanged");
+      const time = new Date().toISOString();
+      if (current) current.ended_at = time;
+      if (!body.p_trainer_id) return send(200, "ended");
+      trainerAssignments.push({ id: randomUUID(), gym_id: body.p_gym_id, member_id: body.p_member_id, trainer_id: body.p_trainer_id, assigned_at: time, ended_at: null });
+      return send(200, "assigned");
     }
 
     if (uri.pathname === "/rest/v1/gym_settings" && request.method === "GET") {
@@ -664,7 +745,8 @@ async function fakeAuth() {
   });
   origin = "http://127.0.0.1:" + await listen(server);
   return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests, settingsRows, planRows,
-    assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState,
+    assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState,
+    tenantId(name) { return tenantFixtures.get(tenantEmail(name)).id; },
     get recoveryLink() { return recoveryLink; },
     revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; },
     suspend(name) {
@@ -1006,8 +1088,8 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     const attendanceBefore = auth.attendanceState.reads;
     const trainerPage = await trainer.request(portal(gymA, "trainer"));
     assertPortal(trainerPage, gymA, "Trainer", "Good to see you, Jordan");
-    assert.match(trainerPage.body, /Upcoming training sessions/);
-    assert.match(trainerPage.body, /Data pending/);
+    assert.match(trainerPage.body, /Assigned members/);
+    assert.match(trainerPage.body, /No assigned members yet/);
     assert.doesNotMatch(trainerPage.body, /Strength fundamentals|Preview data/);
     assertDenied(await trainer.request(portal(gymA, "admin") + "?role=gym_admin"), gymA);
     assertDenied(await trainer.request(portal(gymA, "member")), gymA);
@@ -1022,7 +1104,118 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assertDenied(await member.request(portal(gymB, "member")), gymB);
     const attendanceReads = auth.attendanceState.reads - attendanceBefore;
     assert.equal(attendanceReads, 1, "Only the authorized Member portal reads attendance");
-    assert.equal(auth.counts.dataRequests - requestsBefore, auth.counts.membership - membershipsBefore + 4 + attendanceReads);
+    assert.equal(auth.counts.dataRequests - requestsBefore, auth.counts.membership - membershipsBefore + 5 + attendanceReads);
+  });
+
+  await t.test("assigns, reassigns, searches and ends primary trainer assignments without losing history", async () => {
+    const admin = await signInTenant("trainer-assignment-admin");
+    const a = await signInTenant("trainer-assignment-a");
+    const b = await signInTenant("trainer-assignment-b");
+    const aId = auth.tenantId("trainer-assignment-a");
+    const bId = auth.tenantId("trainer-assignment-b");
+    const memberPath = profile(gymA, activeMember);
+    const trainerPath = portal(gymA, "trainer");
+    const details = assignedMember(gymA, activeMember);
+    const workspace = await admin.request(portal(gymA, "admin"));
+    assert.ok(workspace.body.includes(`href="${trainers(gymA)}"`));
+    const roster = await admin.request(trainers(gymA));
+    assert.match(roster.body, /Avery Trainer/);
+    assert.match(roster.body, /Revoked · 0 assigned members/);
+    assert.doesNotMatch(roster.body, /Foreign Trainer/);
+    const original = await admin.request(memberPath);
+    assert.match(original.body, /Primary trainer/);
+    assert.match(original.body, /No trainer assigned/);
+    assert.match(original.body, /Membership history|Memberships are pending database activation/);
+    assert.doesNotMatch(original.body, /Revoked Trainer|Foreign Trainer/);
+
+    const pick = (page, id) => formData(page, { trainerId: id });
+    const initial = await admin.request(memberPath, pick(original, aId));
+    assert.match(initial.body, /Primary trainer saved/);
+    assert.equal(auth.trainerAssignments.length, 1);
+    const saved = { ...auth.trainerAssignments[0] };
+    const stale = await admin.request(memberPath, pick(original, bId));
+    assert.match(stale.body, /The assignment changed/);
+    assert.deepEqual(auth.trainerAssignments, [saved]);
+    const overview = await a.request(trainerPath);
+    assert.match(overview.body, /Assigned members/);
+    assert.match(overview.body.replaceAll("<!-- -->", ""), /1 active assignment/);
+    assert.ok(overview.body.includes(`href="${details}"`));
+    assert.match((await a.request(trainerPath + "?q=DIR-01")).body, /Member 01/);
+    assert.match((await a.request(trainerPath + "?q=NoSuchMember")).body, /No matching assigned members/);
+    assert.match((await a.request(details)).body, /Assigned to you/);
+    assert.match((await b.request(details)).body, /Assigned member not found/);
+    assert.doesNotMatch(overview.body, /Other gym fixture|Taylor Archive|Membership history|Edit full name/);
+    assert.match((await admin.request(`${trainers(gymA)}/${aId}`)).body.replaceAll("<!-- -->", ""), /1 assigned member/);
+
+    const newer = await admin.request(memberPath);
+    assert.match(newer.body, /Avery Trainer/);
+    assert.match((await admin.request(memberPath, pick(newer, bId))).body, /Primary trainer saved/);
+    const [old, replacement] = auth.trainerAssignments;
+    assert.deepEqual({ ...old, ended_at: null }, saved);
+    assert.equal(old.ended_at, replacement.assigned_at);
+    assert.equal(replacement.trainer_id, bId);
+    assert.match((await a.request(details)).body, /Assigned member not found/);
+    assert.match((await b.request(details)).body, /Assigned to you/);
+    assert.match((await admin.request(`${trainers(gymA)}/${aId}?history=1`)).body, /Member 01/);
+
+    const current = await admin.request(memberPath);
+    const endForm = [...current.body.matchAll(/<form\b[^>]*>[\s\S]*?<\/form>/g)].map(match => match[0]).find(form => form.includes("End assignment"));
+    assert.ok(endForm);
+    assert.match((await admin.request(memberPath, formData({ body: endForm }, { trainerId: "" }))).body, /Assignment ended/);
+    assert.equal(auth.trainerAssignments.length, 2);
+    assert.ok(auth.trainerAssignments.every(row => row.ended_at));
+    assert.match((await b.request(trainerPath)).body, /No assigned members yet/);
+    assert.match((await admin.request(`${trainers(gymA)}/${bId}?history=1`)).body, /Member 01/);
+  });
+
+  await t.test("protects trainer routes and assignment actions against forged scope and stale access", async () => {
+    const admin = await signInTenant("trainer-assignment-admin");
+    const memberPath = profile(gymA, activeMember);
+    const form = await admin.request(memberPath);
+    const staffId = auth.tenantId("trainer-assignment-a");
+    const writes = auth.trainerState.writes;
+    const tampered = formData(form, { trainerId: staffId });
+    tampered.set("gym_id", gymB.id);
+    assert.match((await admin.request(memberPath, tampered)).body, /This submission is invalid/);
+    assert.match((await admin.request(memberPath, formData(form, { trainerId: "bad-id" }))).body, /Choose an active trainer/);
+    assert.equal(auth.trainerState.writes, writes);
+    for (const name of ["trainer-assignment-foreign", "trainer-assignment-revoked"]) {
+      assert.match((await admin.request(memberPath, formData(form, { trainerId: auth.tenantId(name) }))).body, /Choose an active member and an active trainer in this gym/);
+    }
+    assertDenied(await admin.request(trainers(gymB)), gymB);
+    assert.match((await admin.request(`${trainers(gymA)}/${auth.tenantId("trainer-assignment-foreign")}`)).body, /Trainer not found/);
+    const settledWrites = auth.trainerState.writes;
+    const trainer = await signInTenant("trainer-assignment-a");
+    assertDenied(await trainer.request(trainers(gymA)), gymA);
+    assertDenied(await trainer.request(assignedMember(gymB, foreignMember)), gymB);
+    assert.match((await trainer.request(memberPath, formData(form, { trainerId: staffId }))).body, /Workspace access denied|Active Gym Admin access is required/);
+    const customer = await signInTenant("member");
+    assertDenied(await customer.request(assignedMember(gymA, activeMember)), gymA);
+    const anon = browser(origin);
+    assertRedirect(await anon.request(trainers(gymA)), "/login?status=session-required");
+    const anonAuth = await signInTenant("anonymous-auth");
+    assertRedirect(await anonAuth.request(trainers(gymA)), "/login?status=session-required");
+    const suspended = await signInTenant("trainer-assignment-suspended");
+    assertDenied(await suspended.request(portal(suspendedGym, "trainer")), suspendedGym);
+    const revoked = await signInTenant("trainer-assignment-revocable");
+    const cachedForm = await revoked.request(memberPath);
+    auth.revoke("trainer-assignment-revocable");
+    assert.match((await revoked.request(memberPath, formData(cachedForm, { trainerId: staffId }))).body, /Workspace access denied|Active Gym Admin access is required/);
+    assert.equal(auth.trainerState.writes, settledWrites, "Denied requests never invoke the trainer write RPC");
+    assert.equal(auth.trainerAssignments.filter(row => !row.ended_at).length, 0);
+
+    try {
+      auth.trainerState.ready = false;
+      assert.match((await admin.request(trainers(gymA))).body, /Trainer assignments awaiting activation/);
+      auth.trainerState.ready = true;
+      auth.trainerState.failure = true;
+      const failed = await trainer.request(portal(gymA, "trainer"));
+      assert.match(failed.body, /Trainer information could not be loaded/);
+      assert.doesNotMatch(failed.body, /private_trainer_provider_error/);
+    } finally {
+      auth.trainerState.ready = true;
+      auth.trainerState.failure = false;
+    }
   });
 
   await t.test("shows verified member snapshots and the closest renewal with scoped server pagination", async () => {

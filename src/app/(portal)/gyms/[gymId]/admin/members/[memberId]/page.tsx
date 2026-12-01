@@ -11,6 +11,7 @@ import { OperationHeader, PanelHeading } from "@/components/operations/page-head
 import { OperationReveal } from "@/components/operations/reveal";
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
 import { PortalShell } from "@/components/portal/portal-shell";
+import { TrainerAssignmentLoading, TrainerAssignmentPanel } from "@/components/trainers/assignment-panel";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -102,6 +103,7 @@ async function ProfileContent({ params, searchParams }: Props) {
         </OperationReveal>
       ) : null}
       <div className="mt-5 grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]">
+      <div className="min-w-0 space-y-4">
       <OperationReveal delay={0.055}>
       <Card className="rounded-2xl p-4 sm:p-6">
         <section aria-labelledby="member-details">
@@ -120,6 +122,11 @@ async function ProfileContent({ params, searchParams }: Props) {
         </section>
       </Card>
       </OperationReveal>
+      <Suspense fallback={<TrainerAssignmentLoading />}>
+        <TrainerAssignmentPanel supabase={result.supabase} gymId={gym.gymId} memberId={member.id}
+          active={active} profileHref={profileHref} />
+      </Suspense>
+      </div>
       <Suspense fallback={<MembershipTimelineLoading />}>
         <MembershipTimeline profile={result} profileHref={profileHref} editing={query.membership === "manage"}
           page={membershipHistoryPage(query.membershipPage)} />
