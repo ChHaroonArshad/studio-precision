@@ -2,10 +2,9 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { cp, mkdtemp, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -40,6 +39,7 @@ const initialDirectoryRows = [
   created_at: fixtureCreatedAt, updated_at: fixtureUpdatedAt }));
 const activeMember = initialDirectoryRows[0];
 const archivedMember = initialDirectoryRows.find((row) => row.status === "archived");
+const attendanceOtherMember = initialDirectoryRows.find((row) => row.member_number === "DIR-03");
 const foreignMember = initialDirectoryRows.find((row) => row.gym_id === gymB.id);
 const assignmentMember = initialDirectoryRows.find((row) => row.member_number === "TERM-001");
 const archivedAssignmentMember = initialDirectoryRows.find((row) => row.member_number === "TERM-002");
@@ -86,6 +86,8 @@ async function fakeAuth() {
   const planRows = [];
   const assignmentRows = [];
   const assignmentState = { ready: false, calls: 0 };
+  const attendanceRows = [];
+  const attendanceState = { ready: false, reads: 0, calls: 0, delayed: false, failure: false };
   function hasActivePlanName(gymId, name) {
     return planRows.some((row) => row.gym_id === gymId && row.status === "active"
       && row.name.trim().toLowerCase() === name.trim().toLowerCase());
@@ -98,6 +100,7 @@ async function fakeAuth() {
       ({ gym_id: gym.id, user_id: id, role, status, gyms: gym })) });
   }
   tenant("gym-admin", [[gymA, "gym_admin"]]);
+  tenant("attendance-admin", [[gymA, "gym_admin"]]);
   tenant("trainer", [[gymA, "trainer"]], { role: "gym_admin", full_name: "Jordan Ellis" });
   tenant("member", [[gymA, "member"]], { first_name: "Riley" });
   tenant("other-admin", [[gymB, "gym_admin"]]);
@@ -221,8 +224,8 @@ async function fakeAuth() {
     const uri = new URL(request.url, origin);
     if (uri.pathname.startsWith("/auth/v1/")) counts.authRequests++;
     if (uri.pathname.startsWith("/rest/v1/")) counts.dataRequests++;
-    const send = (status, body) => {
-      response.writeHead(status, { "Content-Type": "application/json", "X-Supabase-Api-Version": "2024-01-01" });
+    const send = (status, body, headers = {}) => {
+      response.writeHead(status, { "Content-Type": "application/json", "X-Supabase-Api-Version": "2024-01-01", ...headers });
       response.end(JSON.stringify(body));
     };
     const fail = (status, code) => send(status, { code, message: code });
@@ -546,6 +549,59 @@ async function fakeAuth() {
       return response.end();
     }
 
+    if (uri.pathname === "/rest/v1/rpc/record_attendance" && request.method === "POST") {
+      attendanceState.calls++;
+      if (!managesGym(auth, body.p_gym_id) || auth?.user.is_anonymous) return fail(403, "42501");
+      if (Object.keys(body).sort().join(",") !== "p_expected_date,p_gym_id,p_member_id") return fail(400, "unexpected_attendance_payload");
+      if (!attendanceState.ready) return fail(404, "PGRST202");
+      const zone = settingsRows.get(body.p_gym_id)?.timezone;
+      const member = directoryRows.find((row) => row.id === body.p_member_id && row.gym_id === body.p_gym_id && row.status === "active");
+      if (!zone || !member) return send(200, "not_eligible");
+      const now = new Date();
+      const date = calendarDateInZone(zone, now);
+      if (date !== body.p_expected_date) return send(200, "date_changed");
+      if (attendanceRows.some((row) => row.member_id === member.id && row.gym_id === member.gym_id && row.attendance_date === date)) {
+        return send(200, "already_checked_in");
+      }
+      attendanceRows.push({ member_id: member.id, gym_id: member.gym_id, attendance_date: date, checked_in_at: now.toISOString(), timezone: zone });
+      return send(200, "recorded");
+    }
+
+    if (uri.pathname === "/rest/v1/attendance") {
+      attendanceState.reads++;
+      if (!attendanceState.ready) return fail(404, "PGRST205");
+      if (attendanceState.failure) return fail(500, "fixture_private_attendance_error");
+      const params = uri.searchParams;
+      const gymId = params.get("gym_id")?.slice(3);
+      const admin = managesGym(auth, gymId);
+      const customer = dashboardFor(auth, gymId);
+      if ((!admin && !customer) || auth?.user.is_anonymous) return fail(403, "42501");
+      const visitFields = "attendance_date,checked_in_at,timezone";
+      const isCount = request.method === "HEAD";
+      const isLog = admin && !isCount;
+      const projection = isCount ? "attendance_date"
+        : visitFields + (isLog ? ",member_id,member:members!attendance_member_fk!inner(full_name,member_number)" : "");
+      if (params.get("select") !== projection || params.has("member_id") || !request.headers.prefer?.includes("count=exact")) {
+        return fail(400, "unexpected_attendance_projection_or_scope");
+      }
+      const search = params.get("member.or");
+      const quoted = search && /^\(full_name\.imatch\."((?:[^"\\]|\\.)*)",member_number\.imatch\."\1"\)$/.exec(search);
+      if (search && (!isLog || !quoted)) return fail(400, "unsafe_attendance_search_grammar");
+      const pattern = quoted && new RegExp(quoted[1].replace(/\\(.)/g, "$1"), "iu");
+      const date = params.get("attendance_date")?.slice(3);
+      const matching = attendanceRows.filter((row) => row.gym_id === gymId && (!date || date === row.attendance_date)
+        && (admin || (customer.context.member_id && row.member_id === customer.context.member_id)))
+        .map((row) => ({ row, identity: directoryRows.find((member) => member.gym_id === gymId && member.id === row.member_id) }))
+        .filter(({ identity }) => (!isLog || identity) && (!pattern || pattern.test(identity.full_name) || pattern.test(identity.member_number)))
+        .sort((a, b) => b.row.attendance_date.localeCompare(a.row.attendance_date) || b.row.checked_in_at.localeCompare(a.row.checked_in_at));
+      const start = Number(params.get("offset") ?? 0);
+      if (attendanceState.delayed) await delay(450);
+      return send(200, isCount ? null : matching.slice(start, start + Number(params.get("limit"))).map(({ row, identity }) => ({
+        attendance_date: row.attendance_date, checked_in_at: row.checked_in_at, timezone: row.timezone,
+        ...(isLog ? { member_id: row.member_id, member: { full_name: identity.full_name, member_number: identity.member_number } } : {}),
+      })), { "Content-Range": "*/" + matching.length });
+    }
+
     if (uri.pathname === "/rest/v1/members" && request.method === "GET") {
       const params = uri.searchParams;
       if (params.has("id")) counts.memberProfiles++;
@@ -569,9 +625,10 @@ async function fakeAuth() {
         return send(500, { code: "fixture_outage", message: "private members provider detail" });
       }
       const offset = Number(params.get("offset"));
-      if (!/^(id,)?full_name,member_number,status$/.test(projection ?? "")
+      const candidateLookup = projection === "id,full_name,member_number" && params.get("limit") === "8" && params.get("status") === "eq.active";
+      if (!candidateLookup && (!/^(id,)?full_name,member_number,status$/.test(projection ?? "")
         || params.get("order") !== "full_name.asc,member_number.asc"
-        || params.get("limit") !== "21" || !params.has("offset") || !Number.isSafeInteger(offset) || offset < 0) {
+        || params.get("limit") !== "21" || !params.has("offset") || !Number.isSafeInteger(offset) || offset < 0)) {
         return fail(400, "unexpected_directory_projection");
       }
       const status = params.get("status")?.split("eq.")[1];
@@ -582,7 +639,7 @@ async function fakeAuth() {
       return send(200, directoryRows.filter((row) => row.gym_id === gymId && (!status || row.status === status)
         && (!search || search.test(row.full_name) || search.test(row.member_number)))
         .sort((a, b) => a.full_name.localeCompare(b.full_name) || a.member_number.localeCompare(b.member_number))
-        .slice(offset, offset + 21)
+        .slice(offset, offset + (candidateLookup ? 8 : 21))
         .map(({ id, full_name, member_number, status }) => ({
           ...(projection.startsWith("id,") ? { id } : {}), full_name, member_number, status,
         })));
@@ -592,7 +649,7 @@ async function fakeAuth() {
   });
   origin = "http://127.0.0.1:" + await listen(server);
   return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests, settingsRows, planRows,
-    assignmentRows, assignmentState, dashboardRequests,
+    assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState,
     get recoveryLink() { return recoveryLink; },
     revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; },
     suspend(name) {
@@ -648,7 +705,7 @@ function assertRedirect(result, path) {
     "Expected a server-rendered redirect to " + path);
 }
 
-test("Studio Precision authentication and authorization through Next.js and Supabase SSR", { timeout: 900000 }, async (t) => {
+test("Studio Precision authentication and authorization through Next.js and Supabase SSR", { timeout: 900_000 }, async (t) => {
   const auth = await fakeAuth();
   t.after(() => auth.server.close());
   const portProbe = createServer();
@@ -656,10 +713,13 @@ test("Studio Precision authentication and authorization through Next.js and Supa
   const origin = "http://127.0.0.1:" + port;
   await new Promise((resolve) => portProbe.close(resolve));
 
-  // An isolated checkout keeps the running development server and its environment untouched.
-  const workspace = await mkdtemp(join(tmpdir(), "studio-auth-integration-"));
-  const nodeModules = join(workspace, "node_modules");
-  let linked = false;
+  // An ignored checkout resolves the installed dependencies through its parent.
+  // Each run still has its own sources, environment, build output and ports.
+  const repo = await realpath(project);
+  const scratch = join(repo, ".cache");
+  await mkdir(scratch, { recursive: true });
+  assert.equal(await realpath(scratch), scratch, "Integration scratch directory must be inside the repository");
+  const workspace = await mkdtemp(join(scratch, "auth-integration-"));
   let app;
   t.after(async () => {
     if (app && app.exitCode === null && app.signalCode === null) {
@@ -667,39 +727,36 @@ test("Studio Precision authentication and authorization through Next.js and Supa
       app.kill();
       await exited;
     }
-    if (linked) await unlink(nodeModules);
-    if (dirname(workspace) === dirname(join(tmpdir(), "studio-auth-integration-"))) {
+    if (dirname(await realpath(workspace)) === scratch) {
       await rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
   await Promise.all(["src", "public", "package.json", "package-lock.json", "tsconfig.json"].map((file) =>
     cp(join(project, file), join(workspace, file), { recursive: true })));
   await cp(join(project, "next.config.ts"), join(workspace, "project-next-config.ts"));
-  // Each run starts from an empty workspace, so a persistent compilation cache cannot be reused.
+  // Keep the project's normal Turbopack pipeline, including the Tailwind loader.
   await writeFile(join(workspace, "next.config.ts"), `
     import config from "./project-next-config";
     export default {
       ...config,
-      webpack(webpackConfig, context) {
-        const configured = config.webpack?.(webpackConfig, context) ?? webpackConfig;
-        configured.cache = { type: "memory" };
-        return configured;
-      },
+      agentRules: false,
+      // This checkout is discarded after the run, so a disk cache cannot be reused.
+      experimental: { ...config.experimental, turbopackFileSystemCacheForDev: false },
+      turbopack: { ...config.turbopack, root: ${JSON.stringify(repo)} },
     };
   `);
-  await symlink(join(project, "node_modules"), nodeModules, process.platform === "win32" ? "junction" : "dir");
-  linked = true;
   const fonts = join(workspace, "auth-test-fonts.cjs");
+  // Turbopack serializes this map before resolving the two layout fonts.
   await writeFile(fonts, `
-    module.exports = new Proxy({}, {
-      get(_target, url) {
-        const family = new URL(url).searchParams.get("family").split(":")[0];
-        return "@font-face { font-family: '" + family + "'; src: local(Arial); }";
-      },
-    });
+    module.exports = {
+      "https://fonts.googleapis.com/css2?family=Manrope:wght@200..800&display=swap":
+        "@font-face { font-family: 'Manrope'; src: local(Arial); }",
+      "https://fonts.googleapis.com/css2?family=Instrument+Serif:ital,wght@0,400;1,400&display=swap":
+        "@font-face { font-family: 'Instrument Serif'; src: local(Arial); }",
+    };
   `);
 
-  app = spawn(process.execPath, [require.resolve("next/dist/bin/next"), "dev", "--webpack", "--hostname", "127.0.0.1", "--port", String(port)], {
+  app = spawn(process.execPath, [require.resolve("next/dist/bin/next"), "dev", "--turbopack", "--hostname", "127.0.0.1", "--port", String(port)], {
     cwd: workspace,
     env: { ...process.env, NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1", APP_ORIGIN: origin,
       NEXT_FONT_GOOGLE_MOCKED_RESPONSES: fonts,
@@ -710,17 +767,20 @@ test("Studio Precision authentication and authorization through Next.js and Supa
   for (const stream of [app.stdout, app.stderr]) {
     stream.on("data", (chunk) => { appLog = (appLog + chunk.toString()).slice(-12000); });
   }
+  let fixtureLoginPage;
   for (let attempt = 0; ; attempt++) {
     if (app.exitCode !== null || attempt === 120) assert.fail(appLog || "Next.js did not start");
     let response;
     try {
-      response = await fetch(origin + "/login", { signal: AbortSignal.timeout(15000) });
-      await response.text();
-    } catch {
+      response = await fetch(origin + "/login", { signal: AbortSignal.timeout(90000) });
+    } catch (error) {
+      // Retry only while the listener starts. A slow compile must finish once.
+      if (error.cause?.code !== "ECONNREFUSED") throw error;
       await delay(250);
       continue;
     }
     assert.equal(response.status, 200, appLog);
+    fixtureLoginPage = { body: await response.text() };
     break;
   }
 
@@ -832,8 +892,9 @@ test("Studio Precision authentication and authorization through Next.js and Supa
 
   async function signInTenant(name) {
     const visitor = browser(origin);
-    const login = await visitor.request("/login");
-    assertRedirect(await visitor.request("/login", formData(login, {
+    // Reuse the anonymous form markup from this same server. Each synthetic
+    // account still signs in through the real action with a fresh cookie jar.
+    assertRedirect(await visitor.request("/login", formData(fixtureLoginPage, {
       email: tenantEmail(name), password: fixturePassword,
     })), "/account");
     return visitor;
@@ -881,6 +942,7 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     const trainer = await signInTenant("trainer");
     const requestsBefore = auth.counts.dataRequests;
     const membershipsBefore = auth.counts.membership;
+    const attendanceBefore = auth.attendanceState.reads;
     const trainerPage = await trainer.request(portal(gymA, "trainer"));
     assertPortal(trainerPage, gymA, "Trainer", "Good to see you, Jordan");
     assert.match(trainerPage.body, /Upcoming training sessions/);
@@ -897,7 +959,9 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assert.doesNotMatch(memberPage.body, /Monthly studio and group training plan|Preview data/);
     assertDenied(await member.request(portal(gymA, "trainer")), gymA);
     assertDenied(await member.request(portal(gymB, "member")), gymB);
-    assert.equal(auth.counts.dataRequests - requestsBefore, auth.counts.membership - membershipsBefore + 4);
+    const attendanceReads = auth.attendanceState.reads - attendanceBefore;
+    assert.equal(attendanceReads, 1, "Only the authorized Member portal reads attendance");
+    assert.equal(auth.counts.dataRequests - requestsBefore, auth.counts.membership - membershipsBefore + 4 + attendanceReads);
   });
 
   await t.test("shows verified member snapshots and the closest renewal with scoped server pagination", async () => {
@@ -946,6 +1010,7 @@ test("Studio Precision authentication and authorization through Next.js and Supa
 
   await t.test("blocks revoked, suspended, wrong-role, signed-out and anonymous Auth before Member data reads", async () => {
     const requestsBefore = auth.dashboardRequests.length;
+    const attendanceBefore = auth.attendanceState.reads;
     for (const [account, gym] of [["dashboard-revoked", gymA], ["dashboard-suspended", suspendedGym],
       ["other-admin", gymB], ["trainer", gymA], ["member", gymB]]) {
       const user = await signInTenant(account);
@@ -957,6 +1022,7 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assertRedirect(await anonymous.request(portal(gymA, "member")), "/login?status=session-required");
     assertRedirect(await browser(origin).request(portal(gymA, "member")), "/login?status=session-required");
     assert.equal(auth.dashboardRequests.length, requestsBefore);
+    assert.equal(auth.attendanceState.reads, attendanceBefore);
   });
 
   await t.test("serves development role previews with synthetic data and zero Supabase requests", async () => {
@@ -1688,5 +1754,110 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     }
     assert.equal(auth.assignmentState.calls, initial);
     assert.equal(auth.assignmentRows.length, 3);
+  });
+
+  const attendance = (gym, query = "") => portal(gym, "admin") + "/attendance" + query;
+
+  await t.test("attendance searches by name and number, records once, filters local dates and rejects stale submissions", async () => {
+    const admin = await signInTenant("attendance-admin");
+    const zone = "Pacific/Kiritimati";
+    auth.settingsRows.set(gymA.id, { ...auth.settingsRows.get(gymA.id), timezone: zone });
+    const today = calendarDateInZone(zone);
+    const path = attendance(gymA, "?lookup=" + activeMember.member_number);
+    assert.match((await admin.request(path)).body, /Attendance activation pending/);
+    auth.attendanceState.ready = true;
+    auth.attendanceState.delayed = true;
+    const initial = await admin.request(path);
+    auth.attendanceState.delayed = false;
+    assert.match(initial.body, /Loading attendance/);
+    assert.match(initial.body, /No check-ins yet/);
+    assert.match(initial.body, /Pacific\/Kiritimati/);
+    assert.match(initial.body, /Mark present/);
+    const checkIn = (id = activeMember.id, overrides = {}) => {
+      const form = formData(initial, { memberId: id });
+      for (const [field, value] of Object.entries(overrides)) form.append(field, value);
+      return form;
+    };
+
+    const before = auth.attendanceState.calls;
+    assert.match((await admin.request(path, checkIn(activeMember.id, { gymId: gymB.id, checked_in_at: "2024-01-01" }))).body, /submission is invalid/);
+    assert.match((await admin.request(path, checkIn("invalid"))).body, /Choose an active member/);
+    assert.equal(auth.attendanceState.calls, before);
+    assert.match((await admin.request(path, checkIn(foreignMember.id))).body, /require an active member in this gym/);
+    assert.match((await admin.request(path, checkIn(archivedMember.id))).body, /require an active member in this gym/);
+
+    const two = await Promise.all([admin.request(path, checkIn()), admin.request(path, checkIn())]);
+    assert.equal(two.filter((result) => /Check-in recorded\./.test(result.body)).length, 1);
+    assert.equal(two.filter((result) => /already checked in today/.test(result.body)).length, 1);
+    assert.equal(auth.attendanceRows.length, 1);
+    assert.equal(auth.attendanceRows[0].attendance_date, today);
+    assert.equal(auth.attendanceRows[0].timezone, zone);
+
+    auth.settingsRows.get(gymA.id).timezone = "Pacific/Honolulu";
+    assert.match((await admin.request(path, checkIn())).body, /local date changed/);
+    auth.settingsRows.get(gymA.id).timezone = zone;
+    assert.equal(auth.attendanceRows.length, 1);
+    const historical = { gym_id: gymA.id, member_id: archivedMember.id, attendance_date: "2024-03-01", checked_in_at: "2024-03-01T10:00:00Z", timezone: "UTC" };
+    auth.attendanceRows.push(historical);
+    const currentName = auth.directoryRows.find((member) => member.id === activeMember.id).full_name;
+    assert.match((await admin.request(attendance(gymA, "?q=" + encodeURIComponent(currentName)))).body, /Recorded check-ins/);
+    assert.match((await admin.request(attendance(gymA, "?date=2024-03-01&q=" + archivedMember.member_number))).body, /Recorded check-ins/);
+    assert.match((await admin.request(attendance(gymA, "?date=2024-03-01&q=" + activeMember.member_number))).body, /No matching check-ins/);
+    assert.match((await admin.request(attendance(gymA, "?date=recent"))).body, /2024-03-01/);
+    assert.match((await admin.request(attendance(gymA, "?lookup=" + archivedMember.member_number))).body, /No active members match this search/);
+    auth.attendanceState.failure = true;
+    const failure = await admin.request(path);
+    auth.attendanceState.failure = false;
+    assert.match(failure.body, /Attendance could not be loaded/);
+    assert.doesNotMatch(failure.body, /fixture_private_attendance_error/);
+    assert.deepEqual(auth.attendanceRows[1], historical, "Historical attendance remains intact");
+  });
+
+  await t.test("attendance portal denies unauthorized requests and shows only a Member’s own tenant-scoped visits", async () => {
+    auth.attendanceState.ready = true;
+    auth.settingsRows.set(gymA.id, { ...auth.settingsRows.get(gymA.id), timezone: "UTC" });
+    const ownVisit = { gym_id: gymA.id, member_id: activeMember.id, attendance_date: "2024-02-29", checked_in_at: "2024-02-29T11:00:00Z", timezone: "UTC" };
+    const otherVisit = { gym_id: gymA.id, member_id: attendanceOtherMember.id, attendance_date: "2024-03-01", checked_in_at: "2024-03-01T10:00:00Z", timezone: "UTC" };
+    const foreignVisit = { ...otherVisit, gym_id: gymB.id, member_id: foreignMember.id };
+    const expectedVisits = [ownVisit, otherVisit, foreignVisit];
+    auth.attendanceRows.splice(0, auth.attendanceRows.length, ...expectedVisits);
+
+    const admin = await signInTenant("attendance-admin");
+    const path = attendance(gymA, "?lookup=" + activeMember.member_number);
+    const page = await admin.request(path);
+    const submit = () => formData(page, { memberId: activeMember.id });
+    const baseline = auth.attendanceState.calls;
+    const guest = browser(origin);
+    assertRedirect(await guest.request(path), "/login?status=session-required");
+    assertRedirect(await guest.request(path, submit()), "/login?status=session-required");
+    for (const [identity, gym] of [
+      ["trainer", gymA], ["other-admin", gymA], ["directory-revoked", gymA], ["suspended-admin", suspendedGym],
+    ]) {
+      const visitor = await signInTenant(identity);
+      assertDenied(await visitor.request(attendance(gym)), gym);
+      assert.match((await visitor.request(path, submit())).body, /Workspace access denied|Gym Admin access is required/);
+    }
+
+    const customer = await signInTenant("dashboard-member");
+    auth.dashboardContexts.get(tenantEmail("dashboard-member") + gymA.id).context.member_id = activeMember.id;
+    const memberPage = await customer.request(portal(gymA, "member") + "?memberId=" + foreignMember.id);
+    assert.match(memberPage.body, /Your check-ins/);
+    assert.match(memberPage.body.replaceAll("<!-- -->", ""), /1 total check-in/);
+    assert.ok(memberPage.body.includes(ownVisit.checked_in_at));
+    assert.doesNotMatch(memberPage.body, /2024-03-01T10:00:00Z/);
+    assert.doesNotMatch(memberPage.body, /Mark present/);
+    assert.match((await customer.request(portal(gymB, "member"))).body, /No attendance recorded/);
+    assertDenied(await customer.request(path), gymA);
+    assert.match((await customer.request(path, submit())).body, /Workspace access denied|Gym Admin access is required/);
+    for (const [name, gym] of [["dashboard-revoked", gymA], ["dashboard-suspended", suspendedGym]]) {
+      const visitor = await signInTenant(name);
+      assertDenied(await visitor.request(portal(gym, "member")), gym);
+    }
+    const anonymous = browser(origin);
+    const login = await anonymous.request("/login");
+    await anonymous.request("/login", formData(login, { email: tenantEmail("dashboard-anonymous"), password: fixturePassword }));
+    assertRedirect(await anonymous.request(portal(gymA, "member")), "/login?status=session-required");
+    assert.equal(auth.attendanceState.calls, baseline, "Denied application requests never reach the attendance RPC");
+    assert.deepEqual(auth.attendanceRows, expectedVisits);
   });
 });

@@ -1,5 +1,6 @@
 import { ArrowDownRight, CreditCard, LockKeyhole } from "lucide-react";
 import Image from "next/image";
+import type { ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { MemberDashboardMemberships } from "@/components/memberships/member-dashboard-memberships";
@@ -14,9 +15,9 @@ import type { DashboardPanelData, DashboardPreview } from "./dashboard-data";
 import { RoleDashboardShell } from "./dashboard-shell";
 
 type DashboardProps =
-  | { role: "trainer"; scope: string; firstName?: string; preview?: never; liveMembership?: never }
-  | { role: DashboardRole; scope: string; firstName?: string; preview: DashboardPreview; liveMembership?: never }
-  | { role: "member"; scope: string; firstName?: string; preview?: never; liveMembership: { data: MemberDashboardData; href: string; page: number } };
+  | { role: "trainer"; scope: string; firstName?: string; preview?: never; liveMembership?: never; liveAttendance?: never }
+  | { role: DashboardRole; scope: string; firstName?: string; preview: DashboardPreview; liveMembership?: never; liveAttendance?: never }
+  | { role: "member"; scope: string; firstName?: string; preview?: never; liveMembership: { data: MemberDashboardData; href: string; page: number }; liveAttendance: ReactNode };
 
 const heroSurfaces: Record<DashboardRole, string> = {
   trainer: "bg-[#293b32]",
@@ -167,10 +168,10 @@ function DashboardPanel({ panel, data }: { panel: SectionDefinition; data?: Dash
 }
 
 export function RoleDashboard(props: DashboardProps) {
-  const { role, scope, preview, liveMembership } = props;
+  const { role, scope, preview, liveMembership, liveAttendance } = props;
   const definition = dashboardDefinitions[role];
   const panels = liveMembership ? [
-    ...definition.panels.filter(({ id }) => id !== "membership"),
+    ...definition.panels.filter(({ id }) => id !== "membership" && id !== "attendance"),
     { id: "payments", title: "Payments", icon: CreditCard, empty: "Payment information will appear when billing is connected." },
   ] : definition.panels;
   return (
@@ -185,6 +186,7 @@ export function RoleDashboard(props: DashboardProps) {
         {liveMembership ? <MemberDashboardMemberships {...liveMembership} /> : <Metrics role={role} values={preview?.metrics} />}
       </Reveal>
       <div className="mt-4 grid gap-4 xl:mt-5 xl:grid-cols-5 xl:gap-5">
+          {liveAttendance ? <Reveal className="min-w-0 xl:col-span-2" delay={0.06}>{liveAttendance}</Reveal> : null}
         {panels.map((panel: SectionDefinition, index) => (
           <Reveal className={cn("min-w-0", panel.wide ? "xl:col-span-3" : "xl:col-span-2")} delay={Math.min(index, 3) * 0.035} key={panel.id}>
             <DashboardPanel data={preview?.panels[panel.id]} panel={panel} />

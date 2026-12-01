@@ -3,8 +3,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { ListChecks, Settings2, UsersRound } from "lucide-react";
+import { ListChecks, ScanLine, Settings2, UsersRound } from "lucide-react";
 
+import { MemberAttendance, MemberAttendanceLoading } from "@/components/attendance/member-attendance";
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
 import { PortalShell } from "@/components/portal/portal-shell";
 import { RoleDashboardLoading } from "@/components/role-dashboard/dashboard-shell";
@@ -13,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { gymPortalHref, gymPortals, roleForPortal } from "@/config/portals";
+import { attendanceHref, attendancePage } from "@/lib/attendance/filters";
 import { requireGymRole } from "@/lib/auth/gym-access";
 import { gymSettingsHref } from "@/lib/gyms/settings";
 import { membersDirectoryHref } from "@/lib/members/directory-filters";
@@ -24,7 +26,7 @@ export const metadata: Metadata = { title: "Studio workspace", robots: { index: 
 
 type PortalProps = {
   params: Promise<{ gymId: string; portal: string }>;
-  searchParams: Promise<{ membershipPage?: string | string[] }>;
+  searchParams: Promise<{ membershipPage?: string | string[]; attendancePage?: string | string[] }>;
 };
 
 async function PortalContent({ params, searchParams }: PortalProps) {
@@ -40,11 +42,16 @@ async function PortalContent({ params, searchParams }: PortalProps) {
 
   if (role === "member") {
     const { gymId, gymName } = access.membership;
-    const page = membershipHistoryPage((await searchParams).membershipPage);
+    const query = await searchParams;
+    const page = membershipHistoryPage(query.membershipPage);
     const data = await readMemberDashboard(access.supabase, gymId, page);
     const firstName = data.kind === "ready" || data.kind === "unlinked" ? data.firstName : undefined;
+    const href = gymPortalHref(gymId, "member");
     return <RoleDashboard firstName={firstName} role="member" scope={gymName}
-      liveMembership={{ data, href: gymPortalHref(gymId, "member"), page }} />;
+      liveMembership={{ data, href, page }}
+      liveAttendance={<Suspense fallback={<MemberAttendanceLoading />}>
+        <MemberAttendance gymId={gymId} href={href} membershipPage={page} page={attendancePage(query.attendancePage)} supabase={access.supabase} />
+      </Suspense>} />;
   }
 
   if (role === "trainer") {
@@ -61,6 +68,12 @@ async function PortalContent({ params, searchParams }: PortalProps) {
             <h1 className="mt-2 type-section-title text-foreground" id="role-heading">{copy.title}</h1>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Button asChild variant="secondary">
+              <Link href={attendanceHref(access.membership.gymId)} prefetch={false}>
+                <ScanLine aria-hidden="true" />
+                Attendance
+              </Link>
+            </Button>
             <Button asChild variant="secondary">
               <Link href={gymSettingsHref(access.membership.gymId)} prefetch={false}>
                 <Settings2 aria-hidden="true" />

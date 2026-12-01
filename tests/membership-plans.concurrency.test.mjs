@@ -31,7 +31,7 @@ function changeCurrency(gym) {
     (select updated_at from public.gym_settings where gym_id='${gym}'));`;
 }
 
-test("PostgreSQL serializes pricing and membership timeline conflicts", { timeout: 180000 }, async (t) => {
+test("PostgreSQL serializes pricing, membership, and attendance conflicts", { timeout: 180000 }, async (t) => {
   assert.ok(binaries, "Set STUDIO_TEST_POSTGRES_BIN to the bin directory of a local PostgreSQL 17+ distribution.");
   const isolatedEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PG/i.test(key)));
   const program = (name) => join(binaries, name + (process.platform === "win32" ? ".exe" : ""));
@@ -114,7 +114,7 @@ test("PostgreSQL serializes pricing and membership timeline conflicts", { timeou
         while (!output.includes("race leader ready") && leader.exitCode === null && Date.now() < deadline) await delay(50);
         assert.match(output, /race leader ready/, errors);
         follower = query(`begin; ${claim} ${second} commit;`, "plan_race_second")
-          .then(() => null, (error) => error);
+          .then((stdout) => ({ stdout }), (error) => ({ error }));
         let blocked = false;
         while (!blocked && Date.now() < deadline) {
           blocked = await query(`select exists (
@@ -127,7 +127,10 @@ test("PostgreSQL serializes pricing and membership timeline conflicts", { timeou
         assert.ok(blocked, "The competing statement must actually wait for the first transaction.");
         leader.stdin.end("commit;\n");
         assert.equal((await exited)[0], 0, errors);
-        assert.match((await follower)?.stderr ?? "", expectedError);
+        const result = await follower;
+        if (expectedError) assert.match(result.error?.stderr ?? "", expectedError);
+        else assert.ifError(result.error);
+        return { leader: output, follower: result.stdout };
       } finally {
         if (leader.exitCode === null) leader.kill();
         await exited;
@@ -161,6 +164,18 @@ test("PostgreSQL serializes pricing and membership timeline conflicts", { timeou
       await assertRace(append("2024-02-29", initial), append("2024-09-01", initial), competingSuccessor);
       const periods = await query(`select starts_on, ends_before from public.membership_assignments where member_id='${member}' order by starts_on;`);
       assert.deepEqual(periods.split(/\r?\n/), ["2024-01-31|2024-02-29", "2024-02-29|2024-03-29"]);
+    });
+
+    await t.test("concurrent attendance requests persist one visit and the follower reports a duplicate", async () => {
+      const member = "61920000-0000-4000-8000-000000000002";
+      await query(`insert into public.members (id,gym_id,member_number,full_name) values
+        ('${member}','${planFirstGym}','RACE-002','Attendance Race Member');`);
+      const checkIn = `select public.record_attendance('${planFirstGym}','${member}',
+        (statement_timestamp() at time zone 'UTC')::date);`;
+      const result = await assertRace(checkIn, checkIn);
+      assert.match(result.leader, /^recorded$/m);
+      assert.equal(result.follower, "already_checked_in");
+      assert.equal(await query(`select count(*) from public.attendance where member_id='${member}';`), "1");
     });
   } finally {
     if (started) await run("pg_ctl", [...ctl, "-m", "fast", "stop"]);

@@ -6,10 +6,11 @@ import { membersPageSize, type DirectoryFilters, type MemberStatus } from "./dir
 
 export type DirectoryMember = { id?: string; full_name: string; member_number: string; status: MemberStatus };
 
-function quotedSearchPattern(search: string) {
+export function memberSearchOrFilter(search: string) {
   // Treat input as literal PostgreSQL regex text, then quote it for PostgREST's OR grammar.
   const pattern = search.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
-  return '"' + pattern.replace(/["\\]/g, "\\$&") + '"';
+  const quoted = '"' + pattern.replace(/["\\]/g, "\\$&") + '"';
+  return "full_name.imatch." + quoted + ",member_number.imatch." + quoted;
 }
 
 export async function readMembersDirectory(gymId: string, filters: DirectoryFilters) {
@@ -23,10 +24,7 @@ export async function readMembersDirectory(gymId: string, filters: DirectoryFilt
       .select(columns)
       .eq("gym_id", membership.gymId);
     if (filters.status !== "all") query = query.eq("status", filters.status);
-    if (filters.search) {
-      const pattern = quotedSearchPattern(filters.search);
-      query = query.or("full_name.imatch." + pattern + ",member_number.imatch." + pattern);
-    }
+    if (filters.search) query = query.or(memberSearchOrFilter(filters.search));
 
     // Member numbers are unique per gym and break ties when names match.
     return query.order("full_name").order("member_number")
