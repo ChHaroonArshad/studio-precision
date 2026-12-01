@@ -369,6 +369,21 @@ async function fakeAuth() {
       return fail(403, "42501");
     }
 
+    if (request.method === "HEAD" && ["/rest/v1/members", "/rest/v1/membership_plans"].includes(uri.pathname)) {
+      const params = uri.searchParams;
+      const gymId = params.get("gym_id")?.slice(3);
+      if (!managesGym(auth, gymId)) return fail(403, "42501");
+      const members = uri.pathname.endsWith("/members");
+      const expectedFilters = members ? "gym_id,select" : "gym_id,select,status";
+      if (params.get("select") !== "id" || !request.headers.prefer?.includes("count=exact")
+        || [...params.keys()].sort().join(",") !== expectedFilters || (!members && params.get("status") !== "eq.active")) {
+        return fail(400, "unexpected_workspace_count_projection");
+      }
+      if (members && auth.user.email === tenantEmail("directory-grant-missing")) return fail(403, "42501");
+      const rows = members ? directoryRows : planRows.filter((row) => row.status === "active");
+      return send(200, null, { "Content-Range": "*/" + rows.filter((row) => row.gym_id === gymId).length });
+    }
+
     if (uri.pathname === "/rest/v1/membership_plans" && request.method === "GET") {
       counts.planReads++;
       const query = uri.searchParams;
@@ -906,7 +921,7 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assert.ok(!result.body.includes('id="role-heading"'));
   }
 
-  function assertPortal(result, gym, role, heading = role) {
+  function assertPortal(result, gym, role, heading = role === "Gym Admin" ? gym.name : role) {
     assert.equal(result.status, 200);
     assert.ok(result.body.includes(gym.name));
     assert.ok(result.body.includes('id="role-heading">' + heading + "</h1>"));
@@ -928,6 +943,52 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assertDenied(await admin.request("/gyms/not-a-uuid/admin"), gymA);
     auth.revoke("gym-admin");
     assertDenied(await admin.request(portal(gymA, "admin")), gymA);
+  });
+
+  await t.test("shows only the authorized gym's workspace counts and omits unavailable metrics", async () => {
+    const countsIn = (page) => Object.fromEntries([...page.body.matchAll(/<dt[^>]*>([\s\S]*?)<\/dt><dd[^>]*>([^<]+)<\/dd>/g)]
+      .map(([, label, value]) => [label.replace(/<[^>]*>/g, ""), value]));
+    const gymUrl = portal(gymA, "admin");
+    const admin = await signInTenant("directory-admin");
+    const before = await admin.request(gymUrl);
+    assertPortal(before, gymA, "Gym Admin");
+    assert.match(before.body, /Gym Admin workspace/);
+    for (const section of ["attendance", "members", "membership-plans", "settings"]) {
+      assert.ok(before.body.includes(`href="${gymUrl}/${section}"`));
+    }
+    assert.doesNotMatch(before.body, /Today’s check-ins|Gym-local date/);
+    assert.equal(countsIn(before)["Active plans"], "0");
+
+    const zone = "Asia/Karachi";
+    const date = calendarDateInZone(zone);
+    const oldSettings = auth.settingsRows.get(gymA.id);
+    const attendanceCount = auth.attendanceRows.length;
+    const planCount = auth.planRows.length;
+    const attendanceReady = auth.attendanceState.ready;
+    auth.settingsRows.set(gymA.id, { ...oldSettings, timezone: zone });
+    auth.attendanceState.ready = true;
+    auth.attendanceRows.push(
+      { gym_id: gymA.id, member_id: activeMember.id, attendance_date: date },
+      { gym_id: gymA.id, member_id: activeMember.id, attendance_date: "2020-01-01" },
+      { gym_id: gymB.id, member_id: foreignMember.id, attendance_date: date },
+    );
+    auth.planRows.push({ gym_id: gymA.id, status: "active" }, { gym_id: gymA.id, status: "inactive" }, { gym_id: gymB.id, status: "active" });
+    try {
+      const ready = await admin.request(gymUrl);
+      assert.ok(ready.body.includes(`dateTime="${date}"`));
+      assert.deepEqual(countsIn(ready), { "Today’s check-ins": "1", "Total members": "25", "Active plans": "1" });
+      const limited = await signInTenant("directory-grant-missing");
+      const partial = await limited.request(gymUrl);
+      assert.doesNotMatch(partial.body, /Total members|42501/);
+      assert.equal(countsIn(partial)["Active plans"], "1");
+      assert.ok(partial.body.includes(`href="${gymUrl}/members"`));
+    } finally {
+      if (oldSettings) auth.settingsRows.set(gymA.id, oldSettings);
+      else auth.settingsRows.delete(gymA.id);
+      auth.attendanceState.ready = attendanceReady;
+      auth.attendanceRows.length = attendanceCount;
+      auth.planRows.length = planCount;
+    }
   });
 
   await t.test("rejects a signed anonymous Auth identity before querying any membership", async () => {
