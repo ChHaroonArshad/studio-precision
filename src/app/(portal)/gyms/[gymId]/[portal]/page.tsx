@@ -9,6 +9,8 @@ import { PortalAccessMessage } from "@/components/portal/portal-access-message";
 import { RoleDashboardLoading } from "@/components/role-dashboard/dashboard-shell";
 import { RoleDashboard } from "@/components/role-dashboard/role-dashboard";
 import { TrainerWorkspace } from "@/components/trainers/trainer-pages";
+import { Skeleton } from "@/components/ui/skeleton";
+import { MemberWorkoutOverview } from "@/components/workouts/member-overview";
 import { gymPortalHref, roleForPortal } from "@/config/portals";
 import { attendancePage } from "@/lib/attendance/filters";
 import { requireGymRole } from "@/lib/auth/gym-access";
@@ -43,6 +45,9 @@ async function PortalContent({ params, searchParams }: PortalProps) {
     const href = gymPortalHref(gymId, "member");
     return <RoleDashboard firstName={firstName} role="member" scope={gymName}
       liveMembership={{ data, href, page }}
+      liveWorkouts={<Suspense fallback={<Skeleton className="h-32 w-full rounded-2xl motion-reduce:animate-none" aria-label="Loading assigned workouts" />}>
+        <MemberWorkoutOverview gymId={gymId} supabase={access.supabase} />
+      </Suspense>}
       liveAttendance={<Suspense fallback={<MemberAttendanceLoading />}>
         <MemberAttendance gymId={gymId} href={href} membershipPage={page} page={attendancePage(query.attendancePage)} supabase={access.supabase} />
       </Suspense>} />;

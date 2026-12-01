@@ -96,6 +96,7 @@ async function fakeAuth() {
   const assignmentState = { ready: false, calls: 0 };
   const trainerAssignments = [];
   const trainerState = { ready: true, reads: 0, writes: 0, failure: false };
+  const workouts = { exercises: [], workout_templates: [], workout_template_items: [], workout_assignments: [], workout_set_logs: [], calls: 0, pending: false };
   const attendanceRows = [];
   const attendanceState = { ready: false, reads: 0, calls: 0, delayed: false, failure: false };
   function hasActivePlanName(gymId, name) {
@@ -112,6 +113,10 @@ async function fakeAuth() {
   tenant("gym-admin", [[gymA, "gym_admin"]]);
   tenant("attendance-admin", [[gymA, "gym_admin"]]);
   tenant("trainer", [[gymA, "trainer"]], { role: "gym_admin", full_name: "Jordan Ellis" });
+  tenant("workout-admin", [[gymA, "gym_admin"]]);
+  tenant("workout-trainer", [[gymA, "trainer"]], { full_name: "Finley Coach" });
+  tenant("workout-member", [[gymA, "member"]]);
+  tenant("workout-other", [[gymA, "member"]]);
   tenant("trainer-assignment-a", [[gymA, "trainer"]], { full_name: "Avery Trainer" });
   tenant("trainer-assignment-b", [[gymA, "trainer"]], { full_name: "Casey Trainer" });
   tenant("trainer-assignment-revoked", [[gymA, "trainer", "revoked"]], { full_name: "Revoked Trainer" });
@@ -188,6 +193,8 @@ async function fakeAuth() {
     });
   }
   dashboard("member", gymA, "Riley Morgan", []);
+  dashboard("workout-member", gymA, "Dara James", []);
+  dashboardContexts.get(tenantEmail("workout-member") + gymA.id).context.member_id = activeMember.id;
   const past = Array.from({ length: 12 }, (_, index) => ["Past plan " + (index + 1), new Date(Date.UTC(2024, index, 1)).toISOString().slice(0, 10)]);
   dashboard("dashboard-member", gymA, "  Samira Patel  ", [...past, ["My current snapshot", start], ["My next renewal", renewalStart],
     ["Third booked term", membershipEndDate(renewalStart, 1)]]);
@@ -210,6 +217,17 @@ async function fakeAuth() {
   }
   function managesGym(auth, gymId) {
     return hasRole(auth, gymId, "gym_admin");
+  }
+  function coaches(auth, gymId, memberId) {
+    return hasRole(auth, gymId, "trainer") && directoryRows.some(row => row.gym_id === gymId && row.id === memberId && row.status === "active")
+      && trainerAssignments.some(row => row.gym_id === gymId && row.member_id === memberId && row.trainer_id === auth.user.id && !row.ended_at);
+  }
+  function ownWorkout(auth, gymId, memberId) {
+    return hasRole(auth, gymId, "member") && dashboardFor(auth,gymId)?.context.member_id === memberId
+      && directoryRows.some(row => row.gym_id === gymId && row.id === memberId && row.status === "active");
+  }
+  function canReadWorkout(auth, row) {
+    return row && (managesGym(auth,row.gym_id) || coaches(auth,row.gym_id,row.member_id) || ownWorkout(auth,row.gym_id,row.member_id));
   }
   function trainerRoster(gymId) {
     return [...tenantFixtures.values()].flatMap(fixture => fixture.rows.filter(row => row.gym_id === gymId && row.role === "trainer")
@@ -257,6 +275,85 @@ async function fakeAuth() {
     const body = raw.length ? JSON.parse(Buffer.concat(raw).toString()) : {};
     const grant = uri.searchParams.get("grant_type");
     const auth = accessTokens.get(request.headers.authorization?.slice("Bearer ".length));
+
+    const relation = uri.pathname.match(/^\/rest\/v1\/(exercises|workout_templates|workout_template_items|workout_assignments|workout_set_logs)$/)?.[1];
+    if (relation) {
+      if (!auth || request.method !== "GET") return fail(403,"42501");
+      if (workouts.pending) return fail(404,"PGRST205");
+      const params = uri.searchParams;
+      const gym = params.get("gym_id")?.slice(3);
+      const filters = ["gym_id","id","member_id","workout_id","template_id"].filter(key => params.has(key));
+      const rows = workouts[relation].filter(row => filters.every(key => params.get(key) === `eq.${row[key]}`)
+        && ["completed_at","ended_at"].every(key => params.get(key) !== "is.null" || row[key] === null)
+        && (relation === "workout_assignments" ? canReadWorkout(auth,row) : relation === "workout_set_logs"
+          ? canReadWorkout(auth,workouts.workout_assignments.find(assignment => assignment.gym_id === gym && assignment.id === row.workout_id))
+          : managesGym(auth,gym) || hasRole(auth,gym,"trainer")));
+      const order = params.get("order")?.split(",") ?? [];
+      for (const part of order.toReversed()) {
+        const [key,direction] = part.split(".");
+        rows.sort((a,b) => String(a[key]).localeCompare(String(b[key]),"en",{numeric:true}) * (direction === "desc" ? -1 : 1));
+      }
+      const projection = params.get("select")?.split(",") ?? [];
+      if (!gym || !projection.length || projection.includes("*")) return fail(400,"unexpected_workout_projection");
+      const start = Number(params.get("offset") ?? 0);
+      return send(200,rows.slice(start,start + Number(params.get("limit") ?? 1000))
+        .map(row => Object.fromEntries(projection.map(key => [key,row[key]]))));
+    }
+
+    const workoutOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(save_exercise|save_workout_template|schedule_workout|end_workout|log_workout)$/)?.[1];
+    if (workoutOperation && request.method === "POST") {
+      workouts.calls++;
+      const gym = body.p_gym;
+      const trainer = hasRole(auth,gym,"trainer");
+      const admin = managesGym(auth,gym);
+      if (workoutOperation === "save_exercise") {
+        if (!trainer && !admin) return fail(403,"42501");
+        workouts.exercises.push({ id:randomUUID(),gym_id:gym,name:body.p_name,instructions:body.p_instructions,muscle_group:body.p_muscle,
+          equipment:body.p_equipment,kind:body.p_kind,image_ref:body.p_image,video_id:body.p_video });
+        return send(200,"saved");
+      }
+      if (workoutOperation === "save_workout_template") {
+        if (!trainer) return fail(403,"42501");
+        const existing = workouts.workout_templates.find(row => row.gym_id === gym && row.id === body.p_template && row.author_id === auth.user.id);
+        if (body.p_template && existing?.revision !== body.p_revision) return send(200,"conflict");
+        if (!body.p_items.every(item => workouts.exercises.some(row => row.gym_id === gym && row.id === item.exercise_id))) return fail(400,"22023");
+        const template = existing ?? { id:randomUUID(),gym_id:gym,author_id:auth.user.id,revision:0 };
+        Object.assign(template,{ name:body.p_name,notes:body.p_notes,revision:template.revision + 1 });
+        if (!existing) workouts.workout_templates.push(template);
+        workouts.workout_template_items = workouts.workout_template_items.filter(row => row.gym_id !== gym || row.template_id !== template.id);
+        workouts.workout_template_items.push(...body.p_items.map((item,index) => ({ ...item,gym_id:gym,template_id:template.id,position:index + 1 })));
+        return send(200,"saved");
+      }
+      if (workoutOperation === "schedule_workout") {
+        if (!coaches(auth,gym,body.p_member)) return fail(403,"42501");
+        if (workouts.workout_assignments.some(row => row.gym_id === gym && row.member_id === body.p_member && row.request_id === body.p_request)) return send(200,"unchanged");
+        const template = workouts.workout_templates.find(row => row.gym_id === gym && row.id === body.p_template && row.revision === body.p_revision);
+        if (!template) return send(200,"stale_template");
+        const prescription = workouts.workout_template_items.filter(row => row.template_id === template.id).map(item => ({
+          ...workouts.exercises.find(row => row.id === item.exercise_id), ...item,
+        }));
+        workouts.workout_assignments.push({ id:randomUUID(),gym_id:gym,member_id:body.p_member,request_id:body.p_request,
+          scheduled_on:body.p_date,timezone,title:template.name,notes:template.notes,prescription,ended_at:null,completed_at:null });
+        return send(200,"scheduled");
+      }
+      const workout = workouts.workout_assignments.find(row => row.gym_id === gym && row.id === body.p_workout);
+      if (workoutOperation === "end_workout") {
+        if (!workout || (!admin && !coaches(auth,gym,workout.member_id))) return fail(403,"42501");
+        workout.ended_at = new Date().toISOString();
+        return send(200,"ended");
+      }
+      if (!workout || !ownWorkout(auth,gym,workout.member_id)) return fail(403,"42501");
+      const logs = workouts.workout_set_logs.filter(row => row.workout_id === workout.id);
+      if (body.p_complete) {
+        if (workout.completed_at) return send(200,"unchanged");
+        if (logs.length !== workout.prescription.reduce((sum,item) => sum + item.sets,0)) return send(200,"sets_remaining");
+        workout.completed_at = new Date().toISOString();
+        return send(200,"completed");
+      }
+      if (logs.some(row => row.position === body.p_position && row.set_number === body.p_set)) return send(200,"unchanged");
+      workouts.workout_set_logs.push({ gym_id:gym,workout_id:workout.id,position:body.p_position,set_number:body.p_set,performed:body.p_performed,weight_kg:body.p_weight });
+      return send(200,"logged");
+    }
 
     if (uri.pathname === "/auth/v1/token" && grant === "password") {
       counts.login++;
@@ -745,7 +842,7 @@ async function fakeAuth() {
   });
   origin = "http://127.0.0.1:" + await listen(server);
   return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests, settingsRows, planRows,
-    assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState,
+    assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState, workouts,
     tenantId(name) { return tenantFixtures.get(tenantEmail(name)).id; },
     get recoveryLink() { return recoveryLink; },
     revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; },
@@ -779,10 +876,10 @@ function decodeAttribute(value = "") {
     ({ "&amp;": "&", "&quot;": '"', "&lt;": "<", "&gt;": ">", "&#x27;": "'" })[part]);
 }
 
-function formData(page, fields) {
+function formData(page, fields, submitLabel) {
   const form = [...page.body.matchAll(/<form\b[^>]*>([\s\S]*?)<\/form>/g)]
     .map((match) => match[1])
-    .find((content) => Object.keys(fields).every((name) => content.includes('name="' + name + '"')));
+    .find((content) => (!submitLabel || content.includes(submitLabel)) && Object.keys(fields).every((name) => content.includes('name="' + name + '"')));
   assert.ok(form, "Expected a rendered form");
   const data = new FormData();
   for (const input of form.matchAll(/<input\b[^>]*>/g)) {
@@ -1104,7 +1201,7 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assertDenied(await member.request(portal(gymB, "member")), gymB);
     const attendanceReads = auth.attendanceState.reads - attendanceBefore;
     assert.equal(attendanceReads, 1, "Only the authorized Member portal reads attendance");
-    assert.equal(auth.counts.dataRequests - requestsBefore, auth.counts.membership - membershipsBefore + 5 + attendanceReads);
+    assert.equal(auth.counts.dataRequests - requestsBefore, auth.counts.membership - membershipsBefore + 6 + attendanceReads);
   });
 
   await t.test("assigns, reassigns, searches and ends primary trainer assignments without losing history", async () => {
@@ -1216,6 +1313,82 @@ test("Studio Precision authentication and authorization through Next.js and Supa
       auth.trainerState.ready = true;
       auth.trainerState.failure = false;
     }
+  });
+
+  await t.test("creates a workout prescription, schedules it, and logs training through the verified member session", async () => {
+    const admin = await signInTenant("workout-admin");
+    const trainer = await signInTenant("workout-trainer");
+    const member = await signInTenant("workout-member");
+    const other = await signInTenant("workout-other");
+    const trainerBase = portal(gymA,"trainer") + "/workouts";
+    const memberBase = portal(gymA,"member") + "/workouts";
+    const adminBase = portal(gymA,"admin") + "/workouts";
+    const forMember = trainerBase + `?view=assignments&member=${activeMember.id}`;
+    assertRedirect(await browser(origin).request(memberBase), "/login?status=session-required");
+    assertDenied(await member.request(trainerBase),gymA);
+    assertDenied(await trainer.request(portal(gymB,"trainer") + "/workouts"),gymB);
+    assert.match((await member.request(memberBase)).body,/No workouts on this page/);
+    assert.match((await trainer.request(forMember)).body,/Member unavailable/);
+    auth.workouts.pending = true;
+    try {
+      assert.match((await admin.request(adminBase)).body,/Workout setup pending/);
+    } finally {
+      auth.workouts.pending = false;
+    }
+    assert.match((await member.request(portal(gymA,"member"))).body,/Open workouts/);
+    const library = await trainer.request(trainerBase);
+    const exerciseFields = { name:"Box squat",muscle:"Quadriceps",equipment:"Bench",kind:"reps",
+      instructions:"Sit back to the bench under control",image:"studio-floor",video:"https://youtu.be/AbCdEf123_-" };
+    const writes = auth.workouts.calls;
+    assert.match((await trainer.request(trainerBase,formData(library,{ ...exerciseFields,video:"https://youtube.com.example.test/watch?v=AbCdEf123_-" }))).body,/HTTPS YouTube/);
+    const forged = formData(library,exerciseFields);
+    forged.set("gym_id",gymB.id);
+    assert.match((await trainer.request(trainerBase,forged)).body,/HTTPS YouTube/);
+    assert.equal(auth.workouts.calls,writes,"bad media and injected fields never invoke the RPC");
+    assert.match((await trainer.request(trainerBase,formData(library,exerciseFields))).body,/Saved to your gym/);
+    const [exercise] = auth.workouts.exercises;
+    assert.equal(exercise.video_id,"AbCdEf123_-");
+    const templatePath = trainerBase + "?view=templates&edit=new";
+    const builder = await trainer.request(templatePath);
+    assert.match(builder.body,/Build a workout template/);
+    const prescription = [{ exercise_id:exercise.id,sets:"1",target:"8",rest_seconds:"45",weight_kg:"17.50",notes:"Keep your knees aligned" }];
+    assert.match((await trainer.request(templatePath,formData(builder,{ name:"Lower Body",notes:"Warm up for five minutes",items:JSON.stringify(prescription) }))).body,/Saved to your gym/);
+    const [template] = auth.workouts.workout_templates;
+    assert.equal(template.revision,1);
+    assert.equal(auth.workouts.workout_template_items[0].weight_kg,"17.50");
+    const link = { id:randomUUID(),gym_id:gymA.id,member_id:activeMember.id,trainer_id:auth.tenantId("workout-trainer"),assigned_at:fixtureCreatedAt,ended_at:null };
+    auth.trainerAssignments.push(link);
+    assert.match((await trainer.request(assignedMember(gymA,activeMember))).body,/Member workouts/);
+    const form = await trainer.request(forMember);
+    const payload = formData(form,{ template:template.id + ":1",date:calendarDateInZone("America/New_York") });
+    assert.match((await trainer.request(forMember,payload)).body,/Workout assigned/);
+    assert.match((await trainer.request(forMember,payload)).body,/entry is already saved/);
+    assert.equal(auth.workouts.workout_assignments.length,1);
+    const [workout] = auth.workouts.workout_assignments;
+    const detail = memberBase + "/" + workout.id;
+    assert.match((await member.request(portal(gymA,"member"))).body,/Lower Body/);
+    assert.match((await member.request(memberBase + `?member=${foreignMember.id}`)).body,/Lower Body/);
+    assert.doesNotMatch((await other.request(detail)).body,/Lower Body|Box squat/);
+    const session = await member.request(detail);
+    assert.match(session.body,/Lower Body/);
+    assert.match(session.body,/Box squat/);
+    assert.match(session.body,/Warm up for five minutes/);
+    assert.match(session.body,/Keep your knees aligned/);
+    assert.match(session.body,/youtube\.com\/watch\?v=AbCdEf123_-/);
+    const record = formData(session,{ performed:"7",weight:"17.25" });
+    await member.request(detail,record);
+    const afterLog = await member.request(detail);
+    assert.match(afterLog.body.replaceAll("<!-- -->",""),/1 of 1 sets logged/);
+    assert.equal(auth.workouts.workout_set_logs[0].weight_kg,"17.25");
+    assert.match((await trainer.request(trainerBase + "/" + workout.id)).body,/17\.25 kg/);
+    const complete = formData(afterLog,{},"Complete workout");
+    await member.request(detail,complete);
+    assert.match((await member.request(detail)).body,/Completed/);
+    assert.match((await admin.request(adminBase + "/" + workout.id)).body,/Completed/);
+    link.ended_at = fixtureUpdatedAt;
+    assert.match((await trainer.request(trainerBase + "/" + workout.id)).body,/Workout not available/);
+    assert.match((await member.request(detail)).body,/Completed/);
+    assert.equal(auth.workouts.workout_set_logs.length,1);
   });
 
   await t.test("shows verified member snapshots and the closest renewal with scoped server pagination", async () => {

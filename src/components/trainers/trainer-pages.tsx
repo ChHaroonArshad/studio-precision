@@ -1,4 +1,4 @@
-import { ArrowDownRight, ArrowUpRight, ClipboardList, Search, UserRoundCheck, UserRoundCog, UsersRound } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, ClipboardList, Dumbbell, Search, UserRoundCheck, UserRoundCog, UsersRound } from "lucide-react";
 import Link from "next/link";
 
 import { memberInitials, MemberStatus } from "@/components/members/member-identity";
@@ -18,6 +18,7 @@ import { memberProfileHref, membersDirectoryHref } from "@/lib/members/directory
 import { studioMotion } from "@/lib/motion";
 import { readTrainerAssignments, readTrainerRoster, type TrainerAssignmentRow } from "@/lib/trainers/read";
 import { trainerDetailsHref, trainerLabel, trainerListingHref, trainerMemberHref, trainerPageSize, trainerRosterHref } from "@/lib/trainers/routes";
+import { workoutsHref } from "@/lib/workouts/model";
 
 type GymContext = { membership: GymMembership; supabase: AuthenticatedUser["supabase"] };
 const timestamp = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
@@ -167,7 +168,8 @@ export async function TrainerWorkspace({ membership, supabase, firstName, search
   const total = summaryResult.kind === "ready" ? summaryResult.rows[0]?.total_count ?? 0 : null;
   return <PortalShell operational>
     <OperationHeader gym={gymName} title={firstName ? `Good to see you, ${firstName}` : "Welcome back"} headingId="role-heading" emblem={<UserRoundCheck />}
-      detail="Trainer workspace · Find the members currently assigned to you." />
+      detail="Trainer workspace · Find the members currently assigned to you."
+      actions={<Button variant="secondary" asChild><Link href={workoutsHref(gymId,"trainer")} prefetch={false}><Dumbbell aria-hidden="true" />Workouts</Link></Button>} />
     {result.kind !== "ready" ? <ReadFailure kind={result.kind} retry={trainerListingHref(base, { page, search })} /> : (
       <section className="mt-5" aria-labelledby="assigned-members-heading">
         <OperationReveal delay={0.05}>
@@ -205,7 +207,8 @@ export async function TrainerMemberDetails({ membership, supabase, memberId }: G
   const member = result.kind === "ready" ? result.rows[0] : undefined;
   return <PortalShell backHref={gymPortalHref(gymId, "trainer")} backLabel="Back to assigned members" operational>
     <OperationHeader gym={gymName} title={member?.full_name ?? "Assigned member"} emblem={member ? <span className="text-base font-extrabold">{memberInitials(member.full_name)}</span> : <UserRoundCheck />}
-      detail={member ? <span className="tabular-nums [overflow-wrap:anywhere]">{member.member_number}</span> : "Trainer workspace"} />
+      detail={member ? <span className="tabular-nums [overflow-wrap:anywhere]">{member.member_number}</span> : "Trainer workspace"}
+      actions={member ? <Button variant="secondary" asChild><Link href={workoutsHref(gymId,"trainer",{view:"assignments",member:memberId})} prefetch={false}><Dumbbell aria-hidden="true" />Member workouts</Link></Button> : null} />
     {result.kind !== "ready" ? <ReadFailure kind={result.kind} retry={trainerMemberHref(gymId, memberId)} /> : !member ?
       <TrainerNotice title="Assigned member not found" message="Return to your assigned members to choose a current assignment." /> : (
         <OperationReveal className="mt-5 max-w-xl" delay={0.05}>

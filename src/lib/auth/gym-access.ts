@@ -16,7 +16,7 @@ type MembershipResult =
   | { kind: "unavailable" };
 
 type GymAccess =
-  | { kind: "authorized"; membership: GymMembership; firstName?: string; supabase: AuthenticatedUser["supabase"] }
+  | { kind: "authorized"; membership: GymMembership; userId: string; firstName?: string; supabase: AuthenticatedUser["supabase"] }
   | { kind: "forbidden" }
   | { kind: "unavailable" };
 
@@ -71,7 +71,7 @@ export async function requireGymAccess(gymId: string): Promise<GymAccess> {
   if (result.kind !== "ready") return result;
   const [membership] = result.memberships;
   if (result.memberships.length > 1) return { kind: "unavailable" };
-  return membership ? { kind: "authorized", membership, firstName: user.firstName, supabase: user.supabase } : { kind: "forbidden" };
+  return membership ? { kind: "authorized", membership, userId: user.id, firstName: user.firstName, supabase: user.supabase } : { kind: "forbidden" };
 }
 
 export async function requireGymRole(gymId: string, role: GymRole): Promise<GymAccess> {

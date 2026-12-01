@@ -1,6 +1,6 @@
 import "server-only";
 
-import { Building2, CalendarDays, ListChecks, ScanLine, Settings2, UserRoundCheck, UsersRound } from "lucide-react";
+import { Building2, CalendarDays, Dumbbell, ListChecks, ScanLine, Settings2, UserRoundCheck, UsersRound } from "lucide-react";
 import { Suspense } from "react";
 
 import { OperationReveal } from "@/components/operations/reveal";
@@ -16,6 +16,7 @@ import { membershipPlansHref } from "@/lib/membership-plans/catalogue";
 import { formatMembershipDate } from "@/lib/memberships/dates";
 import { studioMotion } from "@/lib/motion";
 import { trainerRosterHref } from "@/lib/trainers/routes";
+import { workoutsHref } from "@/lib/workouts/model";
 
 type Supabase = AuthenticatedUser["supabase"];
 type GymClock = ReturnType<typeof readAttendanceClock>;
@@ -89,6 +90,7 @@ export function GymAdminWorkspace({ membership, supabase }: { membership: GymMem
     { title: "Membership Plans", description: "Manage the plans available for new memberships.", href: membershipPlansHref(gymId), icon: ListChecks, gold: true },
     { title: "Gym Settings", description: "Manage the gym name, timezone, currency, and opening hours.", href: gymSettingsHref(gymId), icon: Settings2 },
     { title: "Trainers", description: "Review trainer access and manage member assignments.", href: trainerRosterHref(gymId), icon: UserRoundCheck },
+    { title: "Workouts", description: "Manage the exercise library and review training progress.", href: workoutsHref(gymId,"gym_admin"), icon: Dumbbell },
   ];
 
   return (

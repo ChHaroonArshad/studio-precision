@@ -31,7 +31,7 @@ function changeCurrency(gym) {
     (select updated_at from public.gym_settings where gym_id='${gym}'));`;
 }
 
-test("PostgreSQL serializes pricing, membership, attendance, and trainer assignment conflicts", { timeout: 180000 }, async (t) => {
+test("PostgreSQL serializes pricing, membership, attendance, trainer assignments, and workouts", { timeout: 180000 }, async (t) => {
   assert.ok(binaries, "Set STUDIO_TEST_POSTGRES_BIN to the bin directory of a local PostgreSQL 17+ distribution.");
   const isolatedEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PG/i.test(key)));
   const program = (name) => join(binaries, name + (process.platform === "win32" ? ".exe" : ""));
@@ -239,6 +239,51 @@ test("PostgreSQL serializes pricing, membership, attendance, and trainer assignm
       const archiveFirst = await assertRace(changeMember('archived'), assign, undefined, { firstSetup: '' });
       assert.equal(archiveFirst.follower, 'not_eligible');
       assert.equal(await counts(), '2|2');
+    });
+
+    await t.test("competing workouts, set logs, and completion preserve one immutable result", async () => {
+      const gym = planFirstGym;
+      const member = "61920000-0000-4000-8000-000000000005";
+      const customer = "61900000-0000-4000-8000-000000000006";
+      const trainer = "61900000-0000-4000-8000-000000000002";
+      const exercise = "61930000-0000-4000-8000-000000000001";
+      const template = "61940000-0000-4000-8000-000000000001";
+      const request = "61950000-0000-4000-8000-000000000001";
+      const identity = id => claim.replaceAll(user,id);
+      const trainerSetup = { firstSetup:identity(trainer),secondSetup:identity(trainer) };
+      const memberSetup = { firstSetup:identity(customer),secondSetup:identity(customer) };
+      await query(`insert into auth.users (id,email) values ('${customer}','workout-race@example.test');
+        insert into public.gym_members (gym_id,user_id,role,status) values ('${gym}','${customer}','member','active');
+        insert into public.members (id,gym_id,user_id,member_number,full_name) values ('${member}','${gym}','${customer}','RACE-005','Workout Race Member');
+        insert into public.trainer_assignments (gym_id,member_id,trainer_id) values ('${gym}','${member}','${trainer}');
+        insert into public.exercises (id,gym_id,name,instructions,muscle_group,equipment,kind)
+          values ('${exercise}','${gym}','Race exercise','Hold the position','Core','Mat','timed');
+        insert into public.workout_templates (id,gym_id,author_id,name,notes) values ('${template}','${gym}','${trainer}','Race workout','');
+        insert into public.workout_template_items (gym_id,template_id,position,exercise_id,sets,target,rest_seconds,notes)
+          values ('${gym}','${template}',1,'${exercise}',1,30,30,'');`);
+      const schedule = (key,days=0,replaces=null) => `select public.schedule_workout('${gym}','${member}','${template}',1,
+        (now() at time zone 'UTC')::date + ${days},${replaces ? `'${replaces}'` : 'null'},'${key}');`;
+      const duplicate = await assertRace(schedule(request),schedule(request),undefined,trainerSetup);
+      assert.match(duplicate.leader,/^scheduled$/m);
+      assert.equal(duplicate.follower,"unchanged");
+      const id = await query(`select id from public.workout_assignments where request_id='${request}';`);
+      const log = `select public.log_workout('${gym}','${id}',1,1,29,12.50,false);`;
+      const recorded = await assertRace(log,log,undefined,memberSetup);
+      assert.match(recorded.leader,/^logged$/m);
+      assert.equal(recorded.follower,"unchanged");
+      const complete = `select public.log_workout('${gym}','${id}',null,null,null,null,true);`;
+      const completed = await assertRace(complete,complete,undefined,memberSetup);
+      assert.match(completed.leader,/^completed$/m);
+      assert.equal(completed.follower,"unchanged");
+      assert.equal(await query(`select count(*),min(performed) from public.workout_set_logs where workout_id='${id}';`),"1|29");
+
+      const key = n => request.slice(0,-1) + n;
+      await assertRace(schedule(key(2),1),schedule(key(3),1),/23505:.*workouts_one_open_day/,trainerSetup);
+      const current = await query(`select id from public.workout_assignments where request_id='${key(2)}';`);
+      const replacement = await assertRace(schedule(key(3),1,current),schedule(key(4),2,current),undefined,trainerSetup);
+      assert.match(replacement.leader,/^scheduled$/m);
+      assert.equal(replacement.follower,"conflict");
+      assert.equal(await query(`select count(*),count(completed_at),count(ended_at) from public.workout_assignments where member_id='${member}';`),"3|1|1");
     });
   } finally {
     if (started) await run("pg_ctl", [...ctl, "-m", "fast", "stop"]);
