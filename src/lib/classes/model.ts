@@ -1,0 +1,55 @@
+import { z } from "zod";
+
+import { gymPortalHref, type GymRole } from "@/config/portals";
+import { isCalendarDate } from "@/lib/memberships/dates";
+
+const uuid = z.uuid();
+const instant = z.iso.datetime({ offset: true });
+const text = z.string();
+const positive = z.number().int().positive();
+const count = z.number().int().nonnegative();
+export const localClassTime = z.string().regex(/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/)
+  .refine(value => isCalendarDate(value.slice(0,10)));
+const integerInput = (min: number,max: number) => z.string().regex(/^\d{1,10}$/).transform(Number).pipe(z.number().int().min(min).max(max));
+
+export const classTypeInput = z.strictObject({
+  title: text.trim().min(1).max(100), description: text.trim().max(2000), minutes: integerInput(5,240),
+  capacity: integerInput(1,100), trainer: uuid, active: z.enum(["active","inactive"]),
+});
+export const classSessionInput = z.strictObject({
+  type: text.transform(value => value.split(":")).pipe(z.tuple([uuid,integerInput(1,2_147_483_647)])),
+  start: localClassTime, weeks: integerInput(1,8),
+});
+export const classType = z.object({
+  id:uuid,title:text,description:text,duration_minutes:positive,capacity:positive,trainer_id:uuid,active:z.boolean(),revision:positive,
+});
+export const classSession = z.object({
+  id:uuid,type_id:uuid,title:text,description:text,instructor:text,timezone:text,starts_at:instant,ends_at:instant,capacity:positive,
+  revision:positive,cancelled_at:instant.nullable(),status:z.enum(["Cancelled","In progress","Completed","Scheduled"]),
+  instructor_available:z.boolean(),editable:z.boolean(),local_start:localClassTime,booked:count,
+  own_booking:z.object({id:uuid,cancelled:z.boolean()}).nullable(),eligible:z.boolean(),
+});
+export const classBoard=z.object({timezone:text.nullable(),linked:z.boolean(),types:z.array(classType),sessions:z.array(classSession)});
+export const classRoster=z.object({
+  title:text,instructor:text,starts_at:instant,timezone:text,cancelled:z.boolean(),bookings:z.array(z.object({
+    id:uuid,name:text,number:text,booked_at:instant,status:z.enum(["Cancelled by member","Class cancelled","Booked"]),
+  })),
+});
+export type ClassType=z.infer<typeof classType>;
+export type ClassSession=z.infer<typeof classSession>;
+export type ClassView="upcoming"|"history"|"mine";
+export const classPageSize=12;
+
+export function classesHref(gymId:string,role:GymRole,query:Record<string,string|number|undefined>={}) {
+  const params=new URLSearchParams();
+  for(const [key,value] of Object.entries(query)) if(value!==undefined) params.set(key,String(value));
+  return gymPortalHref(gymId,role)+"/classes"+(params.size?"?"+params:"");
+}
+
+export function sessionDate(start:string,timezone:string) {
+  return new Intl.DateTimeFormat("en",{weekday:"short",month:"short",day:"numeric",year:"numeric",timeZone:timezone}).format(new Date(start));
+}
+
+export function sessionTime(start:string,timezone:string) {
+  return new Intl.DateTimeFormat("en",{hour:"numeric",minute:"2-digit",timeZone:timezone}).format(new Date(start));
+}

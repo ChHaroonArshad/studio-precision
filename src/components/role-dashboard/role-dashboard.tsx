@@ -1,8 +1,10 @@
 import { ArrowDownRight, CreditCard, LockKeyhole } from "lucide-react";
 import Image from "next/image";
+import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { MemberDashboardMemberships } from "@/components/memberships/member-dashboard-memberships";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -189,7 +191,12 @@ export function RoleDashboard(props: DashboardProps) {
           {liveAttendance ? <Reveal className="min-w-0 xl:col-span-2" delay={0.06}>{liveAttendance}</Reveal> : null}
         {panels.map((panel: SectionDefinition, index) => (
           <Reveal className={cn("min-w-0", panel.wide ? "xl:col-span-3" : "xl:col-span-2")} delay={Math.min(index, 3) * 0.035} key={panel.id}>
-            {liveWorkouts && panel.id === "workouts" ? liveWorkouts : <DashboardPanel data={preview?.panels[panel.id]} panel={panel} />}
+            {liveWorkouts && panel.id === "workouts" ? liveWorkouts : liveMembership && panel.id === "sessions" ?
+              <section id="sessions" aria-labelledby="classes-title" className="scroll-mt-24"><Card className="space-y-3 rounded-2xl p-4 sm:p-5">
+                <h2 id="classes-title" className="text-lg font-extrabold tracking-tight">Classes &amp; bookings</h2>
+                <p className="text-sm text-muted-foreground">Find a class or review your reservations.</p>
+                <Button asChild variant="secondary"><Link prefetch={false} href={liveMembership.href+"/classes"}>Browse classes</Link></Button>
+              </Card></section> : <DashboardPanel data={preview?.panels[panel.id]} panel={panel} />}
           </Reveal>
         ))}
       </div>

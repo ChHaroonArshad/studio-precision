@@ -8,6 +8,7 @@ import { PortalShell } from "@/components/portal/portal-shell";
 import { WorkspaceLink } from "@/components/portal/workspace-link";
 import { attendanceHref } from "@/lib/attendance/filters";
 import { readAttendanceClock } from "@/lib/attendance/read";
+import { classesHref } from "@/lib/classes/model";
 import type { GymMembership } from "@/lib/auth/gym-access";
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
 import { gymSettingsHref } from "@/lib/gyms/settings";
@@ -91,6 +92,7 @@ export function GymAdminWorkspace({ membership, supabase }: { membership: GymMem
     { title: "Gym Settings", description: "Manage the gym name, timezone, currency, and opening hours.", href: gymSettingsHref(gymId), icon: Settings2 },
     { title: "Trainers", description: "Review trainer access and manage member assignments.", href: trainerRosterHref(gymId), icon: UserRoundCheck },
     { title: "Workouts", description: "Manage the exercise library and review training progress.", href: workoutsHref(gymId,"gym_admin"), icon: Dumbbell },
+    { title: "Class schedule", description: "Publish classes, manage availability, and review rosters.", href: classesHref(gymId,"gym_admin"), icon: CalendarDays },
   ];
 
   return (

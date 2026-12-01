@@ -97,6 +97,7 @@ async function fakeAuth() {
   const trainerAssignments = [];
   const trainerState = { ready: true, reads: 0, writes: 0, failure: false };
   const workouts = { exercises: [], workout_templates: [], workout_template_items: [], workout_assignments: [], workout_set_logs: [], calls: 0, pending: false };
+  const classes = { types: [], sessions: [], bookings: [], calls: 0 };
   const attendanceRows = [];
   const attendanceState = { ready: false, reads: 0, calls: 0, delayed: false, failure: false };
   function hasActivePlanName(gymId, name) {
@@ -117,6 +118,9 @@ async function fakeAuth() {
   tenant("workout-trainer", [[gymA, "trainer"]], { full_name: "Finley Coach" });
   tenant("workout-member", [[gymA, "member"]]);
   tenant("workout-other", [[gymA, "member"]]);
+  tenant("class-admin", [[gymA, "gym_admin"]]);
+  tenant("class-trainer", [[gymA, "trainer"]], { full_name: "Avery Class Coach" });
+  tenant("class-member", [[gymA, "member"]]);
   tenant("trainer-assignment-a", [[gymA, "trainer"]], { full_name: "Avery Trainer" });
   tenant("trainer-assignment-b", [[gymA, "trainer"]], { full_name: "Casey Trainer" });
   tenant("trainer-assignment-revoked", [[gymA, "trainer", "revoked"]], { full_name: "Revoked Trainer" });
@@ -275,6 +279,72 @@ async function fakeAuth() {
     const body = raw.length ? JSON.parse(Buffer.concat(raw).toString()) : {};
     const grant = uri.searchParams.get("grant_type");
     const auth = accessTokens.get(request.headers.authorization?.slice("Bearer ".length));
+
+    const classOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(class_board|class_roster|save_class_type|save_class_session|cancel_class_session|change_class_booking)$/)?.[1];
+    if (classOperation) {
+      const input = request.method === "GET" ? Object.fromEntries(uri.searchParams) : body;
+      const gym = input.p_gym;
+      const admin = managesGym(auth,gym);
+      const trainer = hasRole(auth,gym,"trainer");
+      const customer = hasRole(auth,gym,"member");
+      if (!admin && !trainer && !customer) return fail(403,"42501");
+      if (classOperation === "class_board") {
+        let sessions = classes.sessions.filter(row => row.gym_id === gym && (!trainer || row.trainer === auth.user.id));
+        if (input.p_view === "mine" && customer) sessions = sessions.filter(row => classes.bookings.some(b => b.session === row.id && b.actor === auth.user.id));
+        else sessions = sessions.filter(row => (input.p_view === "history") === (row.status === "Cancelled"));
+        return send(200,{ timezone:"Asia/Karachi",linked:true,types:admin?classes.types.filter(row => row.gym_id === gym):[],
+          sessions:sessions.map(row => {
+            const own=customer?classes.bookings.findLast(b=>b.session===row.id&&b.actor===auth.user.id):null;
+            return {...row,booked:classes.bookings.filter(b=>b.session===row.id&&!b.cancelled).length,
+              own_booking:own?{id:own.id,cancelled:own.cancelled}:null};
+          }) });
+      }
+      const current = classes.sessions.find(row => row.gym_id === gym && row.id === (input.p_session ?? input.p_id));
+      if (classOperation === "class_roster") {
+        if (!current || (!admin && !(trainer && current.trainer === auth.user.id))) return fail(403,"42501");
+        return send(200,{title:current.title,instructor:current.instructor,starts_at:current.starts_at,timezone:current.timezone,
+          cancelled:current.status==="Cancelled",bookings:classes.bookings.filter(b=>b.session===current.id).map(b=>({
+            id:b.id,name:"QA Class Member",number:"C-100",booked_at:fixtureCreatedAt,
+            status:b.cancelled?"Cancelled by member":current.cancelled_at?"Class cancelled":"Booked",
+          }))});
+      }
+      classes.calls++;
+      if (classOperation === "change_class_booking") {
+        if (!customer) return fail(403,"42501");
+        if (!current || current.cancelled_at) return send(200,"closed");
+        if (input.p_cancel) {
+          const booking=classes.bookings.find(b=>b.session===current.id&&b.actor===auth.user.id&&b.id===input.p_cancel);
+          if (!booking || booking.cancelled) return send(200,"stale");
+          booking.cancelled=true;
+          return send(200,"booking_cancelled");
+        }
+        if (classes.bookings.some(b=>b.request===input.p_request&&b.actor===auth.user.id)) return send(200,"unchanged");
+        classes.bookings.push({id:randomUUID(),session:current.id,actor:auth.user.id,request:input.p_request,cancelled:false});
+        return send(200,"booked");
+      }
+      if (!admin) return fail(403,"42501");
+      if (classOperation === "save_class_type") {
+        if (!trainerRoster(gym).some(row=>row.trainer_id===input.p_trainer&&row.trainer_status==="active")) return send(200,"trainer_unavailable");
+        classes.types.push({id:randomUUID(),gym_id:gym,title:input.p_title,description:input.p_description,duration_minutes:input.p_minutes,
+          capacity:input.p_capacity,trainer_id:input.p_trainer,active:input.p_active,revision:1});
+        return send(200,"saved");
+      }
+      if (classOperation === "cancel_class_session") {
+        if (!current || current.cancelled_at) return send(200,"stale");
+        current.cancelled_at=new Date().toISOString();
+        current.status="Cancelled";
+        current.revision++;
+        return send(200,"class_cancelled");
+      }
+      const type=classes.types.find(row=>row.gym_id===gym&&row.id===input.p_type&&row.revision===input.p_type_revision);
+      if (!type) return send(200,"stale_type");
+      const starts=new Date(input.p_local_start+"+05:00");
+      classes.sessions.push({id:randomUUID(),gym_id:gym,type_id:type.id,trainer:type.trainer_id,title:type.title,description:type.description,
+        instructor:"Avery Class Coach",timezone:"Asia/Karachi",starts_at:starts.toISOString(),
+        ends_at:new Date(starts.getTime()+type.duration_minutes*60000).toISOString(),capacity:type.capacity,revision:1,cancelled_at:null,
+        status:"Scheduled",instructor_available:true,local_start:input.p_local_start,editable:true,eligible:true});
+      return send(200,"saved");
+    }
 
     const relation = uri.pathname.match(/^\/rest\/v1\/(exercises|workout_templates|workout_template_items|workout_assignments|workout_set_logs)$/)?.[1];
     if (relation) {
@@ -842,7 +912,7 @@ async function fakeAuth() {
   });
   origin = "http://127.0.0.1:" + await listen(server);
   return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests, settingsRows, planRows,
-    assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState, workouts,
+    assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState, workouts, classes,
     tenantId(name) { return tenantFixtures.get(tenantEmail(name)).id; },
     get recoveryLink() { return recoveryLink; },
     revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; },
@@ -1389,6 +1459,56 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assert.match((await trainer.request(trainerBase + "/" + workout.id)).body,/Workout not available/);
     assert.match((await member.request(detail)).body,/Completed/);
     assert.equal(auth.workouts.workout_set_logs.length,1);
+  });
+
+  await t.test("publishes a local class, books and releases a seat, and preserves the cancelled roster", async () => {
+    const admin=await signInTenant("class-admin");
+    const trainer=await signInTenant("class-trainer");
+    const member=await signInTenant("class-member");
+    const adminPath=portal(gymA,"admin")+"/classes";
+    const trainerPath=portal(gymA,"trainer")+"/classes";
+    const memberPath=portal(gymA,"member")+"/classes";
+    const newType=adminPath+"?type=new";
+    assertRedirect(await browser(origin).request(memberPath),"/login?status=session-required");
+    assertDenied(await trainer.request(adminPath),gymA);
+    assertDenied(await member.request(portal(gymB,"member")+"/classes"),gymB);
+    assert.match((await member.request(memberPath)).body,/No sessions on this page/);
+    const getType=await admin.request(newType);
+    const fields={title:"Mat Mobility",description:"A low-impact mobility session.",minutes:"45",capacity:"1",
+      trainer:auth.tenantId("class-trainer"),active:"active"};
+    const modified=formData(getType,fields);
+    modified.set("gym_id",gymB.id);
+    const writes=auth.classes.calls;
+    assert.match((await admin.request(newType,modified)).body,/Enter a title/);
+    assert.equal(auth.classes.calls,writes);
+    assert.match((await admin.request(newType,formData(getType,fields))).body,/Schedule changes saved/);
+    const [type]=auth.classes.types;
+    const schedule=await admin.request(adminPath);
+    const start=new Date(Date.now()+86_400_000).toISOString().slice(0,16);
+    assert.match((await admin.request(adminPath,formData(schedule,{type:type.id+":1",start,weeks:"1"}))).body,/Schedule changes saved/);
+    const [session]=auth.classes.sessions;
+    assert.equal(session.timezone,"Asia/Karachi");
+    const browse=await member.request(memberPath);
+    assert.match(browse.body,/Mat Mobility/);
+    assert.match(browse.body,/1 place available/);
+    await member.request(memberPath,formData(browse,{},"Book a place"));
+    const booked=await member.request(memberPath+"?view=mine");
+    assert.match(booked.body,/Your booking|Cancel my booking/);
+    assert.equal(auth.classes.bookings.length,1);
+    assert.match((await trainer.request(trainerPath+"/"+session.id)).body,/QA Class Member/);
+    assert.doesNotMatch((await member.request(memberPath+"/"+session.id)).body,/QA Class Member/);
+    await member.request(memberPath+"?view=mine",formData(booked,{},"Cancel my booking"));
+    assert.match((await member.request(memberPath)).body,/1 place available/);
+    assert.equal(auth.classes.bookings[0].cancelled,true);
+    const again=await member.request(memberPath);
+    await member.request(memberPath,formData(again,{},"Book a place"));
+    const active=await admin.request(adminPath);
+    await admin.request(adminPath,formData(active,{},"Confirm cancellation"));
+    assert.match((await admin.request(adminPath+"?view=history")).body,/Mat Mobility/);
+    const roster=await trainer.request(trainerPath+"/"+session.id);
+    assert.match(roster.body,/Cancelled by member/);
+    assert.match(roster.body,/Class cancelled/);
+    assert.equal(auth.classes.bookings.length,2);
   });
 
   await t.test("shows verified member snapshots and the closest renewal with scoped server pagination", async () => {

@@ -1,4 +1,4 @@
-import { ArrowDownRight, ArrowUpRight, ClipboardList, Dumbbell, Search, UserRoundCheck, UserRoundCog, UsersRound } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, CalendarDays, ClipboardList, Dumbbell, Search, UserRoundCheck, UserRoundCog, UsersRound } from "lucide-react";
 import Link from "next/link";
 
 import { memberInitials, MemberStatus } from "@/components/members/member-identity";
@@ -14,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { gymPortalHref } from "@/config/portals";
 import type { GymMembership } from "@/lib/auth/gym-access";
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
+import { classesHref } from "@/lib/classes/model";
 import { memberProfileHref, membersDirectoryHref } from "@/lib/members/directory-filters";
 import { studioMotion } from "@/lib/motion";
 import { readTrainerAssignments, readTrainerRoster, type TrainerAssignmentRow } from "@/lib/trainers/read";
@@ -169,7 +170,8 @@ export async function TrainerWorkspace({ membership, supabase, firstName, search
   return <PortalShell operational>
     <OperationHeader gym={gymName} title={firstName ? `Good to see you, ${firstName}` : "Welcome back"} headingId="role-heading" emblem={<UserRoundCheck />}
       detail="Trainer workspace · Find the members currently assigned to you."
-      actions={<Button variant="secondary" asChild><Link href={workoutsHref(gymId,"trainer")} prefetch={false}><Dumbbell aria-hidden="true" />Workouts</Link></Button>} />
+      actions={<><Button variant="secondary" asChild><Link href={workoutsHref(gymId,"trainer")} prefetch={false}><Dumbbell aria-hidden="true" />Workouts</Link></Button>
+        <Button variant="secondary" asChild><Link href={classesHref(gymId,"trainer")} prefetch={false}><CalendarDays aria-hidden="true" />Class schedule</Link></Button></>} />
     {result.kind !== "ready" ? <ReadFailure kind={result.kind} retry={trainerListingHref(base, { page, search })} /> : (
       <section className="mt-5" aria-labelledby="assigned-members-heading">
         <OperationReveal delay={0.05}>

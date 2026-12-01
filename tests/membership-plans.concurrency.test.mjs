@@ -31,7 +31,7 @@ function changeCurrency(gym) {
     (select updated_at from public.gym_settings where gym_id='${gym}'));`;
 }
 
-test("PostgreSQL serializes pricing, membership, attendance, trainer assignments, and workouts", { timeout: 180000 }, async (t) => {
+test("PostgreSQL serializes pricing, membership, attendance, trainer assignments, workouts, and class bookings", { timeout: 180000 }, async (t) => {
   assert.ok(binaries, "Set STUDIO_TEST_POSTGRES_BIN to the bin directory of a local PostgreSQL 17+ distribution.");
   const isolatedEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PG/i.test(key)));
   const program = (name) => join(binaries, name + (process.platform === "win32" ? ".exe" : ""));
@@ -284,6 +284,36 @@ test("PostgreSQL serializes pricing, membership, attendance, trainer assignments
       assert.match(replacement.leader,/^scheduled$/m);
       assert.equal(replacement.follower,"conflict");
       assert.equal(await query(`select count(*),count(completed_at),count(ended_at) from public.workout_assignments where member_id='${member}';`),"3|1|1");
+    });
+
+    await t.test("two eligible members cannot take the same last seat", async () => {
+      const gym=planFirstGym;
+      const trainer="61900000-0000-4000-8000-000000000002";
+      const people=[7,8].map(n=>`61900000-0000-4000-8000-00000000000${n}`);
+      const members=[7,8].map(n=>`61920000-0000-4000-8000-00000000000${n}`);
+      const type="61960000-0000-4000-8000-000000000001";
+      const session="61970000-0000-4000-8000-000000000001";
+      const plan="61980000-0000-4000-8000-000000000001";
+      await query(`
+        insert into auth.users(id,email) values ${people.map((id,i)=>`('${id}','race-booking-${i}@example.test')`).join(",")};
+        insert into public.gym_members(gym_id,user_id,role,status) values ${people.map(id=>`('${gym}','${id}','member','active')`).join(",")};
+        insert into public.members(id,gym_id,user_id,member_number,full_name) values
+          ${members.map((id,i)=>`('${id}','${gym}','${people[i]}','CLASS-${i}','Class race member ${i}')`).join(",")};
+        insert into public.membership_plans(id,gym_id,name,duration_months,price_minor,currency,currency_minor_digits)
+          select '${plan}',gym_id,'Class race eligibility',1,100,currency,2 from public.gym_settings where gym_id='${gym}';
+        insert into public.membership_assignments(gym_id,member_id,plan_id,starts_on,plan_name,duration_months,price_minor,currency,currency_minor_digits)
+          select '${gym}',audience.id,'${plan}',current_date,'Class race eligibility',1,100,p.currency,2
+          from (values ('${members[0]}'::uuid),('${members[1]}'::uuid)) as audience(id), public.membership_plans p where p.id='${plan}';
+        insert into public.class_types(id,gym_id,title,description,duration_minutes,capacity,trainer_id)
+          values ('${type}','${gym}','Last seat race','',30,1,'${trainer}');
+        insert into public.class_sessions(id,gym_id,type_id,trainer_id,instructor,title,description,timezone,starts_at,ends_at,capacity)
+          values ('${session}','${gym}','${type}','${trainer}','Coach','Last seat race','','UTC',now()+interval '1 day',now()+interval '1 day 30 minutes',1);`);
+      const identity=id=>claim.replaceAll(user,id);
+      const book=n=>`select public.change_class_booking('${gym}','${session}',1,'61990000-0000-4000-8000-00000000000${n}',null);`;
+      const result=await assertRace(book(1),book(2),undefined,{firstSetup:identity(people[0]),secondSetup:identity(people[1])});
+      assert.match(result.leader,/^booked$/m);
+      assert.equal(result.follower,"full");
+      assert.equal(await query(`select count(*) from public.class_bookings where session_id='${session}' and cancelled_at is null;`),"1");
     });
   } finally {
     if (started) await run("pg_ctl", [...ctl, "-m", "fast", "stop"]);
