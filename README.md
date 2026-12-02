@@ -1,6 +1,6 @@
 # Studio Precision Gym Management SaaS
 
-Studio Precision is a multi-tenant Gym Management SaaS. The Gym Admin dashboard uses preview data. Sign-in and password recovery use Supabase Auth, and signup remains a private access-request preview. The protected portals require the tenant tables and application read grants.
+Studio Precision is a multi-tenant gym management SaaS. Sign-in and password recovery use Supabase Auth. Public signup remains disabled. The protected tenant workspaces use live data for deployed features and enforce role access on the server and in the database.
 
 ## Requirements
 
@@ -56,10 +56,8 @@ src/
   lib/                 Utilities and temporary preview data
 ```
 
-The `(gym)` route group keeps Gym Admin presentation separate without changing the public URL. Future Super Admin, Trainer, and Member portals can be introduced in their own route groups and layouts.
+The `(gym)` route group contains the development dashboard preview. Authenticated gym workspaces use `/gyms/[gymId]/admin`, `/gyms/[gymId]/trainer`, or `/gyms/[gymId]/member`. The platform workspace at `/platform` requires separate operator authorization and MFA.
 
-## Current boundaries
+## Release preparation
 
-- All dashboard values are mock data from `src/lib/mock-data.ts`.
-- Buttons and future navigation items are visual interaction states only.
-- Payment processing and the full business modules are future phases.
+Use the [release runbook](docs/release-runbook.md) for the migration plan, staging and recovery exercises, operator setup, and production release gates.

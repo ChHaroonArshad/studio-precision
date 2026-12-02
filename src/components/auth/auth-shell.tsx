@@ -32,6 +32,7 @@ const shellContent = {
 export function AuthShell({ children, mode }: AuthShellProps) {
   const prefersReducedMotion = useReducedMotion();
   const content = shellContent[mode];
+  const previewsAvailable = process.env.NODE_ENV === "development";
 
   return (
     <main className="min-h-dvh bg-background p-2 sm:p-3 lg:h-dvh lg:p-4">
@@ -98,9 +99,11 @@ export function AuthShell({ children, mode }: AuthShellProps) {
           transition={{ delay: 0.08, duration: studioMotion.reveal, ease: studioEase }}
         >
           <header className="flex items-center justify-between border-b border-border/70 px-5 py-5 sm:px-8 lg:border-b-0 lg:px-10 lg:py-7 xl:px-14">
-            <Link aria-label="Studio Precision dashboard preview" className="rounded-sm lg:hidden" href="/">
-              <BrandMark />
-            </Link>
+            {previewsAvailable ? (
+              <Link aria-label="Studio Precision dashboard preview" className="rounded-sm lg:hidden" href="/">
+                <BrandMark />
+              </Link>
+            ) : <div className="lg:hidden"><BrandMark /></div>}
             <span className="ml-auto hidden items-center gap-2 rounded-full border border-sage/25 bg-sage-soft/70 px-3 py-1.5 text-xs font-bold text-sage-deep sm:flex">
               <ShieldCheck aria-hidden="true" className="size-3.5" />
               {mode === "signup" ? "Onboarding preview" : "Private access"}
@@ -113,7 +116,7 @@ export function AuthShell({ children, mode }: AuthShellProps) {
 
           <footer className="flex flex-col gap-1 border-t border-border/70 px-5 py-4 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-8 lg:px-10 xl:px-14">
             <span>{mode === "signup" ? "Private onboarding preview" : "Studio Precision"}</span>
-            <Link className="rounded-sm font-semibold underline-offset-4 hover:underline" href="/">Dashboard preview</Link>
+            {previewsAvailable ? <Link className="rounded-sm font-semibold underline-offset-4 hover:underline" href="/">Dashboard preview</Link> : null}
           </footer>
         </motion.section>
       </div>
