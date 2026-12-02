@@ -100,6 +100,7 @@ async function fakeAuth() {
   const classes = { types: [], sessions: [], bookings: [], calls: 0 };
   const billing = { entries: [], calls: 0, term:{id:randomUUID(),plan_name:"QA Monthly Term",starts_on:"2026-11-01",
     ends_before:"2026-12-01",price_minor:"999",currency:"USD",currency_minor_digits:2,full_name:"QA Billing Member",member_number:"B-100"} };
+  const reports = { state: "ready", calls: 0 };
   const attendanceRows = [];
   const attendanceState = { ready: false, reads: 0, calls: 0, delayed: false, failure: false };
   function hasActivePlanName(gymId, name) {
@@ -283,6 +284,31 @@ async function fakeAuth() {
     const body = raw.length ? JSON.parse(Buffer.concat(raw).toString()) : {};
     const grant = uri.searchParams.get("grant_type");
     const auth = accessTokens.get(request.headers.authorization?.slice("Bearer ".length));
+
+    if (uri.pathname === "/rest/v1/rpc/gym_report") {
+      const gym = uri.searchParams.get("p_gym");
+      if (!managesGym(auth, gym)) return fail(403, "42501");
+      reports.calls++;
+      if (reports.state === "pending") return fail(404, "PGRST202");
+      if (reports.state === "unconfigured") return send(200, {kind: "unconfigured"});
+      const today = calendarDateInZone("Asia/Karachi");
+      const to = uri.searchParams.get("p_to") ?? today;
+      const from = uri.searchParams.get("p_from") ?? new Date(Date.parse(to) - 29 * 86_400_000).toISOString().slice(0, 10);
+      if (to > today || from > to || Date.parse(to) - Date.parse(from) > 365 * 86_400_000) return fail(400, "22023");
+      return send(200, {
+        kind: "ready", timezone: "Asia/Karachi", from, to, today, grain: 1,
+        membership: {active: 8, upcoming: 2, expired: 1, renewals: 3},
+        plans: [{plan_name: '=HYPERLINK("https://example.test")', members: 8}],
+        attendance: 12, workouts: {scheduled: 8, completed: 6},
+        trainers: {active: 6, coaches: 2, started: 2, ended: 1},
+        classes: {sessions: 5, class_cancelled: 1, completed: 3, capacity: 24, bookings: 19,
+          member_cancelled: 2, class_cancelled_seats: 1, occupied: 15},
+        money: [{currency: "USD", digits: 2, gross: "333", reversed: "83", net: "250",
+          cash: "333", bank: "0", terms: 1, billed: "999", outstanding: "749", partial: 1, settled: 0, reversal_count: 1}],
+        trend: from === to ? [{day: to, through: to, attendance: 12, completions: 6}]
+          : [{day: from, through: from, attendance: 5, completions: 2}, {day: to, through: to, attendance: 7, completions: 4}],
+      });
+    }
 
     const billingOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(billing_workspace|payment_receipt|record_manual_payment)$/)?.[1];
     if (billingOperation) {
@@ -953,7 +979,7 @@ async function fakeAuth() {
   });
   origin = "http://127.0.0.1:" + await listen(server);
   return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests, settingsRows, planRows,
-    assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState, workouts, classes, billing,
+    assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState, workouts, classes, billing, reports,
     tenantId(name) { return tenantFixtures.get(tenantEmail(name)).id; },
     get recoveryLink() { return recoveryLink; },
     revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; },
@@ -1598,6 +1624,65 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assert.match((await member.request(memberPath+path)).body,/Open reversal receipt/);
     assert.match((await member.request(memberPath)).body,/Outstanding/);
     assert.equal(auth.billing.entries[0].amount_minor,"333");
+  });
+
+  await t.test("reports tenant activity, reconciles payments, and exports only authorized totals", async () => {
+    const admin = await signInTenant("billing-admin");
+    const trainer = await signInTenant("trainer");
+    const member = await signInTenant("billing-member");
+    const path = portal(gymA, "admin") + "/reports";
+    const exportPath = path + "/export";
+    const today = calendarDateInZone("Asia/Karachi");
+    const before = auth.billing.entries.slice();
+    const previousSettings = auth.settingsRows.get(gymA.id);
+    auth.settingsRows.set(gymA.id, {...previousSettings, gym_id: gymA.id, timezone: "Asia/Karachi", currency: "USD"});
+    auth.billing.entries.splice(0, auth.billing.entries.length, {
+      ...auth.billing.term, id: randomUUID(), obligation_id: auth.billing.term.id, receipt_number: "721",
+      amount_minor: "250", method: "bank_transfer", reference: "Private reconciliation reference", reversal_of: null,
+      recorded_on: today, recorded_at: new Date().toISOString(), timezone: "Asia/Karachi",
+    });
+    try {
+      const start = auth.reports.calls;
+      assertRedirect(await browser(origin).request(path), "/login?status=session-required");
+      assertDenied(await trainer.request(path), gymA);
+      assertDenied(await admin.request(portal(gymB, "admin") + "/reports"), gymB);
+      assertRedirect(await browser(origin).request(exportPath), "/login?status=session-required");
+      assert.equal((await member.request(exportPath)).status, 403);
+      assert.equal((await admin.request(exportPath + "?from=2026-05-10&from=2026-05-11")).status, 400);
+      assert.equal(auth.reports.calls, start);
+
+      const report = await admin.request(path);
+      assert.equal(report.status, 200);
+      assert.match(report.body, /Attendance trend/);
+      assert.match(report.body, /62\.5%/);
+      assert.match(report.body, /Net recorded collections/);
+      assert.match(report.body, /2\.50/);
+      assert.match(report.body, /aria-current="page"[^>]*>Overview/);
+      assert.match((await admin.request(path + "?from=2026-05-15&to=2026-05-10")).body, /Choose a period of up to 366 days/);
+
+      const ledger = await admin.request(path + "?view=ledger&q=B-100");
+      assert.match(ledger.body, /QA Billing Member/);
+      assert.match(ledger.body, /Private reconciliation reference/);
+      assert.match((await admin.request(path + "?view=ledger&q=foreign-name")).body, /No payment entries match/);
+      assert.match((await admin.request(path + "?view=ledger&from=2000-01-01")).body, /Choose a period of up to 366 days/);
+
+      const csv = await admin.request(exportPath);
+      assert.equal(csv.status, 200);
+      assert.match(csv.headers.get("content-type"), /^text\/csv/);
+      assert.match(csv.headers.get("content-disposition"), /attachment; filename=/);
+      assert.match(csv.headers.get("cache-control"), /no-store/);
+      assert.ok(csv.body.includes(`"'=HYPERLINK(""https://example.test"")"`));
+      assert.doesNotMatch(csv.body, /Private reconciliation reference|QA Billing Member|B-100/);
+      auth.reports.state = "pending";
+      assert.match((await admin.request(path)).body, /Reporting is awaiting database activation/);
+      auth.reports.state = "unconfigured";
+      assert.match((await admin.request(path)).body, /Configure the gym timezone/);
+    } finally {
+      auth.reports.state = "ready";
+      auth.billing.entries.splice(0, auth.billing.entries.length, ...before);
+      if (previousSettings) auth.settingsRows.set(gymA.id, previousSettings);
+      else auth.settingsRows.delete(gymA.id);
+    }
   });
 
   await t.test("shows verified member snapshots and the closest renewal with scoped server pagination", async () => {

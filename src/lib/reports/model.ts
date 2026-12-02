@@ -1,0 +1,58 @@
+import { z } from "zod";
+
+import { formatPlanPrice } from "@/lib/membership-plans/catalogue";
+import { isCalendarDate } from "@/lib/memberships/dates";
+
+const date = z.string().refine(isCalendarDate);
+const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const unsignedMinor = z.string().regex(/^\d{1,30}$/);
+const signedMinor = z.string().regex(/^-?\d{1,30}$/);
+const money = z.object({
+  currency: z.string().regex(/^[A-Z]{3}$/), digits: z.number().int().min(0).max(3),
+  gross: unsignedMinor, reversed: unsignedMinor, net: signedMinor, cash: unsignedMinor, bank: unsignedMinor,
+  billed: unsignedMinor, outstanding: unsignedMinor, terms: count, partial: count, settled: count, reversal_count: count,
+});
+
+export const reportSchema = z.discriminatedUnion("kind", [
+  z.object({kind: z.literal("unconfigured")}),
+  z.object({
+    kind: z.literal("ready"), timezone: z.string().min(1), from: date, to: date, today: date,
+    grain: z.union([z.literal(1), z.literal(7)]),
+    membership: z.object({active: count, expired: count, upcoming: count, renewals: count}),
+    plans: z.array(z.object({plan_name: z.string(), members: count})),
+    attendance: count,
+    workouts: z.object({scheduled: count, completed: count}),
+    trainers: z.object({active: count, coaches: count, started: count, ended: count}),
+    classes: z.object({sessions: count, class_cancelled: count, completed: count, capacity: count, bookings: count,
+      member_cancelled: count, class_cancelled_seats: count, occupied: count}),
+    money: z.array(money),
+    trend: z.array(z.object({day: date, through: date, attendance: count, completions: count})).min(1).max(53),
+  }),
+]);
+
+export type GymReport = Extract<z.infer<typeof reportSchema>, {kind: "ready"}>;
+export type ReportRange = {from?: string; to?: string};
+export type ReportQuery = Record<string,string|string[]|undefined>;
+
+export function parseReportRange(from: unknown,to: unknown): ReportRange | null {
+  const start = from === "" || from == null ? undefined : from;
+  const end = to === "" || to == null ? undefined : to;
+  if ((start !== undefined && (typeof start !== "string" || !isCalendarDate(start)))
+    || (end !== undefined && (typeof end !== "string" || !isCalendarDate(end)))) return null;
+  if (start && end) {
+    const days = (Date.parse(end) - Date.parse(start)) / 86_400_000;
+    if (days < 0 || days > 365) return null;
+  }
+  return {from: start, to: end};
+}
+
+export function reportsHref(gymId: string,query: Record<string,string|number|undefined> = {},exportCsv = false) {
+  const params = new URLSearchParams();
+  for (const [key,value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key,String(value));
+  const base = `/gyms/${gymId}/admin/reports` + (exportCsv ? "/export" : "");
+  return params.size ? base + "?" + params : base;
+}
+
+export function formatReportMoney(raw: string,currency: string,digits: number) {
+  return raw.startsWith("-") ? "−" + formatPlanPrice(raw.slice(1),currency,digits) : formatPlanPrice(raw,currency,digits);
+}

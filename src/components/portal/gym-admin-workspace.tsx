@@ -1,6 +1,6 @@
 import "server-only";
 
-import { Building2, CalendarDays, CreditCard, Dumbbell, ListChecks, ScanLine, Settings2, UserRoundCheck, UsersRound } from "lucide-react";
+import { Building2, CalendarDays, ChartNoAxesCombined, CreditCard, Dumbbell, ListChecks, ScanLine, Settings2, UserRoundCheck, UsersRound } from "lucide-react";
 import { Suspense } from "react";
 
 import { OperationReveal } from "@/components/operations/reveal";
@@ -17,6 +17,7 @@ import { membersDirectoryHref } from "@/lib/members/directory-filters";
 import { membershipPlansHref } from "@/lib/membership-plans/catalogue";
 import { formatMembershipDate } from "@/lib/memberships/dates";
 import { studioMotion } from "@/lib/motion";
+import { reportsHref } from "@/lib/reports/model";
 import { trainerRosterHref } from "@/lib/trainers/routes";
 import { workoutsHref } from "@/lib/workouts/model";
 
@@ -95,6 +96,7 @@ export function GymAdminWorkspace({ membership, supabase }: { membership: GymMem
     { title: "Workouts", description: "Manage the exercise library and review training progress.", href: workoutsHref(gymId,"gym_admin"), icon: Dumbbell },
     { title: "Class schedule", description: "Publish classes, manage availability, and review rosters.", href: classesHref(gymId,"gym_admin"), icon: CalendarDays },
     { title: "Payments", description: "Record offline payments and review membership balances.", href: billingHref(gymId,"gym_admin"), icon: CreditCard, gold: true },
+    { title: "Reports", description: "Review membership, activity, and recorded collections.", href: reportsHref(gymId), icon: ChartNoAxesCombined },
   ];
 
   return (

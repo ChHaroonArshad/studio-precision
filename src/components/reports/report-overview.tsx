@@ -1,0 +1,121 @@
+import { Activity, CalendarDays, CircleDollarSign, Dumbbell, ListChecks } from "lucide-react";
+import type { ReactNode } from "react";
+
+import { PanelHeading } from "@/components/operations/page-header";
+import { OperationReveal } from "@/components/operations/reveal";
+import { Card } from "@/components/ui/card";
+import { formatMembershipDate } from "@/lib/memberships/dates";
+import { formatReportMoney,type GymReport } from "@/lib/reports/model";
+
+const whole = new Intl.NumberFormat("en");
+const number = (value: number) => whole.format(value);
+
+function Metric({label,value,note}:{label:string;value:string;note?:string}) {
+  return <div className="min-w-0 rounded-xl border border-border bg-surface-raised p-3.5 sm:p-4">
+    <dt className="text-xs font-bold text-muted-foreground">{label}</dt>
+    <dd className="mt-1 text-lg font-extrabold tracking-tight tabular-nums [overflow-wrap:anywhere] sm:text-xl">{value}
+      {note?<span className="mt-1 block text-xs leading-relaxed font-medium tracking-normal text-muted-foreground">{note}</span>:null}</dd>
+  </div>;
+}
+
+function Panel({id,title,detail,icon,children}:{id?:string;title:string;detail?:string;icon:ReactNode;children:ReactNode}) {
+  return <Card className="min-w-0 space-y-4 rounded-2xl p-4 sm:p-5">
+    <PanelHeading id={id} title={title} detail={detail} icon={icon} />
+    {children}
+  </Card>;
+}
+
+function Trend({report,title,field}:{report:GymReport;title:string;field:"attendance"|"completions"}) {
+  const total = report.trend.reduce((sum,row) => sum + row[field],0);
+  const max = Math.max(1,...report.trend.map(row => row[field]));
+  return <Panel title={title} detail={report.grain===1?"Daily totals":"Totals by reporting week"} icon={<Activity aria-hidden="true" />}>
+    <p className="text-2xl font-extrabold tabular-nums">{number(total)}</p>
+    {total>0?<figure>
+      <div aria-hidden="true" className="flex h-24 items-end gap-[2px] border-b border-border px-0.5 sm:h-28 sm:gap-1">
+        {report.trend.map(row => <span key={row.day} className={field==="attendance"?"min-w-0 flex-1 rounded-t-sm bg-sage-deep":"min-w-0 flex-1 rounded-t-sm bg-gold-deep"}
+          title={formatMembershipDate(row.day)+": "+number(row[field])} style={{height:`${Math.max(row[field] ? 5 : 0,100*row[field]/max)}%`}} />)}
+      </div>
+      <figcaption className="mt-2 flex flex-wrap justify-between gap-1 text-xs font-semibold text-muted-foreground">
+        <time dateTime={report.from}>{formatMembershipDate(report.from)}</time>
+        <time dateTime={report.to}>{formatMembershipDate(report.to)}</time>
+      </figcaption>
+    </figure>:<p className="rounded-lg bg-background/70 p-3 text-sm text-muted-foreground">No activity in this period.</p>}
+    <details className="rounded-lg border border-border px-3 py-2 text-sm">
+      <summary className="cursor-pointer font-bold">View trend data</summary>
+      <table className="mt-2 w-full text-left tabular-nums">
+        <thead><tr className="border-b border-border"><th scope="col" className="py-2">Period</th><th scope="col" className="py-2 text-right">Total</th></tr></thead>
+        <tbody>{report.trend.map(row => <tr className="border-b border-border/70" key={row.day}>
+          <th scope="row" className="py-1.5 font-medium">{formatMembershipDate(row.day)}{row.through!==row.day?" – "+formatMembershipDate(row.through):""}</th>
+          <td className="text-right font-semibold">{number(row[field])}</td></tr>)}</tbody>
+      </table>
+    </details>
+  </Panel>;
+}
+
+export function ReportOverview({report}:{report:GymReport}) {
+  const {membership,classes,trainers,workouts} = report;
+  const utilization=classes.capacity ? new Intl.NumberFormat("en",{style:"percent",maximumFractionDigits:1}).format(classes.occupied/classes.capacity) : "—";
+  return <div className="space-y-5">
+    {/* // MOTION: Reveal the operational sections in reading order using the shared reduced-motion-aware transition. */}
+    <OperationReveal>
+      <Panel id="membership-report" title="Memberships" detail={`Member term status at the close of ${formatMembershipDate(report.to)}.`} icon={<ListChecks aria-hidden="true" />}>
+        <dl className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          <Metric label="Active" value={number(membership.active)} /><Metric label="Expired" value={number(membership.expired)} />
+          <Metric label="Upcoming" value={number(membership.upcoming)} /><Metric label="Renewals started in period" value={number(membership.renewals)} />
+        </dl>
+        {report.plans.length?<table className="w-full table-fixed text-left text-sm">
+          <caption className="border-b border-border py-2 text-left font-extrabold">Active members by plan</caption>
+          <thead><tr className="text-muted-foreground"><th scope="col" className="py-2">Plan snapshot</th><th scope="col" className="w-24 py-2 text-right">Members</th></tr></thead>
+          <tbody>{report.plans.map(plan => <tr key={plan.plan_name} className="border-t border-border">
+            <th scope="row" className="py-2.5 font-semibold [overflow-wrap:anywhere]">{plan.plan_name}</th>
+            <td className="text-right font-bold tabular-nums">{number(plan.members)}</td>
+          </tr>)}</tbody>
+        </table>:<p className="text-sm text-muted-foreground">No active plans at the close of this period.</p>}
+      </Panel>
+    </OperationReveal>
+
+    <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+      <Trend report={report} title="Attendance trend" field="attendance" />
+      <Trend report={report} title="Workout completions" field="completions" />
+    </div>
+
+    <div className="grid min-w-0 gap-4 xl:grid-cols-2">
+      <Panel title="Training activity" detail="Assignments in effect at period close and workouts scheduled or completed during the period." icon={<Dumbbell aria-hidden="true" />}>
+        <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          <Metric label="Primary assignments" value={number(trainers.active)} /><Metric label="Assigned Trainers" value={number(trainers.coaches)} />
+          <Metric label="Assignments started" value={number(trainers.started)} /><Metric label="Assignments ended" value={number(trainers.ended)} />
+          <Metric label="Workouts scheduled" value={number(workouts.scheduled)} /><Metric label="Workouts completed" value={number(workouts.completed)} />
+        </dl>
+      </Panel>
+      <Panel title="Classes" detail="Booking activity for sessions scheduled in this period. Utilization uses completed sessions." icon={<CalendarDays aria-hidden="true" />}>
+        <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          <Metric label="Sessions scheduled" value={number(classes.sessions)} /><Metric label="Sessions completed" value={number(classes.completed)} />
+          <Metric label="Sessions cancelled" value={number(classes.class_cancelled)} /><Metric label="Bookings recorded" value={number(classes.bookings)} />
+          <Metric label="Member cancellations" value={number(classes.member_cancelled)} /><Metric label="Seats affected by class cancellations" value={number(classes.class_cancelled_seats)} />
+          <Metric label="Capacity utilization" value={utilization} note={`${number(classes.occupied)} held seats of ${number(classes.capacity)}`} />
+        </dl>
+      </Panel>
+    </div>
+
+    <OperationReveal delay={0.04}>
+      <Panel id="finance-report" title="Collections and obligations" detail="Collections are ledger entries recorded during the period. Balances include terms begun by period close." icon={<CircleDollarSign aria-hidden="true" />}>
+        {report.money.map(entry => {
+          const amount = (value:string) => formatReportMoney(value,entry.currency,entry.digits);
+          return <section key={entry.currency+":"+entry.digits} className="space-y-3 border-t border-border pt-4" aria-label={entry.currency+" amounts"}>
+            <h3 className="text-base font-extrabold">{entry.currency}</h3>
+            <dl className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+              <Metric label="Gross recorded" value={amount(entry.gross)} />
+              <Metric label="Amounts reversed" value={amount(entry.reversed)} note={number(entry.reversal_count)+" reversal entries"} />
+              <Metric label="Net recorded collections" value={amount(entry.net)} />
+              <Metric label="Outstanding obligations" value={amount(entry.outstanding)} />
+              <Metric label="Cash recorded" value={amount(entry.cash)} /><Metric label="Bank transfers recorded" value={amount(entry.bank)} />
+              <Metric label="Billed through period close" value={amount(entry.billed)} />
+              <Metric label="Partially paid terms" value={number(entry.partial)} note={number(entry.settled)+" settled of "+number(entry.terms)+" terms"} />
+            </dl>
+          </section>;
+        })}
+        {!report.money.length?<p className="text-sm text-muted-foreground">No payment entries or membership obligations to report.</p>:null}
+      </Panel>
+    </OperationReveal>
+  </div>;
+}
