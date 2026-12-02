@@ -98,6 +98,8 @@ async function fakeAuth() {
   const trainerState = { ready: true, reads: 0, writes: 0, failure: false };
   const workouts = { exercises: [], workout_templates: [], workout_template_items: [], workout_assignments: [], workout_set_logs: [], calls: 0, pending: false };
   const classes = { types: [], sessions: [], bookings: [], calls: 0 };
+  const billing = { entries: [], calls: 0, term:{id:randomUUID(),plan_name:"QA Monthly Term",starts_on:"2026-11-01",
+    ends_before:"2026-12-01",price_minor:"999",currency:"USD",currency_minor_digits:2,full_name:"QA Billing Member",member_number:"B-100"} };
   const attendanceRows = [];
   const attendanceState = { ready: false, reads: 0, calls: 0, delayed: false, failure: false };
   function hasActivePlanName(gymId, name) {
@@ -121,6 +123,8 @@ async function fakeAuth() {
   tenant("class-admin", [[gymA, "gym_admin"]]);
   tenant("class-trainer", [[gymA, "trainer"]], { full_name: "Avery Class Coach" });
   tenant("class-member", [[gymA, "member"]]);
+  tenant("billing-admin", [[gymA, "gym_admin"]]);
+  tenant("billing-member", [[gymA, "member"]]);
   tenant("trainer-assignment-a", [[gymA, "trainer"]], { full_name: "Avery Trainer" });
   tenant("trainer-assignment-b", [[gymA, "trainer"]], { full_name: "Casey Trainer" });
   tenant("trainer-assignment-revoked", [[gymA, "trainer", "revoked"]], { full_name: "Revoked Trainer" });
@@ -279,6 +283,43 @@ async function fakeAuth() {
     const body = raw.length ? JSON.parse(Buffer.concat(raw).toString()) : {};
     const grant = uri.searchParams.get("grant_type");
     const auth = accessTokens.get(request.headers.authorization?.slice("Bearer ".length));
+
+    const billingOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(billing_workspace|payment_receipt|record_manual_payment)$/)?.[1];
+    if (billingOperation) {
+      const input=request.method==="GET"?Object.fromEntries(uri.searchParams):body;
+      const gym=input.p_gym;
+      const admin=managesGym(auth,gym);
+      const customer=hasRole(auth,gym,"member");
+      const owner=customer&&auth.user.email===tenantEmail("billing-member");
+      if(!admin&&!customer) return fail(403,"42501");
+      const term=billing.term;
+      const paid=billing.entries.reduce((total,e)=>total+BigInt(e.amount_minor)*(e.reversal_of?-1n:1n),0n);
+      const owing=BigInt(term.price_minor)-paid;
+      if(billingOperation==="billing_workspace"){
+        const search=input.p_search?.toLowerCase()??"";
+        const visible=gym===gymA.id&&(admin||owner)&&(!admin||!search||term.full_name.toLowerCase().includes(search)||term.member_number.toLowerCase().includes(search));
+        const inRange=date=>(!input.p_from||date>=input.p_from)&&(!input.p_to||date<=input.p_to);
+        const entries=visible&&input.p_view==="ledger"?billing.entries.filter(e=>inRange(e.recorded_on)).toReversed():[];
+        const obligations=visible&&input.p_view!=="ledger"&&inRange(term.starts_on)?[{...term,paid_minor:paid.toString(),outstanding_minor:owing.toString()}]:[];
+        return send(200,{ entries,obligations });
+      }
+      if(billingOperation==="payment_receipt"){
+        const entry=gym===gymA.id&&(admin||owner)?billing.entries.find(row=>row.id===input.p_entry):null;
+        if(!entry) return fail(403,"42501");
+        return send(200,{...entry,memo:admin?entry.memo:null,reversed_by:billing.entries.find(row=>row.reversal_of===entry.id)?.id??null});
+      }
+      billing.calls++;
+      if(!admin) return fail(403,"42501");
+      if(gym!==gymA.id||input.p_term!==term.id) return send(200,"not_found");
+      if(billing.entries.some(e=>e.request===input.p_request)) return send(200,"unchanged");
+      const original=input.p_reversal?billing.entries.find(e=>e.id===input.p_reversal&&!e.reversal_of):null;
+      const amount=original?.amount_minor??input.p_amount;
+      if(!original&&BigInt(amount)>owing) return send(200,"overpayment");
+      billing.entries.push({...term,id:randomUUID(),obligation_id:term.id,receipt_number:String(billing.entries.length+1),
+        amount_minor:amount,method:original?.method??input.p_method,reference:input.p_reference||null,reversal_of:input.p_reversal,
+        request:input.p_request,memo:input.p_memo,recorded_on:calendarDateInZone("Asia/Karachi"),recorded_at:new Date().toISOString(),timezone:"Asia/Karachi"});
+      return send(200,original?"reversed":"recorded");
+    }
 
     const classOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(class_board|class_roster|save_class_type|save_class_session|cancel_class_session|change_class_booking)$/)?.[1];
     if (classOperation) {
@@ -912,7 +953,7 @@ async function fakeAuth() {
   });
   origin = "http://127.0.0.1:" + await listen(server);
   return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests, settingsRows, planRows,
-    assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState, workouts, classes,
+    assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState, workouts, classes, billing,
     tenantId(name) { return tenantFixtures.get(tenantEmail(name)).id; },
     get recoveryLink() { return recoveryLink; },
     revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; },
@@ -1005,7 +1046,7 @@ test("Studio Precision authentication and authorization through Next.js and Supa
       ...config,
       agentRules: false,
       // This checkout is discarded after the run, so a disk cache cannot be reused.
-      experimental: { ...config.experimental, turbopackFileSystemCacheForDev: false },
+      experimental: { ...config.experimental, turbopackFileSystemCacheForDev: false, workerThreads: true },
       turbopack: { ...config.turbopack, root: ${JSON.stringify(repo)} },
     };
   `);
@@ -1509,6 +1550,54 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assert.match(roster.body,/Cancelled by member/);
     assert.match(roster.body,/Class cancelled/);
     assert.equal(auth.classes.bookings.length,2);
+  });
+
+  await t.test("records exact offline payments, filters the ledger, and preserves a reversed receipt", async () => {
+    const admin=await signInTenant("billing-admin");
+    const member=await signInTenant("billing-member");
+    const other=await signInTenant("workout-other");
+    const trainer=await signInTenant("trainer");
+    const adminPath=portal(gymA,"admin")+"/billing";
+    const memberPath=portal(gymA,"member")+"/billing";
+    assertRedirect(await browser(origin).request(memberPath),"/login?status=session-required");
+    assertDenied(await member.request(adminPath),gymA);
+    assertDenied(await admin.request(portal(gymB,"admin")+"/billing"),gymB);
+    assert.doesNotMatch((await trainer.request(portal(gymA,"trainer")+"/billing")).body,/QA Monthly Term/);
+    const original=await admin.request(adminPath);
+    assert.match(original.body,/Outstanding/);
+    const data={amount:"3.33",method:"cash",reference:"",memo:"QA private cash drawer memo"};
+    const invalid=formData(original,{...data,amount:"3.333"});
+    const writes=auth.billing.calls;
+    assert.match((await admin.request(adminPath,invalid)).body,/correct currency precision/);
+    assert.equal(auth.billing.calls,writes);
+    const wrong=formData(original,data);
+    wrong.set("member_id",foreignMember.id);
+    assert.match((await admin.request(adminPath,wrong)).body,/Check the required fields/);
+    assert.equal(auth.billing.calls,writes);
+    const payment=formData(original,data);
+    assert.match((await admin.request(adminPath,payment)).body,/Payment recorded/);
+    assert.match((await admin.request(adminPath,payment)).body,/already recorded/);
+    assert.equal(auth.billing.entries[0].amount_minor,"333");
+    assert.equal(auth.billing.entries.length,1);
+    assert.match((await member.request(memberPath)).body,/Partially paid/);
+    assert.doesNotMatch((await other.request(memberPath)).body,/QA Monthly Term/);
+    const partial=await admin.request(adminPath);
+    assert.match((await admin.request(adminPath,formData(partial,{...data,amount:"6.67"}))).body,/exceeds the current outstanding balance/);
+    assert.doesNotMatch((await admin.request(adminPath+"?view=ledger&from=2020-01-01&to=2020-01-02")).body,/SP-000001/);
+    assert.match((await admin.request(adminPath+"?view=ledger&q=B-100")).body,/SP-000001/);
+    const path="/"+auth.billing.entries[0].id;
+    const memberReceipt=await member.request(memberPath+path);
+    assert.match(memberReceipt.body,/SP-000001/);
+    assert.doesNotMatch(memberReceipt.body,/QA private cash drawer memo|Confirm reversal/);
+    assert.match((await other.request(memberPath+path)).body,/Receipt unavailable/);
+    const receipt=await admin.request(adminPath+path);
+    assert.match(receipt.body,/QA private cash drawer memo/);
+    await admin.request(adminPath+path,formData(receipt,{memo:"Offline QA correction"}));
+    assert.equal(auth.billing.entries.length,2);
+    assert.equal(auth.billing.entries[1].reversal_of,auth.billing.entries[0].id);
+    assert.match((await member.request(memberPath+path)).body,/Open reversal receipt/);
+    assert.match((await member.request(memberPath)).body,/Outstanding/);
+    assert.equal(auth.billing.entries[0].amount_minor,"333");
   });
 
   await t.test("shows verified member snapshots and the closest renewal with scoped server pagination", async () => {

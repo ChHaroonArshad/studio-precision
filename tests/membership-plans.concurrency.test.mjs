@@ -31,7 +31,7 @@ function changeCurrency(gym) {
     (select updated_at from public.gym_settings where gym_id='${gym}'));`;
 }
 
-test("PostgreSQL serializes pricing, membership, attendance, trainer assignments, workouts, and class bookings", { timeout: 180000 }, async (t) => {
+test("PostgreSQL serializes pricing, membership, attendance, trainer assignments, workouts, class bookings, and payments", { timeout: 180000 }, async (t) => {
   assert.ok(binaries, "Set STUDIO_TEST_POSTGRES_BIN to the bin directory of a local PostgreSQL 17+ distribution.");
   const isolatedEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PG/i.test(key)));
   const program = (name) => join(binaries, name + (process.platform === "win32" ? ".exe" : ""));
@@ -314,6 +314,19 @@ test("PostgreSQL serializes pricing, membership, attendance, trainer assignments
       assert.match(result.leader,/^booked$/m);
       assert.equal(result.follower,"full");
       assert.equal(await query(`select count(*) from public.class_bookings where session_id='${session}' and cancelled_at is null;`),"1");
+    });
+
+    await t.test("racing offline payments cannot exceed the membership price", async () => {
+      const gym=planFirstGym;
+      const member="61920000-0000-4000-8000-000000000007";
+      const term=await query(`select id from public.membership_assignments where gym_id='${gym}' and member_id='${member}';`);
+      assert.match(term,/^[0-9a-f-]{36}$/);
+      const payment=n=>`select public.record_manual_payment('${gym}','${term}','619a0000-0000-4000-8000-00000000000${n}',70,'cash',null,'',null);`;
+      const result=await assertRace(payment(1),payment(2));
+      assert.match(result.leader,/^recorded$/m);
+      assert.equal(result.follower,"overpayment");
+      assert.equal(await query(`select count(*),sum(amount_minor) from public.payment_entries where gym_id='${gym}' and obligation_id='${term}';`),"1|70");
+      assert.equal(await query(`begin; ${claim} ${payment(1)} commit;`),"unchanged");
     });
   } finally {
     if (started) await run("pg_ctl", [...ctl, "-m", "fast", "stop"]);

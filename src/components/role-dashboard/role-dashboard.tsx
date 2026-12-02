@@ -196,6 +196,11 @@ export function RoleDashboard(props: DashboardProps) {
                 <h2 id="classes-title" className="text-lg font-extrabold tracking-tight">Classes &amp; bookings</h2>
                 <p className="text-sm text-muted-foreground">Find a class or review your reservations.</p>
                 <Button asChild variant="secondary"><Link prefetch={false} href={liveMembership.href+"/classes"}>Browse classes</Link></Button>
+              </Card></section> : liveMembership && panel.id === "payments" ?
+              <section id="payments" aria-labelledby="billing-title" className="scroll-mt-24"><Card className="space-y-3 rounded-2xl p-4 sm:p-5">
+                <h2 id="billing-title" className="text-lg font-extrabold tracking-tight">Billing</h2>
+                <p className="text-sm text-muted-foreground">View membership balances and payment receipts.</p>
+                <Button asChild variant="secondary"><Link prefetch={false} href={liveMembership.href+"/billing"}>My billing</Link></Button>
               </Card></section> : <DashboardPanel data={preview?.panels[panel.id]} panel={panel} />}
           </Reveal>
         ))}

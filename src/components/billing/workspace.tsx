@@ -1,0 +1,179 @@
+import { randomUUID } from "node:crypto";
+import { ArrowUpRight, CircleDollarSign, CreditCard, ReceiptText } from "lucide-react";
+import Link from "next/link";
+
+import { billingAction } from "@/app/(portal)/gyms/[gymId]/[portal]/billing/actions";
+import { OperationHeader,PanelHeading } from "@/components/operations/page-header";
+import { OperationReveal } from "@/components/operations/reveal";
+import { PortalShell } from "@/components/portal/portal-shell";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Skeleton } from "@/components/ui/skeleton";
+import { gymPortalHref,type GymRole } from "@/config/portals";
+import type { GymMembership } from "@/lib/auth/gym-access";
+import type { AuthenticatedUser } from "@/lib/auth/require-user";
+import { billingHref,billingPageSize,billingStatus,receiptLabel,type BillingView,type LedgerEntry,type Obligation } from "@/lib/billing/model";
+import { readBillingBoard,readReceipt } from "@/lib/billing/read";
+import { formatPlanPrice } from "@/lib/membership-plans/catalogue";
+import { formatMembershipDate,isCalendarDate } from "@/lib/memberships/dates";
+
+import { BillingField,BillingForm,billingInput } from "./billing-form";
+
+type Context={membership:GymMembership;supabase:AuthenticatedUser["supabase"]};
+export type BillingQuery=Record<string,string|string[]|undefined>;
+const asDate=(value:unknown)=>typeof value==="string"&&isCalendarDate(value)?value:null;
+const toPage=(value:unknown)=>typeof value==="string"&&/^[1-9]\d{0,2}$/.test(value)?Math.min(101,Number(value)):1;
+const date=(value:string)=><time dateTime={value}>{formatMembershipDate(value)}</time>;
+const amount=(value:string,row:{currency:string;currency_minor_digits:number})=>formatPlanPrice(value,row.currency,row.currency_minor_digits);
+const methodName=(method:LedgerEntry["method"])=>method==="cash"?"Cash":"Bank transfer";
+
+export function BillingLoading() {
+  return <main className="mx-auto max-w-7xl space-y-4 p-4 sm:p-7" aria-busy="true">
+    <p role="status" className="text-sm font-semibold text-muted-foreground">Loading billing…</p>
+    <Skeleton className="h-32 w-full rounded-2xl motion-reduce:animate-none" />
+    <div className="grid gap-4 sm:grid-cols-2"><Skeleton className="h-48 w-full rounded-2xl motion-reduce:animate-none" /><Skeleton className="h-48 w-full rounded-2xl motion-reduce:animate-none" /></div>
+  </main>;
+}
+
+function Notice({title,detail}:{title:string;detail:string}) {
+  return <Card className="rounded-2xl p-4"><EmptyState title={title} description={detail} icon={<ReceiptText aria-hidden="true" className="size-5" />} /></Card>;
+}
+
+function Failure({kind}:{kind:"pending"|"unavailable"|"denied"}) {
+  return <Notice title={kind==="pending"?"Billing awaiting activation":kind==="denied"?"Receipt unavailable":"Unable to load billing"}
+    detail={kind==="pending"?"This environment is awaiting the manual billing migration.":kind==="denied"?"Open a receipt from your authorized payment history.":"Reload the page to try again."} />;
+}
+
+function BalanceCard({term,gymId,admin}:{term:Obligation;gymId:string;admin:boolean}) {
+  const status=billingStatus(term);
+  return <Card className="flex h-full min-w-0 flex-col gap-4 rounded-2xl p-4 sm:p-5">
+    <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+      <div className="min-w-0">
+        {admin?<p className="text-xs font-bold text-muted-foreground [overflow-wrap:anywhere]">{term.full_name} · {term.member_number}</p>:null}
+        <h3 className="mt-0.5 text-lg font-extrabold [overflow-wrap:anywhere]">{term.plan_name}</h3>
+      </div>
+      <Badge className="rounded-full" variant={status==="Paid"?"sage":status==="Outstanding"?"gold":"neutral"}>{status}</Badge>
+    </div>
+    <p className="text-sm text-muted-foreground">{date(term.starts_on)} to {date(term.ends_before)} <span className="text-xs">(exclusive)</span></p>
+    <dl className="grid gap-3 rounded-xl bg-background/75 p-3 text-sm tabular-nums sm:grid-cols-3">
+      <div><dt className="text-xs font-bold text-muted-foreground">Term price</dt><dd className="font-bold [overflow-wrap:anywhere]">{amount(term.price_minor,term)}</dd></div>
+      <div><dt className="text-xs font-bold text-muted-foreground">Paid</dt><dd className="font-bold [overflow-wrap:anywhere]">{amount(term.paid_minor,term)}</dd></div>
+      <div><dt className="text-xs font-bold text-muted-foreground">Outstanding</dt><dd className="font-extrabold text-sage-deep [overflow-wrap:anywhere]">{amount(term.outstanding_minor,term)}</dd></div>
+    </dl>
+    {admin&&status!=="Paid"?<details className="mt-auto rounded-xl border border-border px-3 py-2.5">
+      <summary className="cursor-pointer text-sm font-bold text-sage-deep">Record payment</summary>
+      <div className="mt-3">
+        <BillingForm label="Save payment" action={billingAction.bind(null,gymId,{kind:"payment",term:term.id,request:randomUUID(),digits:term.currency_minor_digits})}>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <BillingField label={"Amount · "+term.currency}><input name="amount" inputMode="decimal" className={billingInput} required maxLength={24} /></BillingField>
+            <BillingField label="Method"><select name="method" className={billingInput}><option value="cash">Cash</option><option value="bank_transfer">Bank transfer</option></select></BillingField>
+          </div>
+          <BillingField label="Reference (required for bank transfer)"><input name="reference" className={billingInput} maxLength={120} /></BillingField>
+          <BillingField label="Internal note"><textarea name="memo" className={billingInput} rows={2} maxLength={500} /></BillingField>
+        </BillingForm>
+      </div>
+    </details>:null}
+  </Card>;
+}
+
+function EntryList({entries,gymId,role}:{entries:LedgerEntry[];gymId:string;role:GymRole}) {
+  return <Card className="overflow-hidden rounded-2xl">
+    <ul className="divide-y divide-border">{entries.map(entry=><li key={entry.id} className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-3 p-4 sm:p-5">
+      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-gold-soft text-gold-deep"><ReceiptText aria-hidden="true" className="size-4" /></span>
+      <div className="min-w-[10rem] flex-1">
+        <p className="font-extrabold [overflow-wrap:anywhere]">{receiptLabel(entry.receipt_number)} · {entry.plan_name}</p>
+        <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{role==="gym_admin"?entry.full_name+" · ":""}{date(entry.recorded_on)} · {methodName(entry.method)}</p>
+      </div>
+      <div className="flex items-center gap-2"><Badge className="rounded-full" variant={entry.reversal_of?"gold":"sage"}>{entry.reversal_of?"Reversal":"Payment"}</Badge>
+        <strong className="text-sm tabular-nums">{entry.reversal_of?"−":""}{amount(entry.amount_minor,entry)}</strong></div>
+      <Button size="sm" variant="secondary" asChild><Link prefetch={false} href={billingHref(gymId,role)+"/"+entry.id}>Open receipt<ArrowUpRight aria-hidden="true" /></Link></Button>
+    </li>)}</ul>
+  </Card>;
+}
+
+export async function BillingWorkspace({membership,supabase,query}:Context&{query:BillingQuery}) {
+  const {gymId,gymName,role}=membership;
+  const admin=role==="gym_admin";
+  const view:BillingView=query.view==="ledger"?"ledger":"balances";
+  const page=toPage(query.page);
+  const from=asDate(query.from);
+  const to=asDate(query.to);
+  const invalid=Boolean(from&&to&&from>to);
+  const search=admin&&typeof query.q==="string"?query.q.trim().slice(0,120):"";
+  const result=invalid?null:await readBillingBoard(supabase,gymId,view,search,from,to,page);
+  const base=billingHref(gymId,role);
+  const url=(current:BillingView,position?:number)=>billingHref(gymId,role,{view:current==="ledger"?current:undefined,q:search,from:from??undefined,to:to??undefined,page:position});
+  return <PortalShell backHref={gymPortalHref(gymId,role)} backLabel="Back to workspace" operational>
+    <OperationHeader gym={gymName} title={admin?"Payments & balances":"My billing"} emblem={<CreditCard />}
+      detail={admin?"Record confirmed offline payments and review outstanding membership balances.":"Review your membership balances and open payment receipts."} />
+    <div className="mt-5 space-y-5">
+      <nav aria-label="Billing views" className="flex flex-wrap gap-2">
+        {(["balances","ledger"] as const).map(tab=><Button key={tab} asChild variant={view===tab?"primary":"secondary"}><Link prefetch={false}
+          href={url(tab)} aria-current={view===tab?"page":undefined}>{tab==="balances"?"Membership balances":"Payment history"}</Link></Button>)}
+      </nav>
+      <Card className="rounded-2xl p-4 sm:p-5">
+        <form className="flex min-w-0 flex-wrap items-end gap-3" action={base} method="get" aria-label="Filter billing">
+          {view==="ledger"?<input type="hidden" name="view" value="ledger" />:null}
+          {admin?<div className="min-w-0 basis-full sm:min-w-44 sm:flex-1"><BillingField label="Find a member"><input name="q" type="search" className={billingInput}
+            key={search} defaultValue={search} placeholder="Name or member number" maxLength={120} /></BillingField></div>:null}
+          <BillingField label={view==="ledger"?"Recorded from":"Term start from"}><input name="from" type="date" className={billingInput} defaultValue={from??""} /></BillingField>
+          <BillingField label={view==="ledger"?"Recorded to":"Term start to"}><input name="to" type="date" className={billingInput} defaultValue={to??""} /></BillingField>
+          <Button type="submit" variant="secondary">Apply filters</Button>
+          {search||from||to?<Button asChild variant="ghost"><Link prefetch={false} href={billingHref(gymId,role,{view:view==="ledger"?view:undefined})}>Clear</Link></Button>:null}
+        </form>
+      </Card>
+      {!result?<p role="alert" className="rounded-lg border border-border p-3 text-sm text-danger">Choose an end date on or after the start date.</p>:
+        result.kind!=="ready"?<Failure kind={result.kind} />:<>
+          <PanelHeading title={view==="ledger"?"Payment entries":"Membership balances"} icon={<CircleDollarSign aria-hidden="true" />} />
+          {view==="ledger"?result.data.entries.length?<EntryList entries={result.data.entries.slice(0,billingPageSize)} gymId={gymId} role={role} />:
+            <Notice title="No payment entries" detail="Receipts and reversals will appear here when they match the selected filters." />:
+            result.data.obligations.length?<ul className="grid gap-4 lg:grid-cols-2">{result.data.obligations.slice(0,billingPageSize).map((term,index)=><li key={term.id} className="min-w-0">
+              {/* // MOTION: Use the shared reduced-motion-aware reveal to bring the first balance cards into view in order. */}
+              <OperationReveal delay={Math.min(index,4)*0.04} className="h-full"><BalanceCard term={term} gymId={gymId} admin={admin} /></OperationReveal>
+            </li>)}</ul>:<Notice title="No membership balances" detail="Balances appear when membership terms match the selected filters." />}
+          {page>1||result.data.entries.length>billingPageSize||result.data.obligations.length>billingPageSize?<nav aria-label="Billing pages" className="flex flex-wrap items-center gap-3">
+            {page>1?<Button variant="secondary" asChild><Link prefetch={false} href={url(view,page-1)}>Previous</Link></Button>:null}
+            <span className="text-sm font-semibold">Page {page}</span>
+            {page<101&&(result.data.entries.length>billingPageSize||result.data.obligations.length>billingPageSize)?<Button variant="secondary" asChild><Link prefetch={false} href={url(view,page+1)}>Next</Link></Button>:null}
+          </nav>:null}
+        </>}
+    </div>
+  </PortalShell>;
+}
+
+export async function BillingReceipt({membership,supabase,entryId}:Context&{entryId:string}) {
+  const {gymId,gymName,role}=membership;
+  const result=await readReceipt(supabase,gymId,entryId);
+  const entry=result.kind==="ready"?result.data:null;
+  const base=billingHref(gymId,role);
+  return <PortalShell backHref={billingHref(gymId,role,{view:"ledger"})} backLabel="Back to payment history" operational>
+    <OperationHeader compact gym={gymName} title={entry?receiptLabel(entry.receipt_number):"Payment receipt"} emblem={<ReceiptText />}
+      detail={entry?entry.reversal_of?"Recorded reversal":"Recorded offline payment":"View an authorized receipt from your payment history."} />
+    <div className="mt-5 max-w-2xl">
+      {result.kind!=="ready"?<Failure kind={result.kind} />:entry?<Card className="space-y-4 rounded-2xl p-4 sm:p-6">
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-2xl font-extrabold tracking-tight text-sage-deep tabular-nums">{entry.reversal_of?"−":""}{amount(entry.amount_minor,entry)}</p>
+          <Badge variant={entry.reversal_of||entry.reversed_by?"gold":"sage"} className="rounded-full">{entry.reversal_of?"Reversal":entry.reversed_by?"Reversed":"Recorded"}</Badge>
+        </div>
+        <dl className="grid gap-4 border-y border-border py-4 text-sm sm:grid-cols-2">
+          <div><dt className="text-xs font-bold text-muted-foreground">Membership</dt><dd className="font-semibold [overflow-wrap:anywhere]">{entry.plan_name}</dd></div>
+          <div><dt className="text-xs font-bold text-muted-foreground">Member</dt><dd className="font-semibold [overflow-wrap:anywhere]">{entry.full_name} · {entry.member_number}</dd></div>
+          <div><dt className="text-xs font-bold text-muted-foreground">Method</dt><dd className="font-semibold">{methodName(entry.method)}</dd></div>
+          <div><dt className="text-xs font-bold text-muted-foreground">Recorded on</dt><dd className="font-semibold">{date(entry.recorded_on)} · {entry.timezone}</dd></div>
+          {entry.reference?<div><dt className="text-xs font-bold text-muted-foreground">Reference</dt><dd className="font-semibold [overflow-wrap:anywhere]">{entry.reference}</dd></div>:null}
+          {entry.memo?<div><dt className="text-xs font-bold text-muted-foreground">Internal note</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{entry.memo}</dd></div>:null}
+        </dl>
+        {entry.reversal_of||entry.reversed_by?<Button variant="secondary" asChild><Link prefetch={false} href={base+"/"+(entry.reversal_of??entry.reversed_by)}>{entry.reversal_of?"Open original receipt":"Open reversal receipt"}</Link></Button>:null}
+        {role==="gym_admin"&&!entry.reversal_of&&!entry.reversed_by?<details className="rounded-xl border border-border p-3">
+          <summary className="cursor-pointer text-sm font-bold">Record a full reversal</summary>
+          <p className="my-3 text-sm text-muted-foreground">Confirm the offline correction first. The ledger will preserve this receipt and record an equal reversal.</p>
+          <BillingForm label="Confirm reversal" action={billingAction.bind(null,gymId,{kind:"reverse",term:entry.obligation_id,entry:entry.id,request:randomUUID()})}>
+            <BillingField label="Reason"><textarea name="memo" rows={3} required maxLength={500} className={billingInput} /></BillingField>
+          </BillingForm>
+        </details>:null}
+      </Card>:null}
+    </div>
+  </PortalShell>;
+}
