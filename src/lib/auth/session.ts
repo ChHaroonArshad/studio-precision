@@ -5,7 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 const recoveryLifetimeSeconds = 15 * 60;
 
 type VerifiedSession =
-  | { kind: "account"; userId: string }
+  | { kind: "account"; userId: string; assurance: "aal1" | "aal2" }
   | { kind: "recovery" }
   | { kind: "recovery-expired" }
   | { kind: "missing" }
@@ -32,5 +32,5 @@ export async function readVerifiedSession(supabase: SupabaseClient): Promise<Ver
     return { kind: age >= -60 && age <= recoveryLifetimeSeconds ? "recovery" : "recovery-expired" };
   }
 
-  return { kind: "account", userId: claims.sub };
+  return { kind: "account", userId: claims.sub, assurance: claims.aal === "aal2" ? "aal2" : "aal1" };
 }

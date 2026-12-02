@@ -31,7 +31,7 @@ function changeCurrency(gym) {
     (select updated_at from public.gym_settings where gym_id='${gym}'));`;
 }
 
-test("PostgreSQL serializes pricing, membership, attendance, trainer assignments, workouts, class bookings, and payments", { timeout: 180000 }, async (t) => {
+test("PostgreSQL serializes pricing, membership, attendance, training, classes, payments, and provisioning", { timeout: 180000 }, async (t) => {
   assert.ok(binaries, "Set STUDIO_TEST_POSTGRES_BIN to the bin directory of a local PostgreSQL 17+ distribution.");
   const isolatedEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PG/i.test(key)));
   const program = (name) => join(binaries, name + (process.platform === "win32" ? ".exe" : ""));
@@ -65,13 +65,18 @@ test("PostgreSQL serializes pricing, membership, attendance, trainer assignments
       grant create on database postgres to phase5b_migrator;
       alter schema public owner to phase5b_migrator;
       create schema auth;
-      create table auth.users (id uuid primary key, email text);
+      create table auth.users (
+        id uuid primary key, email text, is_anonymous boolean not null default false,
+        email_confirmed_at timestamptz, deleted_at timestamptz, banned_until timestamptz
+      );
+      create table auth.mfa_factors (user_id uuid not null, status text not null, factor_type text not null);
       create function auth.uid() returns uuid language sql stable set search_path = ''
         as $$select nullif(pg_catalog.current_setting('request.jwt.claim.sub', true), '')::uuid$$;
       revoke all on function auth.uid() from public;
       grant usage on schema auth to phase5b_migrator, anon, authenticated, service_role;
       grant execute on function auth.uid() to phase5b_migrator, anon, authenticated, service_role;
       grant references (id), insert, select on auth.users to phase5b_migrator;
+      grant select on auth.mfa_factors to phase5b_migrator;
     `);
     const files = (await readdir(migrations)).filter((name) => /^\d{14}_.+\.sql$/.test(name)).sort();
     for (const file of files) {
@@ -327,6 +332,36 @@ test("PostgreSQL serializes pricing, membership, attendance, trainer assignments
       assert.equal(result.follower,"overpayment");
       assert.equal(await query(`select count(*),sum(amount_minor) from public.payment_entries where gym_id='${gym}' and obligation_id='${term}';`),"1|70");
       assert.equal(await query(`begin; ${claim} ${payment(1)} commit;`),"unchanged");
+    });
+
+    await t.test("racing provisioning and acceptance create one gym and one first Admin", async () => {
+      const staff = "61900000-0000-4000-8000-000000000021";
+      const recipient = "61900000-0000-4000-8000-000000000022";
+      const request = "61900000-0000-4000-8000-000000000023";
+      const identity = (id, aal) => claim.replaceAll(user,id).replace('"role":"authenticated"',`"role":"authenticated","aal":"${aal}"`);
+      const staffSession = identity(staff,"aal2");
+      const recipientSession = identity(recipient,"aal1");
+      await query(`
+        insert into auth.users(id,email,email_confirmed_at) values
+          ('${staff}','race-staff@example.test',now()),('${recipient}','race-recipient@example.test',now());
+        insert into auth.mfa_factors(user_id,status,factor_type) values ('${staff}','verified','totp');
+        select studio_private.platform_operator_maintenance('${staff}','bootstrap',
+          array['overview','provision','gym_status'],'OPS-RACE');
+      `);
+      const provision = `select public.platform_provision('${request}','Race studio','race-provision','UTC','USD','race-recipient@example.test','active');`;
+      const prepared = await assertRace(provision,provision,undefined,{firstSetup:staffSession,secondSetup:staffSession});
+      assert.match(prepared.leader,/^created$/m);
+      assert.equal(prepared.follower,"unchanged");
+      const invitation = await query(`select id from studio_private.platform_invitations where request_id='${request}';`);
+      assert.match(invitation,/^[0-9a-f-]{36}$/);
+      const accept = `select public.platform_accept('${invitation}','Synthetic Race Admin');`;
+      const accepted = await assertRace(accept,accept,undefined,{firstSetup:recipientSession,secondSetup:recipientSession});
+      assert.match(accepted.leader,/^accepted$/m);
+      assert.equal(accepted.follower,"already_accepted");
+      assert.equal(await query(`select g.status,count(m.id) from public.gyms g join public.gym_members m
+        on m.gym_id=g.id where g.slug='race-provision' and m.user_id='${recipient}' and m.role='gym_admin' group by g.status;`),"active|1");
+      const revoke = `select studio_private.platform_operator_maintenance('${staff}','revoke',null,'OPS-REVOKE');`;
+      await assertRace(revoke,provision,/42501:/,{firstSetup:"",secondSetup:staffSession});
     });
   } finally {
     if (started) await run("pg_ctl", [...ctl, "-m", "fast", "stop"]);

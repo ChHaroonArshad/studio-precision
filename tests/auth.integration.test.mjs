@@ -101,6 +101,10 @@ async function fakeAuth() {
   const billing = { entries: [], calls: 0, term:{id:randomUUID(),plan_name:"QA Monthly Term",starts_on:"2026-11-01",
     ends_before:"2026-12-01",price_minor:"999",currency:"USD",currency_minor_digits:2,full_name:"QA Billing Member",member_number:"B-100"} };
   const reports = { state: "ready", calls: 0 };
+  const platform = {
+    gyms: [], invites: new Map(), events: [], calls: 0, revoked: false, otpUsed: false,
+    factorId: randomUUID(), challenge: randomUUID(),
+  };
   const attendanceRows = [];
   const attendanceState = { ready: false, reads: 0, calls: 0, delayed: false, failure: false };
   function hasActivePlanName(gymId, name) {
@@ -126,6 +130,11 @@ async function fakeAuth() {
   tenant("class-member", [[gymA, "member"]]);
   tenant("billing-admin", [[gymA, "gym_admin"]]);
   tenant("billing-member", [[gymA, "member"]]);
+  tenant("platform-operator", []);
+  tenant("platform-auditor", []);
+  tenant("platform-invitee", []);
+  tenant("platform-other", [], { platform_admin: true, aal: "aal2" });
+  tenant("platform-tenant-admin", [[gymA, "gym_admin"]]);
   tenant("trainer-assignment-a", [[gymA, "trainer"]], { full_name: "Avery Trainer" });
   tenant("trainer-assignment-b", [[gymA, "trainer"]], { full_name: "Casey Trainer" });
   tenant("trainer-assignment-revoked", [[gymA, "trainer", "revoked"]], { full_name: "Revoked Trainer" });
@@ -251,20 +260,23 @@ async function fakeAuth() {
 
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
 
-  function session(identity, method, { expired = false, oldProof = false } = {}) {
+  function session(identity, method, { expired = false, oldProof = false, aal = "aal1" } = {}) {
     const now = Math.floor(Date.now() / 1000);
     const fixture = tenantFixtures.get(identity);
     const user = { id: fixture?.id ?? userId, email: identity, aud: "authenticated", role: "authenticated",
-      is_anonymous: fixture?.isAnonymous ?? false, app_metadata: {}, user_metadata: fixture?.metadata ?? {}, created_at: "2026-01-01T00:00:00Z" };
+      is_anonymous: fixture?.isAnonymous ?? false, app_metadata: {}, user_metadata: fixture?.metadata ?? {},
+      created_at: "2026-01-01T00:00:00Z", email_confirmed_at: "2026-01-01T00:00:00Z",
+      factors: [tenantEmail("platform-operator"),tenantEmail("platform-auditor")].includes(identity)
+        ? [{ id: platform.factorId, status: "verified", factor_type: "totp" }] : [] };
     const proof = { method, timestamp: now - (oldProof ? 1200 : 0) };
     const expiresAt = now + (expired ? -30 : 3600);
     const claims = { iss: origin + "/auth/v1", aud: "authenticated", role: "authenticated",
       exp: expiresAt, iat: now - (expired ? 3630 : 0), sub: user.id, session_id: randomUUID(),
-      is_anonymous: user.is_anonymous, amr: [proof], user_metadata: user.user_metadata };
+      aal, is_anonymous: user.is_anonymous, amr: [proof], user_metadata: user.user_metadata };
     const unsigned = encode({ alg: "HS256", typ: "JWT" }) + "." + encode(claims);
     const access = unsigned + "." + createHmac("sha256", "loopback-fixture").update(unsigned).digest("base64url");
     const refresh = randomUUID();
-    const auth = { user, access, refresh };
+    const auth = { user, access, refresh, aal };
     accessTokens.set(access, auth);
     refreshTokens.set(refresh, auth);
     return { access_token: access, refresh_token: refresh, token_type: "bearer",
@@ -284,6 +296,83 @@ async function fakeAuth() {
     const body = raw.length ? JSON.parse(Buffer.concat(raw).toString()) : {};
     const grant = uri.searchParams.get("grant_type");
     const auth = accessTokens.get(request.headers.authorization?.slice("Bearer ".length));
+
+    const platformOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/platform_(access|dashboard|provision|manage_invitation|accept|gym_status)$/)?.[1];
+    if (platformOperation) {
+      if (!auth || auth.user.is_anonymous) return fail(403,"42501");
+      const isOperator = auth.user.email === tenantEmail("platform-operator") && !platform.revoked;
+      const isAuditor = auth.user.email === tenantEmail("platform-auditor");
+      const permissions = isOperator ? ["overview","provision","gym_status","audit"] : isAuditor ? ["overview","audit"] : [];
+      if (platformOperation === "access") {
+        return send(200, !permissions.length ? {kind:"denied"} : auth.aal !== "aal2"
+          ? {kind:"step_up"} : {kind:"ready",permissions});
+      }
+      if (platformOperation === "accept") {
+        platform.calls++;
+        const invitation = platform.invites.get(body.p_invitation);
+        if (!invitation || invitation.email !== auth.user.email || invitation.state === "cancelled") return send(200,"unavailable");
+        if (invitation.state === "expired") return send(200,"expired");
+        if (invitation.state === "accepted") return send(200,"already_accepted");
+        invitation.state = "accepted";
+        const gym = platform.gyms.find(row => row.id === invitation.gym_id);
+        Object.assign(gym,{ status:gym.initialState,onboarding:"complete",memberships:1,invitation:null,updated_at:new Date().toISOString() });
+        const fixture = tenantFixtures.get(auth.user.email);
+        fixture.rows.push({ gym_id:gym.id,user_id:auth.user.id,role:"gym_admin",status:"active",gyms:gym });
+        return send(200,"accepted");
+      }
+      if (!permissions.length || auth.aal !== "aal2") return fail(403,"42501");
+      if (platformOperation === "dashboard") {
+        const q = uri.searchParams.get("p_search")?.toLowerCase() ?? "";
+        const gyms = platform.gyms.filter(gym => gym.name.toLowerCase().includes(q) || gym.slug.includes(q));
+        return send(200, { gyms:gyms.map(gym => ({...gym,invitation:isOperator ? gym.invitation : null})), activity:platform.events,
+          stats:{total:platform.gyms.length,active:platform.gyms.filter(gym => gym.status === "active").length,
+            suspended:platform.gyms.filter(gym => gym.status === "suspended" && gym.onboarding === "complete").length,
+            onboarding:platform.gyms.filter(gym => gym.onboarding === "awaiting_admin").length,
+            memberships:platform.gyms.reduce((sum,gym) => sum + gym.memberships,0),
+            pending:platform.gyms.filter(gym => gym.invitation?.state === "pending").length } });
+      }
+      if (!isOperator) return fail(403,"42501");
+      platform.calls++;
+      function record(action,gymId,targetId = null,reason = null) {
+        platform.events.unshift({id:randomUUID(),actor_id:auth.user.id,gym_id:gymId,target_id:targetId,action,reason_code:reason,
+          occurred_at:new Date().toISOString()});
+      }
+      function prepare(gym,email,requestId) {
+        const invitation = {id:randomUUID(), gym_id:gym.id, email, requestId,
+          expires_at:new Date(Date.now()+172_800_000).toISOString(),state:"pending"};
+        platform.invites.set(invitation.id,invitation);
+        gym.invitation = invitation;
+        record("invitation_issued",gym.id,invitation.id);
+      }
+      if (platformOperation === "provision") {
+        if (platform.gyms.some(gym => gym.requestId === body.p_request)) return send(200,"unchanged");
+        if (platform.gyms.some(gym => gym.slug === body.p_slug)) return send(200,"conflict");
+        const gym = { id:randomUUID(),name:body.p_name,slug:body.p_slug,requestId:body.p_request,initialState:body.p_initial_state,
+          status:"suspended",updated_at:new Date().toISOString(),onboarding:"awaiting_admin",memberships:0,invitation:null };
+        platform.gyms.push(gym);
+        record("gym_provisioned",gym.id);
+        prepare(gym,body.p_email,body.p_request);
+        return send(200,"created");
+      }
+      const gym = platform.gyms.find(row => row.id === body.p_gym);
+      if (!gym) return send(200,"conflict");
+      if (platformOperation === "gym_status") {
+        if (gym.onboarding !== "complete" || gym.updated_at !== body.p_expected || gym.status === body.p_state) return send(200,"conflict");
+        gym.status = body.p_state;
+        gym.updated_at = new Date().toISOString();
+        record(gym.status === "suspended" ? "gym_suspended" : "gym_restored",gym.id,null,body.p_reason);
+        return send(200,"updated");
+      }
+      if ((gym.invitation?.id ?? null) !== body.p_expected) return send(200,"conflict");
+      if (gym.invitation) {
+        gym.invitation.state = "cancelled";
+        record("invitation_cancelled",gym.id,gym.invitation.id);
+        gym.invitation = null;
+      }
+      if (body.p_action === "cancel") return send(200,"cancelled");
+      prepare(gym,body.p_email,body.p_request);
+      return send(200,"issued");
+    }
 
     if (uri.pathname === "/rest/v1/rpc/gym_report") {
       const gym = uri.searchParams.get("p_gym");
@@ -534,6 +623,20 @@ async function fakeAuth() {
 
     if (uri.pathname === "/auth/v1/user" && request.method === "GET") {
       return auth ? send(200, auth.user) : fail(401, "bad_jwt");
+    }
+
+    if (uri.pathname === "/auth/v1/factors/" + platform.factorId + "/challenge" && request.method === "POST") {
+      if (!auth?.user.factors.length) return fail(403,"insufficient_aal");
+      return send(200,{ id:platform.challenge,type:"totp",expires_at:Math.floor(Date.now()/1000)+90 });
+    }
+    if (uri.pathname === "/auth/v1/factors/" + platform.factorId + "/verify" && request.method === "POST") {
+      if (!auth?.user.factors.length || body.challenge_id !== platform.challenge || body.code !== "123456") return fail(400,"invalid_mfa_code");
+      return send(200,session(auth.user.email,"totp",{aal:"aal2"}));
+    }
+    if (uri.pathname === "/auth/v1/verify" && request.method === "POST" && body.type === "invite") {
+      if (platform.otpUsed || body.email !== tenantEmail("platform-invitee") || body.token !== "246810") return fail(400,"otp_expired");
+      platform.otpUsed = true;
+      return send(200,session(body.email,"invite"));
     }
 
     if (uri.pathname === "/auth/v1/user" && request.method === "PUT") {
@@ -979,7 +1082,7 @@ async function fakeAuth() {
   });
   origin = "http://127.0.0.1:" + await listen(server);
   return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests, settingsRows, planRows,
-    assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState, workouts, classes, billing, reports,
+    assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState, workouts, classes, billing, reports, platform,
     tenantId(name) { return tenantFixtures.get(tenantEmail(name)).id; },
     get recoveryLink() { return recoveryLink; },
     revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; },
@@ -1624,6 +1727,78 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assert.match((await member.request(memberPath+path)).body,/Open reversal receipt/);
     assert.match((await member.request(memberPath)).body,/Outstanding/);
     assert.equal(auth.billing.entries[0].amount_minor,"333");
+  });
+
+  await t.test("enforces platform MFA and capabilities, onboards the first Admin, and gates tenant access on suspension", async () => {
+    const visitor = browser(origin);
+    const tenantAdmin = await signInTenant("platform-tenant-admin");
+    const wrongAccount = await signInTenant("platform-other");
+    const operator = await signInTenant("platform-operator");
+    const auditor = await signInTenant("platform-auditor");
+    assertRedirect(await visitor.request("/platform"), "/login?status=session-required");
+    assert.match((await tenantAdmin.request("/platform")).body, /Platform workspace access denied/);
+    assert.match((await wrongAccount.request("/platform")).body, /Platform workspace access denied/);
+    assert.doesNotMatch((await tenantAdmin.request("/account")).body, />Platform workspace<\/a>/);
+    assert.match((await operator.request("/account")).body, />Platform workspace<\/a>/);
+    const step = await operator.request("/platform");
+    assert.match(step.body, /Verify your identity/);
+    assert.doesNotMatch(step.body, /Total gyms/);
+    assert.match((await operator.request("/platform",formData(step,{code:"111111"}))).body, /code could not be verified/);
+    assertRedirect(await operator.request("/platform",formData(step,{code:"123456"})), "/platform");
+    const dashboard = await operator.request("/platform");
+    assert.match(dashboard.body, /Total gyms/);
+    assert.match(dashboard.body, /No gyms are available on this page/);
+    const provision = {
+      displayName:"Synthetic Platform Studio",slug:"platform-fixture",timezone:"Asia/Karachi",
+      currency:"PKR",email:tenantEmail("platform-invitee"),state:"active",
+    };
+    const requestForm = formData(dashboard,provision,"Prepare gym and invitation");
+    const requestId = dashboard.body.match(/name="request" value="([^"]+)"/)?.[1]
+      ?? dashboard.body.match(/value="([^"]+)" name="request"/)?.[1];
+    assert.ok(requestId);
+    requestForm.set("request",requestId);
+    assert.match((await tenantAdmin.request("/platform",requestForm)).body, /requires current platform permission|Platform workspace access denied/);
+    assert.equal(auth.platform.calls,0);
+    assert.match((await operator.request("/platform",requestForm)).body, /Gym prepared/);
+    assert.match((await operator.request("/platform",requestForm)).body, /already prepared/);
+    assert.equal(auth.platform.gyms.length,1);
+    const [gym] = auth.platform.gyms;
+    const invitation = gym.invitation;
+    const invitePath = "/platform/join/" + invitation.id;
+    assert.match((await operator.request("/platform?q=synthetic")).body, /Awaiting first Admin/);
+    assert.match((await operator.request("/platform?q=foreign")).body, /No gyms match/);
+    assertDenied(await operator.request(portal(gym,"admin")),gym);
+    assert.match((await wrongAccount.request(invitePath,formData(await wrongAccount.request(invitePath),{displayName:"Wrong User"}))).body,
+      /invitation is unavailable for your account/);
+    const mailCode = await visitor.request(invitePath);
+    assert.match(mailCode.body, /Verify email code/);
+    assert.match((await visitor.request(invitePath,formData(mailCode,{email:provision.email,code:"000000"}))).body, /code could not be verified/);
+    assertRedirect(await visitor.request(invitePath,formData(mailCode,{email:provision.email,code:"246810"})),invitePath);
+    const acceptance = await visitor.request(invitePath);
+    assertRedirect(await visitor.request(invitePath,formData(acceptance,{displayName:"Verified Invitee"})), "/account");
+    assertRedirect(await visitor.request(invitePath,formData(acceptance,{displayName:"Replay"})), "/account");
+    assert.match((await visitor.request("/account")).body, /Synthetic Platform Studio/);
+    assertPortal(await visitor.request(portal(gym,"admin")),gym,"Gym Admin");
+    assertDenied(await visitor.request(portal(gymA,"admin")),gymA);
+
+    const active = await operator.request("/platform");
+    assert.match((await operator.request("/platform",formData(active,{reason:"client_request"},"Suspend this gym"))).body, /Confirm the access change/);
+    assert.match((await operator.request("/platform",formData(active,{reason:"client_request",confirm:"yes"},"Suspend this gym"))).body, /Gym access suspended/);
+    assertDenied(await visitor.request(portal(gym,"admin")),gym);
+    assertPortal(await tenantAdmin.request(portal(gymA,"admin")),gymA,"Gym Admin");
+    const suspended = await operator.request("/platform");
+    assert.match((await operator.request("/platform",formData(suspended,{reason:"access_restored",confirm:"yes"},"Restore this gym"))).body, /Gym access restored/);
+    assertPortal(await visitor.request(portal(gym,"admin")),gym,"Gym Admin");
+    assertRedirect(await auditor.request("/platform",formData(await auditor.request("/platform"),{code:"123456"})), "/platform");
+    const auditView = await auditor.request("/platform");
+    assert.match(auditView.body, /Platform activity/);
+    assert.match(auditView.body, /Gym suspended/);
+    assert.doesNotMatch(auditView.body, /Open provisioning form|Review suspension/);
+    auth.platform.revoked = true;
+    assert.match((await operator.request("/platform")).body, /Platform workspace access denied/);
+    const before = auth.platform.calls;
+    await operator.request("/platform",requestForm);
+    assert.equal(auth.platform.calls,before);
   });
 
   await t.test("reports tenant activity, reconciles payments, and exports only authorized totals", async () => {

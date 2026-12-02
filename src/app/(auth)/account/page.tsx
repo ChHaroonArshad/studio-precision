@@ -10,6 +10,7 @@ import { SignOutButton } from "@/components/auth/sign-out-button";
 import { WorkspaceList } from "@/components/portal/workspace-list";
 import { resolveActiveGymMemberships } from "@/lib/auth/gym-access";
 import { requireAuthenticatedUser } from "@/lib/auth/require-user";
+import { readPlatformAccess } from "@/lib/platform/access";
 
 export const metadata: Metadata = { title: "Your account", robots: { index: false } };
 
@@ -26,7 +27,7 @@ async function AccountContent() {
     );
   }
 
-  const access = await resolveActiveGymMemberships(account);
+  const [access, platform] = await Promise.all([resolveActiveGymMemberships(account), readPlatformAccess(account)]);
 
   return (
     <div>
@@ -43,6 +44,10 @@ async function AccountContent() {
           </div>
         )}
       </div>
+      {platform.kind === "ready" || platform.kind === "step_up" ? (
+        <Link className="mt-5 inline-flex min-h-10 items-center rounded-md border border-border bg-surface-raised px-4 text-sm font-bold text-sage-deep hover:border-sage-deep focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage-deep"
+          href="/platform" prefetch={false}>Platform workspace</Link>
+      ) : null}
       <form action={signOut} className="mt-7">
         <SignOutButton />
       </form>
