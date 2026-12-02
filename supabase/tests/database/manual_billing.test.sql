@@ -51,6 +51,10 @@ select is(public.recognize_billing_obligation(pg_temp.bid(10),pg_temp.bid(43)),'
 select is(public.billing_workspace(pg_temp.bid(10),'balances','aVeRY')->'obligations'->0->>'outstanding_minor','999','original price defines amount due');
 select is(jsonb_array_length(public.billing_workspace(pg_temp.bid(10),'balances','B-13')->'obligations'),1,'member number filter finds exact matching fixture');
 select is(public.record_manual_payment(pg_temp.bid(10),pg_temp.bid(42),pg_temp.bid(101),0,'cash',null,'',null),'invalid','zero amounts denied');
+select is(public.record_manual_payment(pg_temp.bid(10),pg_temp.bid(42),pg_temp.bid(101),-100,'cash',null,'',null),
+  'invalid','negative amounts denied');
+select is(public.record_manual_payment(pg_temp.bid(10),pg_temp.bid(42),pg_temp.bid(101),9223372036854775807,'cash',null,'',null),
+  'invalid','oversized bigint amounts are rejected before ledger arithmetic');
 select is(public.record_manual_payment(pg_temp.bid(10),pg_temp.bid(42),pg_temp.bid(101),100,'bank_transfer',null,'',null),'invalid','bank transfer requires a reference');
 select is(public.record_manual_payment(pg_temp.bid(10),pg_temp.bid(46),pg_temp.bid(101),100,'cash',null,'',null),'not_found','foreign obligation cannot be paid');
 select is(public.record_manual_payment(pg_temp.bid(10),pg_temp.bid(42),pg_temp.bid(101),333,'cash',null,'Internal till note',null),'recorded','first partial payment');

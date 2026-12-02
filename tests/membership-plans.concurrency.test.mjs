@@ -389,9 +389,9 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
       const staff = "61900000-0000-4000-8000-000000000021";
       const recipient = "61900000-0000-4000-8000-000000000022";
       const request = "61900000-0000-4000-8000-000000000023";
-      const identity = (id, aal) => claim.replaceAll(user,id).replace('"role":"authenticated"',`"role":"authenticated","aal":"${aal}"`);
-      const staffSession = identity(staff,"aal2");
-      const recipientSession = identity(recipient,"aal1");
+      const identity = (id, fields) => claim.replaceAll(user,id).replace('"role":"authenticated"',
+        JSON.stringify({role:"authenticated",...fields}).slice(1,-1));
+      const recipientSession = identity(recipient,{aal:"aal1"});
       await query(`
         insert into auth.users(id,email,email_confirmed_at) values
           ('${staff}','race-staff@example.test',now()),('${recipient}','race-recipient@example.test',now());
@@ -399,6 +399,9 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
         select studio_private.platform_operator_maintenance('${staff}','bootstrap',
           array['overview','provision','gym_status'],'OPS-RACE');
       `);
+      const verifiedAt = Number(await query(`select totp_verified_after from studio_private.platform_operators where user_id='${staff}';`));
+      assert.ok(Number.isSafeInteger(verifiedAt) && verifiedAt > 0);
+      const staffSession = identity(staff,{aal:"aal2",amr:[{method:"totp",timestamp:verifiedAt}]});
       const provision = `select public.platform_provision('${request}','Race studio','race-provision','UTC','USD','race-recipient@example.test','active');`;
       const prepared = await assertRace(provision,provision,undefined,{firstSetup:staffSession,secondSetup:staffSession});
       assert.match(prepared.leader,/^created$/m);

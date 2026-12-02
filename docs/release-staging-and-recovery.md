@@ -1,6 +1,6 @@
 # Reproducible staging and recovery validation
 
-Use the release candidate's exact commit and the [seven-file migration manifest](release-runbook.md). Run the database rehearsal in a disposable PostgreSQL 17.12 environment. Use an independently approved Supabase staging project for managed Auth, Data API and email tests.
+Use the release candidate's exact commit and the [migration manifest](release-runbook.md). Run the database rehearsal in a disposable PostgreSQL 17.12 environment. Use an independently approved Supabase staging project for managed Auth, Data API and email tests.
 
 ## Local PostgreSQL 17.12 rehearsal
 

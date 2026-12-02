@@ -5,14 +5,18 @@ select no_plan();
 create function pg_temp.platform_id(n integer) returns uuid language sql immutable as $$
   select ('35120000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid
 $$;
-create function pg_temp.platform_session(n integer, assurance text default 'aal2', anonymous boolean default false, recovery boolean default false)
+create function pg_temp.platform_session(n integer, assurance text default 'aal2', anonymous boolean default false,
+  recovery boolean default false, verified_at bigint default floor(extract(epoch from clock_timestamp()))::bigint + 3)
 returns uuid language plpgsql as $$
 begin
   perform set_config('request.jwt.claim.sub', pg_temp.platform_id(n)::text, true);
   perform set_config('request.jwt.claims', jsonb_build_object(
     'sub',pg_temp.platform_id(n),'role','authenticated','aal',assurance,'is_anonymous',anonymous,
     'email','invitee@example.test','user_metadata',jsonb_build_object('platform_admin',true,'aal','aal2'),
-    'amr',case when recovery then '[{"method":"recovery"}]'::jsonb else '[]'::jsonb end
+    'iat',floor(extract(epoch from clock_timestamp()))+3,
+    'amr',case when recovery then '[{"method":"recovery"}]'::jsonb
+      when assurance = 'aal2' then jsonb_build_array(jsonb_build_object('method','totp','timestamp',verified_at))
+      else '[]'::jsonb end
   )::text, true);
   return auth.uid();
 end
@@ -68,6 +72,8 @@ select is(pg_temp.platform_session(1,'aal2',true),pg_temp.platform_id(1),'anonym
 select is(public.platform_access()->>'kind','denied','permanent identity policy denies anonymous Auth');
 select is(pg_temp.platform_session(1,'aal2',false,true),pg_temp.platform_id(1),'recovery token has a subject');
 select is(public.platform_access()->>'kind','denied','recovery token cannot perform platform operations');
+select is(pg_temp.platform_session(1,'aal2',false,false,1),pg_temp.platform_id(1),'pre-grant MFA has the operator subject');
+select is(public.platform_access()->>'kind','step_up','MFA completed before bootstrap cannot open the platform');
 select is(pg_temp.platform_session(1),pg_temp.platform_id(1),'verified staff subject');
 select is(public.platform_access()->>'kind','ready','verified operator has platform access');
 select is(public.platform_provision(pg_temp.platform_id(99),'Broken','broken','UTC','ZZZ','invitee@example.test','active'),
@@ -111,6 +117,8 @@ select ok((public.platform_dashboard('',1)->'gyms'->0->'invitation')='null'::jso
 select throws_ok($$select pg_temp.prepare_platform_gym(13,'audit-denied')$$,'42501',null,'audit-only capability cannot provision');
 
 reset role;
+select set_config('studio_test.previous_operator_totp',
+  (select totp_verified_after::text from studio_private.platform_operators where user_id=pg_temp.platform_id(1)),true);
 select lives_ok($$select studio_private.platform_operator_maintenance(pg_temp.platform_id(1),'revoke',null,'OPS-1205')$$,'trusted revocation recorded');
 set local role authenticated;
 select is(pg_temp.platform_session(1),pg_temp.platform_id(1),'same signed role fixture after revocation');
@@ -120,7 +128,14 @@ reset role;
 select lives_ok($$select studio_private.platform_operator_maintenance(pg_temp.platform_id(1),'recover',
   array['overview','provision','gym_status','audit'],'OPS-1206')$$,'trusted operator recovery is audited');
 set local role authenticated;
-select is(pg_temp.platform_session(1),pg_temp.platform_id(1),'authorized recovery actor');
+select is(pg_temp.platform_session(1,'aal2',false,false,current_setting('studio_test.previous_operator_totp')::bigint),
+  pg_temp.platform_id(1),'restored identity still matches the previous MFA session');
+select is(public.platform_access()->>'kind','step_up','fresh token issuance cannot renew MFA from before recovery');
+select throws_ok($$select public.platform_dashboard('',1)$$,'42501',null,'previous MFA cannot read the platform dashboard after recovery');
+select throws_ok($$select pg_temp.prepare_platform_gym(14,'expiring-studio')$$,'42501',null,'previous MFA cannot write after recovery');
+select is(pg_temp.platform_session(1,'aal2',false,false,null),pg_temp.platform_id(1),'missing MFA timestamp has the correct identity');
+select is(public.platform_access()->>'kind','step_up','missing MFA timestamp denies platform permission');
+select is(pg_temp.platform_session(1),pg_temp.platform_id(1),'fresh MFA for the authorized recovery actor');
 select is(pg_temp.prepare_platform_gym(14,'expiring-studio'),'created','second invitation staged for lifecycle checks');
 reset role;
 update studio_private.platform_invitations set expires_at=now()-interval '1 second' where request_id=pg_temp.platform_id(14);

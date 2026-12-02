@@ -1236,6 +1236,8 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assertRedirect(await fresh.request("/update-password"), expiredPath);
     const dashboard = await fresh.request("/");
     assert.equal(dashboard.status, 200);
+    assert.match(dashboard.headers.get("content-security-policy"), /base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'/);
+    assert.equal(dashboard.headers.get("permissions-policy"), "camera=(), microphone=(), geolocation=()");
     assert.ok(dashboard.body.includes("Preview data") && dashboard.body.includes("Good morning,"));
     const signup = await fresh.request("/signup");
     assert.equal(signup.status, 200);
@@ -2053,6 +2055,19 @@ test("Studio Precision authentication and authorization through Next.js and Supa
       + "; error: " + byNumber.body.includes("Members could not be loaded"));
     const punctuation = await admin.request(path + "?" + new URLSearchParams({ q: '"quoted, (qa)* \\' }));
     assert.ok(punctuation.body.includes("DIR-QUOTE") && !punctuation.body.includes("DIR-23"));
+    const row = auth.directoryRows.find(({ member_number }) => member_number === "DIR-QUOTE");
+    const originalName = row.full_name;
+    try {
+      row.full_name = "QA <em>Member label</em>";
+      const rendered = await admin.request(path + "?q=dir-quote");
+      assert.ok(rendered.body.includes("QA &lt;em&gt;Member label&lt;/em&gt;"));
+      assert.ok(!rendered.body.includes("<em>Member label</em>"));
+      const reflected = await admin.request(path + "?" + new URLSearchParams({ q: "<em>Member label</em>" }));
+      assert.ok(reflected.body.includes('value="&lt;em&gt;Member label&lt;/em&gt;"'));
+      assert.ok(!reflected.body.includes("<em>Member label</em>"));
+    } finally {
+      row.full_name = originalName;
+    }
     const nonMatch = await admin.request(path + "?" + new URLSearchParams({ q: 'x"),status.eq.active,(' }));
     assert.ok(nonMatch.body.includes("No matching members"));
     const filtered = await admin.request(path + "?q=Member&status=active");

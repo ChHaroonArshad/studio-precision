@@ -20,7 +20,7 @@ Use this procedure after the named custodian, database approver, and staging or 
    commit;
    ```
 
-5. Verify exactly one intended grant and the corresponding `operator_bootstrapped` audit event. In a clean browser, confirm the operator is denied privileged views at `aal1`, then verify the six-digit authenticator challenge and authorized actions at `aal2`. Check that a tenant-only Admin still has no platform access and that the platform identity has no implicit tenant role.
+5. Verify exactly one intended grant and the corresponding `operator_bootstrapped` audit event. In a clean browser, confirm the operator is denied privileged views at `aal1`, then verify the six-digit authenticator challenge and authorized actions at `aal2`. Complete this challenge after the grant. The operator MFA migration requires a signed TOTP event after the grant cutoff. Check that a tenant-only Admin still has no platform access and that the platform identity has no implicit tenant role.
 
 Stop if identity proof is incomplete, TOTP enrollment is unverified, the capability scope differs, or an older grant exists. Check the grant and audit event after any ambiguous result before attempting another action.
 
@@ -28,7 +28,7 @@ Stop if identity proof is incomplete, TOTP enrollment is unverified, the capabil
 
 1. Suspend platform access first with the same private operation using `'revoke'`, `null::text[]`, and the approved incident ticket. Verify that the signed-in operator’s next request is denied and that an `operator_revoked` event exists.
 2. Have the Auth custodian verify the operator out of band, revoke refresh sessions through the approved Auth workflow, and remove compromised factors. The app’s ordinary sign-out is device-local. For a suspected compromise, prefer a newly verified operator identity with a separately approved grant and keep the old grant revoked.
-3. To recover the same identity, keep the grant revoked until all access tokens issued before the verified session revocation have expired. Allow for issuer clock skew and use the longest applicable expiry setting. Refresh-token revocation alone leaves unexpired access tokens valid. Enroll and verify a replacement factor, then invoke the private operation with `'recover'`, the newly approved capability array, and the incident ticket. Deny the old session and verify a fresh `aal2` session and the `operator_recovered` audit record. [Supabase session expiry and revocation](https://supabase.com/docs/guides/auth/signout)
+3. To recover the same identity, keep the grant revoked until all access tokens issued before the verified session revocation have expired. Allow for issuer clock skew and use the longest applicable expiry setting. Refresh-token revocation alone leaves unexpired access tokens valid. Enroll and verify a replacement factor, then invoke the private operation with `'recover'`, the newly approved capability array, and the incident ticket. Verify a new TOTP challenge after recovery and check the `operator_recovered` audit record. The database rejects the prior TOTP event even if Auth refreshes its access token. [Supabase session expiry and revocation](https://supabase.com/docs/guides/auth/signout)
 
 If any step fails or token expiry cannot be confirmed, keep the original grant revoked and escalate to the designated recovery approver.
 

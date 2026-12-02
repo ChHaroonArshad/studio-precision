@@ -36,5 +36,10 @@
     "supabase": "3.4.0",
     "tailwindcss": "4.3.3",
     "typescript": "^5"
+  },
+  "overrides": {
+    "eslint": {
+      "cross-spawn": "7.1.0"
+    }
   }
 }
