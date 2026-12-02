@@ -12,7 +12,7 @@ import { Reveal } from "@/components/ui/reveal";
 import type { MemberDashboardData } from "@/lib/memberships/member-dashboard";
 import { cn } from "@/lib/utils";
 
-import { dashboardDefinitions, type DashboardRole } from "./config";
+import { dashboardDefinitions, memberWorkspacePanels, type DashboardRole } from "./config";
 import type { DashboardPanelData, DashboardPreview } from "./dashboard-data";
 import { RoleDashboardShell } from "./dashboard-shell";
 
@@ -173,8 +173,8 @@ export function RoleDashboard(props: DashboardProps) {
   const { role, scope, preview, liveMembership, liveAttendance, liveWorkouts } = props;
   const definition = dashboardDefinitions[role];
   const panels = liveMembership ? [
-    ...definition.panels.filter(({ id }) => id !== "membership" && id !== "attendance"),
-    { id: "payments", title: "Payments", icon: CreditCard, empty: "Payment information will appear when billing is connected." },
+    ...memberWorkspacePanels().filter(({ id }) => id !== "membership" && id !== "attendance"),
+    { id: "payments", title: "Payments", icon: CreditCard },
   ] : definition.panels;
   return (
     <RoleDashboardShell preview={Boolean(preview)} role={role} scope={scope}>

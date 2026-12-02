@@ -28,6 +28,7 @@ async function change(client: Awaited<ReturnType<typeof createServerSupabaseClie
       return { status: "success", message: confirmations[data] };
     }
     if (data === "invalid") return { status: "error", message: "Check the supplied settings and try again." };
+    if (data === "rate_limited") return { status: "error", message: "Platform request limit reached. Try again in a minute." };
     if (data === "conflict") return { status: "error", message: "The identifier is in use or the record changed. Reload and check the latest state." };
     return unavailable;
   } catch {
@@ -99,6 +100,7 @@ export async function acceptInvitation(invitation: string, _state: PlatformFormS
   return {
     status: "error",
     message: outcome === "expired" ? "This invitation expired. Ask the platform operator for a new link."
+      : outcome === "rate_limited" ? "Invitation request limit reached. Try again in a minute."
       : "This invitation is unavailable for your account. Check the invited email address and contact the platform operator.",
   };
 }
@@ -115,6 +117,7 @@ export async function verifyInvitationEmail(invitation: string, _state: Platform
     const current = await readVerifiedSession(client);
     if (current.kind !== "missing") return failed;
     const { data, error } = await client.auth.verifyOtp({ email: input.data.email, token: input.data.code, type: "invite" });
+    if (error?.status === 429) return { status: "error", message: "Too many verification attempts. Wait a few minutes and try again." };
     if (error || !data.user?.email_confirmed_at || data.user.is_anonymous || !data.session) return failed;
   } catch {
     return failed;
@@ -133,6 +136,7 @@ export async function verifyPlatformMfa(_state: PlatformFormState, form: FormDat
     const factor = factors.data?.totp[0];
     if (factors.error || !factor) return { status: "error", message: "A verified authenticator is required. Contact the platform account custodian." };
     const verification = await client.auth.mfa.challengeAndVerify({ factorId: factor.id, code: code.data });
+    if (verification.error?.status === 429) return { status: "error", message: "Too many verification attempts. Wait a few minutes and try again." };
     if (verification.error) return { status: "error", message: "The security code could not be verified. Use the current code from your authenticator." };
     const session = await readVerifiedSession(client);
     if (session.kind !== "account" || session.userId !== user.id || session.assurance !== "aal2") return unavailable;

@@ -57,10 +57,14 @@ values
     '2026-05-11T17:00Z','2026-05-11T17:45Z',10,null),
   (pg_temp.rid(76),pg_temp.rid(10),pg_temp.rid(74),pg_temp.rid(2),'Coach','Report class','','Pacific/Kiritimati',
     '2026-05-12T17:00Z','2026-05-12T17:45Z',10,'2026-05-11T15:00Z');
-insert into public.class_bookings(gym_id,session_id,member_id,request_id,booked_at,cancelled_at) values
-  (pg_temp.rid(10),pg_temp.rid(75),pg_temp.rid(11),pg_temp.rid(81),'2026-05-10T04:00Z',null),
-  (pg_temp.rid(10),pg_temp.rid(75),pg_temp.rid(12),pg_temp.rid(82),'2026-05-10T04:00Z','2026-05-11T16:00Z'),
-  (pg_temp.rid(10),pg_temp.rid(76),pg_temp.rid(11),pg_temp.rid(83),'2026-05-10T05:00Z',null);
+insert into public.class_bookings(gym_id,session_id,member_id,request_id,booked_at,cancelled_at,cancellation_reason) values
+  (pg_temp.rid(10),pg_temp.rid(75),pg_temp.rid(11),pg_temp.rid(81),'2026-05-10T04:00Z',null,null),
+  (pg_temp.rid(10),pg_temp.rid(75),pg_temp.rid(12),pg_temp.rid(82),'2026-05-10T04:00Z','2026-05-11T16:00Z','member_archived'),
+  (pg_temp.rid(10),pg_temp.rid(76),pg_temp.rid(11),pg_temp.rid(83),'2026-05-10T05:00Z',null,null);
+
+insert into studio_private.billing_obligations(gym_id,member_id,term_id,recognized_on,recognized_by,source)
+  select gym_id,member_id,id,'2026-01-01',pg_temp.rid(1),'admin_confirmation'
+  from public.membership_assignments where gym_id=pg_temp.rid(10) and starts_on<='2026-05-15';
 
 insert into public.payment_entries(id,gym_id,member_id,obligation_id,request_id,receipt_number,amount_minor,method,reference,memo,
   reversal_of,recorded_by,recorded_on,timezone)

@@ -97,8 +97,8 @@ async function fakeAuth() {
   const trainerAssignments = [];
   const trainerState = { ready: true, reads: 0, writes: 0, failure: false };
   const workouts = { exercises: [], workout_templates: [], workout_template_items: [], workout_assignments: [], workout_set_logs: [], calls: 0, pending: false };
-  const classes = { types: [], sessions: [], bookings: [], calls: 0 };
-  const billing = { entries: [], calls: 0, term:{id:randomUUID(),plan_name:"QA Monthly Term",starts_on:"2026-11-01",
+  const classes = { types: [], sessions: [], bookings: [], calls: 0, requiresOccurrence: false };
+  const billing = { entries: [], calls: 0, recognized: false, term:{id:randomUUID(),plan_name:"QA Monthly Term",starts_on:"2026-11-01",
     ends_before:"2026-12-01",price_minor:"999",currency:"USD",currency_minor_digits:2,full_name:"QA Billing Member",member_number:"B-100"} };
   const reports = { state: "ready", calls: 0 };
   const platform = {
@@ -375,14 +375,16 @@ async function fakeAuth() {
     }
 
     if (uri.pathname === "/rest/v1/rpc/gym_report") {
-      const gym = uri.searchParams.get("p_gym");
+      if (request.method !== "POST") return fail(405,"read_only_report");
+      const gym = body.p_gym;
       if (!managesGym(auth, gym)) return fail(403, "42501");
       reports.calls++;
       if (reports.state === "pending") return fail(404, "PGRST202");
       if (reports.state === "unconfigured") return send(200, {kind: "unconfigured"});
+      if (reports.state === "limited") return send(200, {kind: "limited"});
       const today = calendarDateInZone("Asia/Karachi");
-      const to = uri.searchParams.get("p_to") ?? today;
-      const from = uri.searchParams.get("p_from") ?? new Date(Date.parse(to) - 29 * 86_400_000).toISOString().slice(0, 10);
+      const to = body.p_to ?? today;
+      const from = body.p_from ?? new Date(Date.parse(to) - 29 * 86_400_000).toISOString().slice(0, 10);
       if (to > today || from > to || Date.parse(to) - Date.parse(from) > 365 * 86_400_000) return fail(400, "22023");
       return send(200, {
         kind: "ready", timezone: "Asia/Karachi", from, to, today, grain: 1,
@@ -399,7 +401,7 @@ async function fakeAuth() {
       });
     }
 
-    const billingOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(billing_workspace|payment_receipt|record_manual_payment)$/)?.[1];
+    const billingOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(billing_workspace|payment_receipt|record_manual_payment|recognize_billing_obligation)$/)?.[1];
     if (billingOperation) {
       const input=request.method==="GET"?Object.fromEntries(uri.searchParams):body;
       const gym=input.p_gym;
@@ -415,7 +417,9 @@ async function fakeAuth() {
         const visible=gym===gymA.id&&(admin||owner)&&(!admin||!search||term.full_name.toLowerCase().includes(search)||term.member_number.toLowerCase().includes(search));
         const inRange=date=>(!input.p_from||date>=input.p_from)&&(!input.p_to||date<=input.p_to);
         const entries=visible&&input.p_view==="ledger"?billing.entries.filter(e=>inRange(e.recorded_on)).toReversed():[];
-        const obligations=visible&&input.p_view!=="ledger"&&inRange(term.starts_on)?[{...term,paid_minor:paid.toString(),outstanding_minor:owing.toString()}]:[];
+        if(input.p_view==="unbilled"&&!admin) return fail(403,"42501");
+        const showTerm=input.p_view==="balances"?billing.recognized:input.p_view==="unbilled"&&!billing.recognized;
+        const obligations=visible&&showTerm&&inRange(term.starts_on)?[{...term,paid_minor:paid.toString(),outstanding_minor:owing.toString()}]:[];
         return send(200,{ entries,obligations });
       }
       if(billingOperation==="payment_receipt"){
@@ -426,6 +430,12 @@ async function fakeAuth() {
       billing.calls++;
       if(!admin) return fail(403,"42501");
       if(gym!==gymA.id||input.p_term!==term.id) return send(200,"not_found");
+      if(billingOperation==="recognize_billing_obligation"){
+        if(billing.recognized) return send(200,"already_recognized");
+        billing.recognized=true;
+        return send(200,"recognized");
+      }
+      if(!billing.recognized) return send(200,"recognition_required");
       if(billing.entries.some(e=>e.request===input.p_request)) return send(200,"unchanged");
       const original=input.p_reversal?billing.entries.find(e=>e.id===input.p_reversal&&!e.reversal_of):null;
       const amount=original?.amount_minor??input.p_amount;
@@ -485,6 +495,8 @@ async function fakeAuth() {
           capacity:input.p_capacity,trainer_id:input.p_trainer,active:input.p_active,revision:1});
         return send(200,"saved");
       }
+      if (classOperation === "save_class_session" && classes.requiresOccurrence && !input.p_occurrence)
+        return fail(400,"P1301");
       if (classOperation === "cancel_class_session") {
         if (!current || current.cancelled_at) return send(200,"stale");
         current.cancelled_at=new Date().toISOString();
@@ -1435,7 +1447,7 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     const memberPage = await member.request(portal(gymA, "member"));
     assertPortal(memberPage, gymA, "Member", "Welcome back, Riley");
     assert.match(memberPage.body, /Membership overview/);
-    assert.match(memberPage.body, /Data pending/);
+    assert.doesNotMatch(memberPage.body, /Fitness progress|Recent notifications|Data pending/);
     assert.doesNotMatch(memberPage.body, /Monthly studio and group training plan|Preview data/);
     assertDenied(await member.request(portal(gymA, "trainer")), gymA);
     assertDenied(await member.request(portal(gymB, "member")), gymB);
@@ -1655,7 +1667,12 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     const [type]=auth.classes.types;
     const schedule=await admin.request(adminPath);
     const start=new Date(Date.now()+86_400_000).toISOString().slice(0,16);
-    assert.match((await admin.request(adminPath,formData(schedule,{type:type.id+":1",start,weeks:"1"}))).body,/Schedule changes saved/);
+    auth.classes.requiresOccurrence=true;
+    const sessionInput={type:type.id+":1",start,weeks:"1",occurrence:""};
+    assert.match((await admin.request(adminPath,formData(schedule,sessionInput))).body,/Choose the earlier or later occurrence/);
+    assert.equal(auth.classes.sessions.length,0);
+    assert.match((await admin.request(adminPath,formData(schedule,{...sessionInput,occurrence:"later"}))).body,/Schedule changes saved/);
+    auth.classes.requiresOccurrence=false;
     const [session]=auth.classes.sessions;
     assert.equal(session.timezone,"Asia/Karachi");
     const browse=await member.request(memberPath);
@@ -1692,6 +1709,17 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assertDenied(await member.request(adminPath),gymA);
     assertDenied(await admin.request(portal(gymB,"admin")+"/billing"),gymB);
     assert.doesNotMatch((await trainer.request(portal(gymA,"trainer")+"/billing")).body,/QA Monthly Term/);
+    const beforeRecognition=await admin.request(adminPath);
+    assert.match(beforeRecognition.body,/No membership balances/);
+    assert.doesNotMatch((await member.request(memberPath)).body,/QA Monthly Term/);
+    const unbilledPath=adminPath+"?view=unbilled";
+    const review=await admin.request(unbilledPath);
+    assert.match(review.body,/Saved term price/);
+    const recognize=formData(review,{confirm:"yes"},"Confirm obligation");
+    assert.doesNotMatch((await member.request(memberPath+"?view=unbilled")).body,/Confirm obligation|QA Monthly Term/);
+    await admin.request(unbilledPath,recognize);
+    assert.equal(auth.billing.recognized,true);
+    assert.equal(auth.billing.entries.length,0);
     const original=await admin.request(adminPath);
     assert.match(original.body,/Outstanding/);
     const data={amount:"3.33",method:"cash",reference:"",memo:"QA private cash drawer memo"};
@@ -1850,6 +1878,11 @@ test("Studio Precision authentication and authorization through Next.js and Supa
       assert.doesNotMatch(csv.body, /Private reconciliation reference|QA Billing Member|B-100/);
       auth.reports.state = "pending";
       assert.match((await admin.request(path)).body, /Reporting is awaiting database activation/);
+      auth.reports.state = "limited";
+      const limited = await admin.request(exportPath);
+      assert.equal(limited.status, 429);
+      assert.equal(limited.headers.get("retry-after"), "60");
+      assert.match((await admin.request(path)).body, /Report request limit reached/);
       auth.reports.state = "unconfigured";
       assert.match((await admin.request(path)).body, /Configure the gym timezone/);
     } finally {

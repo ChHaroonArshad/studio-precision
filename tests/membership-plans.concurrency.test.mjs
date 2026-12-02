@@ -79,7 +79,35 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
       grant select on auth.mfa_factors to phase5b_migrator;
     `);
     const files = (await readdir(migrations)).filter((name) => /^\d{14}_.+\.sql$/.test(name)).sort();
+    const legacy = n => "62b00000-0000-4000-8000-" + String(n).padStart(12,"0");
     for (const file of files) {
+      if (file === "20261202000500_class_lifecycle_and_dst.sql") {
+        await query(`
+          insert into auth.users(id,email) values
+            ('${legacy(1)}','legacy-admin@example.test'),('${legacy(2)}','legacy-coach@example.test'),('${legacy(3)}','legacy-member@example.test');
+          insert into public.gyms(id,name,slug,status) values ('${legacy(10)}','Legacy QA','legacy-policy-test','active');
+          insert into public.gym_members(gym_id,user_id,role,status) values
+            ('${legacy(10)}','${legacy(1)}','gym_admin','active'),('${legacy(10)}','${legacy(2)}','trainer','active'),
+            ('${legacy(10)}','${legacy(3)}','member','revoked');
+          insert into public.gym_settings(gym_id,timezone,currency,opening_hours) values ('${legacy(10)}','UTC','USD','${closed}');
+          insert into public.members(id,gym_id,user_id,member_number,full_name) values
+            ('${legacy(13)}','${legacy(10)}','${legacy(3)}','L-13','Legacy fixture');
+          insert into public.membership_plans(id,gym_id,name,duration_months,price_minor,currency,currency_minor_digits) values
+            ('${legacy(21)}','${legacy(10)}','Monthly',1,900,'USD',2);
+          insert into public.membership_assignments(id,gym_id,member_id,plan_id,previous_id,starts_on,plan_name,duration_months,price_minor,currency,currency_minor_digits)
+            select id,'${legacy(10)}','${legacy(13)}','${legacy(21)}',previous_id,starts_on,'Monthly',1,900,'USD',2 from
+            (values ('${legacy(22)}'::uuid,null::uuid,date '2025-01-01'),
+              ('${legacy(23)}'::uuid,'${legacy(22)}'::uuid,date '2025-03-01')) f(id,previous_id,starts_on);
+          insert into public.payment_entries(gym_id,member_id,obligation_id,request_id,receipt_number,amount_minor,method,memo,recorded_by,recorded_on,timezone)
+            values('${legacy(10)}','${legacy(13)}','${legacy(22)}','${legacy(24)}',1,100,'cash','', '${legacy(1)}',date '2025-01-02','UTC');
+          insert into public.class_types(id,gym_id,trainer_id,title,description,duration_minutes,capacity) values
+            ('${legacy(30)}','${legacy(10)}','${legacy(2)}','Legacy class','',30,1);
+          insert into public.class_sessions(id,gym_id,type_id,trainer_id,instructor,title,description,timezone,starts_at,ends_at,capacity)
+            values ('${legacy(31)}','${legacy(10)}','${legacy(30)}','${legacy(2)}','Coach','Legacy class','','UTC',now()+interval '1 day',now()+interval '1 day 30 minutes',1);
+          insert into public.class_bookings(gym_id,session_id,member_id,request_id)
+            values ('${legacy(10)}','${legacy(31)}','${legacy(13)}','${legacy(32)}');
+        `);
+      }
       const migration = await readFile(new URL(file, migrations), "utf8");
       await query("set session authorization phase5b_migrator;\n" + migration);
       if (file === "20261129000200_membership_plans.sql") {
@@ -88,6 +116,11 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
         );`), "t", "Catalogue access stays closed until the currency lock is installed.");
       }
     }
+    assert.equal(await query(`select cancellation_reason from public.class_bookings where session_id='${legacy(31)}';`),"membership_revoked");
+    assert.equal(await query(`select o.term_id,o.recognized_on,o.source,count(e.id),sum(e.amount_minor)
+      from studio_private.billing_obligations o join public.payment_entries e on (e.gym_id,e.member_id,e.obligation_id)=(o.gym_id,o.member_id,o.term_id)
+      where o.gym_id='${legacy(10)}' group by o.term_id,o.recognized_on,o.source;`),`${legacy(22)}|2025-01-02|existing_ledger|1|100`);
+    assert.equal(await query(`select count(*) from studio_private.billing_obligations where gym_id='${legacy(10)}';`),"1");
     assert.match(await query("show server_version;"), /^\d+/);
     await query(`
       insert into auth.users values ('${user}', 'concurrency@example.test');
@@ -319,6 +352,19 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
       assert.match(result.leader,/^booked$/m);
       assert.equal(result.follower,"full");
       assert.equal(await query(`select count(*) from public.class_bookings where session_id='${session}' and cancelled_at is null;`),"1");
+
+      const next = "61970000-0000-4000-8000-000000000002";
+      await query(`insert into public.class_sessions(id,gym_id,type_id,trainer_id,instructor,title,description,timezone,starts_at,ends_at,capacity)
+        select '${next}',gym_id,type_id,trainer_id,instructor,title,description,timezone,starts_at+interval '2 hours',ends_at+interval '2 hours',capacity
+        from public.class_sessions where id='${session}';`);
+      const bookNext = `select public.change_class_booking('${gym}','${next}',1,'61990000-0000-4000-8000-000000000003',null);`;
+      const revoke = `update public.gym_members set status='revoked' where gym_id='${gym}' and user_id='${people[0]}';`;
+      const released = await assertRace(bookNext,revoke,undefined,{firstSetup:identity(people[0]),secondSetup:""});
+      assert.match(released.leader,/^booked$/m);
+      assert.equal(await query(`select cancellation_reason from public.class_bookings where session_id='${next}';`),"membership_revoked");
+      assert.equal(await query(`begin; ${identity(people[1])} ${bookNext} commit;`),"booked");
+      await query(`update public.gym_members set status='active' where gym_id='${gym}' and user_id='${people[0]}';`);
+      assert.equal(await query(`select count(*) filter(where cancelled_at is null),count(*) from public.class_bookings where session_id='${next}';`),"1|2");
     });
 
     await t.test("racing offline payments cannot exceed the membership price", async () => {
@@ -326,6 +372,11 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
       const member="61920000-0000-4000-8000-000000000007";
       const term=await query(`select id from public.membership_assignments where gym_id='${gym}' and member_id='${member}';`);
       assert.match(term,/^[0-9a-f-]{36}$/);
+      const recognize = `select public.recognize_billing_obligation('${gym}','${term}');`;
+      const confirmed = await assertRace(recognize,recognize);
+      assert.match(confirmed.leader,/^recognized$/m);
+      assert.equal(confirmed.follower,"already_recognized");
+      assert.equal(await query(`select count(*) from public.payment_entries where gym_id='${gym}' and obligation_id='${term}';`),"0");
       const payment=n=>`select public.record_manual_payment('${gym}','${term}','619a0000-0000-4000-8000-00000000000${n}',70,'cash',null,'',null);`;
       const result=await assertRace(payment(1),payment(2));
       assert.match(result.leader,/^recorded$/m);
@@ -362,6 +413,30 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
         on m.gym_id=g.id where g.slug='race-provision' and m.user_id='${recipient}' and m.role='gym_admin' group by g.status;`),"active|1");
       const revoke = `select studio_private.platform_operator_maintenance('${staff}','revoke',null,'OPS-REVOKE');`;
       await assertRace(revoke,provision,/42501:/,{firstSetup:"",secondSetup:staffSession});
+    });
+
+    await t.test("restores a synthetic archive into a separate local database", async () => {
+      const archive = join(root,"studio-rehearsal.dump");
+      const restored = "studio_restore_check";
+      const local = ["-w","-h","127.0.0.1","-p",String(port),"-U","studio_test"];
+      await run("pg_dump",[...local,"-Fc","--file",archive,"--dbname","postgres"]);
+      await run("createdb",[...local,"--template","template0",restored]);
+      await run("pg_restore",[...local,"--exit-on-error","--single-transaction","--dbname",restored,archive]);
+      const restoredQuery = async sql => (await run("psql",[...local,"-X","-qAt","-v","ON_ERROR_STOP=1","-d",restored,"-c",sql])).stdout.trim();
+      const snapshot = `select (select count(*) from public.gyms),(select count(*) from public.membership_assignments),
+        (select count(*) from public.class_bookings where cancellation_reason='membership_revoked'),
+        (select count(*) from studio_private.billing_obligations),(select sum(amount_minor) from public.payment_entries),
+        (select count(*) from studio_private.platform_audit),
+        (select count(*) from pg_class where relrowsecurity); `;
+      assert.equal(await restoredQuery(snapshot),await query(snapshot));
+      assert.equal(await restoredQuery(`select
+        (select rolname from pg_roles where oid=(select proowner from pg_proc where oid='studio_private.gym_report(uuid,date,date)'::regprocedure)),
+        has_table_privilege('authenticated','studio_private.billing_obligations','SELECT'),
+        has_function_privilege('authenticated','studio_private.gym_report_aggregate(uuid,date,date)','EXECUTE');`),
+      "studio_report_reader|f|f");
+      const start = performance.now();
+      assert.equal(await restoredQuery(`begin; ${claim} select public.gym_report('${planFirstGym}')->>'kind'; rollback;`),"ready");
+      console.log(`Restored report round trip including psql startup took ${Math.round(performance.now()-start)} ms on synthetic fixtures.`);
     });
   } finally {
     if (started) await run("pg_ctl", [...ctl, "-m", "fast", "stop"]);

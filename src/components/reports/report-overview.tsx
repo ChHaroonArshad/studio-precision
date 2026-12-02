@@ -91,7 +91,7 @@ export function ReportOverview({report}:{report:GymReport}) {
         <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
           <Metric label="Sessions scheduled" value={number(classes.sessions)} /><Metric label="Sessions completed" value={number(classes.completed)} />
           <Metric label="Sessions cancelled" value={number(classes.class_cancelled)} /><Metric label="Bookings recorded" value={number(classes.bookings)} />
-          <Metric label="Member cancellations" value={number(classes.member_cancelled)} /><Metric label="Seats affected by class cancellations" value={number(classes.class_cancelled_seats)} />
+          <Metric label="Booking cancellations" value={number(classes.member_cancelled)} /><Metric label="Seats affected by class cancellations" value={number(classes.class_cancelled_seats)} />
           <Metric label="Capacity utilization" value={utilization} note={`${number(classes.occupied)} held seats of ${number(classes.capacity)}`} />
         </dl>
       </Panel>

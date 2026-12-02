@@ -19,7 +19,8 @@ import { readBillingBoard,readReceipt } from "@/lib/billing/read";
 import { formatPlanPrice } from "@/lib/membership-plans/catalogue";
 import { formatMembershipDate,isCalendarDate } from "@/lib/memberships/dates";
 
-import { BillingField,BillingForm,billingInput } from "./billing-form";
+import { billingInput } from "@/lib/billing/model";
+import { BillingField,BillingForm } from "./billing-form";
 
 type Context={membership:GymMembership;supabase:AuthenticatedUser["supabase"]};
 export type BillingQuery=Record<string,string|string[]|undefined>;
@@ -93,10 +94,33 @@ function EntryList({entries,gymId,role}:{entries:LedgerEntry[];gymId:string;role
   </Card>;
 }
 
+function UnbilledTerm({term,gymId}:{term:Obligation;gymId:string}) {
+  return <Card className="min-w-0 space-y-3 rounded-2xl p-4 sm:p-5">
+    <div className="flex flex-wrap items-start justify-between gap-2">
+      <div className="min-w-0">
+        <p className="text-xs font-bold text-muted-foreground [overflow-wrap:anywhere]">{term.full_name} · {term.member_number}</p>
+        <h3 className="text-lg font-extrabold [overflow-wrap:anywhere]">{term.plan_name}</h3>
+      </div>
+      <Badge className="rounded-full" variant="neutral">Unbilled</Badge>
+    </div>
+    <p className="text-sm text-muted-foreground">{date(term.starts_on)} to {date(term.ends_before)} (exclusive)</p>
+    <p className="text-sm font-bold tabular-nums">Saved term price {amount(term.price_minor,term)}</p>
+    <details className="rounded-xl border border-border px-3 py-2.5">
+      <summary className="cursor-pointer rounded-sm text-sm font-bold text-sage-deep focus-visible:outline-2 focus-visible:outline-offset-2">Confirm billing obligation</summary>
+      <p className="my-3 text-sm text-muted-foreground">Confirm this only when the gym has agreed to bill the saved price for this term. It creates a balance due without recording payment.</p>
+      <BillingForm label="Confirm obligation" action={billingAction.bind(null,gymId,{kind:"recognize",term:term.id})}>
+        <label className="flex items-start gap-2 text-sm font-semibold">
+          <input name="confirm" value="yes" type="checkbox" required className="mt-0.5 size-4 shrink-0 accent-sage-deep" />This term should be billed
+        </label>
+      </BillingForm>
+    </details>
+  </Card>;
+}
+
 export async function BillingWorkspace({membership,supabase,query}:Context&{query:BillingQuery}) {
   const {gymId,gymName,role}=membership;
   const admin=role==="gym_admin";
-  const view:BillingView=query.view==="ledger"?"ledger":"balances";
+  const view:BillingView=query.view==="ledger"?"ledger":admin&&query.view==="unbilled"?"unbilled":"balances";
   const page=toPage(query.page);
   const from=asDate(query.from);
   const to=asDate(query.to);
@@ -104,35 +128,38 @@ export async function BillingWorkspace({membership,supabase,query}:Context&{quer
   const search=admin&&typeof query.q==="string"?query.q.trim().slice(0,120):"";
   const result=invalid?null:await readBillingBoard(supabase,gymId,view,search,from,to,page);
   const base=billingHref(gymId,role);
-  const url=(current:BillingView,position?:number)=>billingHref(gymId,role,{view:current==="ledger"?current:undefined,q:search,from:from??undefined,to:to??undefined,page:position});
+  const url=(current:BillingView,position?:number)=>billingHref(gymId,role,{view:current==="balances"?undefined:current,q:search,from:from??undefined,to:to??undefined,page:position});
+  const tabs:BillingView[]=admin?["balances","unbilled","ledger"]:["balances","ledger"];
   return <PortalShell backHref={gymPortalHref(gymId,role)} backLabel="Back to workspace" operational>
     <OperationHeader gym={gymName} title={admin?"Payments & balances":"My billing"} emblem={<CreditCard />}
       detail={admin?"Record confirmed offline payments and review outstanding membership balances.":"Review your membership balances and open payment receipts."} />
     <div className="mt-5 space-y-5">
       <nav aria-label="Billing views" className="flex flex-wrap gap-2">
-        {(["balances","ledger"] as const).map(tab=><Button key={tab} asChild variant={view===tab?"primary":"secondary"}><Link prefetch={false}
-          href={url(tab)} aria-current={view===tab?"page":undefined}>{tab==="balances"?"Membership balances":"Payment history"}</Link></Button>)}
+        {tabs.map(tab=><Button key={tab} asChild variant={view===tab?"primary":"secondary"}><Link prefetch={false}
+          href={url(tab)} aria-current={view===tab?"page":undefined}>{tab==="balances"?"Membership balances":tab==="unbilled"?"Unbilled terms":"Payment history"}</Link></Button>)}
       </nav>
       <Card className="rounded-2xl p-4 sm:p-5">
         <form className="flex min-w-0 flex-wrap items-end gap-3" action={base} method="get" aria-label="Filter billing">
-          {view==="ledger"?<input type="hidden" name="view" value="ledger" />:null}
+          {view!=="balances"?<input type="hidden" name="view" value={view} />:null}
           {admin?<div className="min-w-0 basis-full sm:min-w-44 sm:flex-1"><BillingField label="Find a member"><input name="q" type="search" className={billingInput}
             key={search} defaultValue={search} placeholder="Name or member number" maxLength={120} /></BillingField></div>:null}
           <BillingField label={view==="ledger"?"Recorded from":"Term start from"}><input name="from" type="date" className={billingInput} defaultValue={from??""} /></BillingField>
           <BillingField label={view==="ledger"?"Recorded to":"Term start to"}><input name="to" type="date" className={billingInput} defaultValue={to??""} /></BillingField>
           <Button type="submit" variant="secondary">Apply filters</Button>
-          {search||from||to?<Button asChild variant="ghost"><Link prefetch={false} href={billingHref(gymId,role,{view:view==="ledger"?view:undefined})}>Clear</Link></Button>:null}
+          {search||from||to?<Button asChild variant="ghost"><Link prefetch={false} href={billingHref(gymId,role,{view:view==="balances"?undefined:view})}>Clear</Link></Button>:null}
         </form>
       </Card>
       {!result?<p role="alert" className="rounded-lg border border-border p-3 text-sm text-danger">Choose an end date on or after the start date.</p>:
         result.kind!=="ready"?<Failure kind={result.kind} />:<>
-          <PanelHeading title={view==="ledger"?"Payment entries":"Membership balances"} icon={<CircleDollarSign aria-hidden="true" />} />
+          <PanelHeading title={view==="ledger"?"Payment entries":view==="unbilled"?"Unbilled terms":"Membership balances"} icon={<CircleDollarSign aria-hidden="true" />} />
           {view==="ledger"?result.data.entries.length?<EntryList entries={result.data.entries.slice(0,billingPageSize)} gymId={gymId} role={role} />:
             <Notice title="No payment entries" detail="Receipts and reversals will appear here when they match the selected filters." />:
             result.data.obligations.length?<ul className="grid gap-4 lg:grid-cols-2">{result.data.obligations.slice(0,billingPageSize).map((term,index)=><li key={term.id} className="min-w-0">
               {/* // MOTION: Use the shared reduced-motion-aware reveal to bring the first balance cards into view in order. */}
-              <OperationReveal delay={Math.min(index,4)*0.04} className="h-full"><BalanceCard term={term} gymId={gymId} admin={admin} /></OperationReveal>
-            </li>)}</ul>:<Notice title="No membership balances" detail="Balances appear when membership terms match the selected filters." />}
+              <OperationReveal delay={Math.min(index,4)*0.04} className="h-full">{view==="unbilled"?<UnbilledTerm term={term} gymId={gymId} />:
+                <BalanceCard term={term} gymId={gymId} admin={admin} />}</OperationReveal>
+            </li>)}</ul>:<Notice title={view==="unbilled"?"No unbilled terms":"No membership balances"}
+              detail={view==="unbilled"?"Unbilled membership terms appear here for Gym Admin review.":"Only confirmed obligations appear in membership balances."} />}
           {page>1||result.data.entries.length>billingPageSize||result.data.obligations.length>billingPageSize?<nav aria-label="Billing pages" className="flex flex-wrap items-center gap-3">
             {page>1?<Button variant="secondary" asChild><Link prefetch={false} href={url(view,page-1)}>Previous</Link></Button>:null}
             <span className="text-sm font-semibold">Page {page}</span>

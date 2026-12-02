@@ -21,8 +21,9 @@ export const paymentFields=z.strictObject({amount:text.trim().min(1).max(24),met
 export const reversalFields=z.strictObject({memo:text.trim().min(1).max(500)});
 export type LedgerEntry=z.infer<typeof ledgerEntry>;
 export type Obligation=z.infer<typeof obligation>;
-export type BillingView="balances"|"ledger";
+export type BillingView="balances"|"ledger"|"unbilled";
 export const billingPageSize=12;
+export const billingInput="min-h-11 w-full min-w-0 rounded-lg border border-border-strong bg-surface-raised px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage-deep sm:text-sm";
 
 export function billingHref(gymId:string,role:GymRole,query:Record<string,string|number|undefined>={}) {
   const params=new URLSearchParams();

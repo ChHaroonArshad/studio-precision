@@ -5,8 +5,6 @@ import { useActionState,useEffect,useRef,type ReactNode } from "react";
 import type { BillingFormState } from "@/app/(portal)/gyms/[gymId]/[portal]/billing/actions";
 import { OperationNotice,OperationSubmit } from "@/components/operations/form-feedback";
 
-export const billingInput="min-h-11 w-full min-w-0 rounded-lg border border-border-strong bg-surface-raised px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage-deep sm:text-sm";
-
 export function BillingField({label,children}:{label:string;children:ReactNode}) {
   return <label className="grid min-w-0 gap-1.5 text-sm font-bold">{label}{children}</label>;
 }

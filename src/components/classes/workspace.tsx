@@ -14,11 +14,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { gymPortalHref,type GymRole } from "@/config/portals";
 import type { GymMembership } from "@/lib/auth/gym-access";
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
-import { classesHref,classPageSize,sessionDate,sessionTime,type ClassSession,type ClassType,type ClassView } from "@/lib/classes/model";
+import { cancellationLabels,classInput,classesHref,classPageSize,sessionDate,sessionTime,type ClassSession,type ClassType,type ClassView } from "@/lib/classes/model";
 import { readClassBoard,readClassRoster } from "@/lib/classes/read";
 import { readAssignableTrainers,type TrainerRosterRow } from "@/lib/trainers/read";
 
-import { ClassField,ClassForm,classInput } from "./class-form";
+import { ClassField,ClassForm,ScheduleFields } from "./class-form";
 
 type Context={membership:GymMembership;supabase:AuthenticatedUser["supabase"]};
 export type ClassQuery=Record<string,string|string[]|undefined>;
@@ -67,15 +67,8 @@ function ScheduleForm({gymId,types,timezone,session}:{gymId:string;types:ClassTy
     <PanelHeading title={session?"Edit session":"Schedule class"} icon={<CalendarDays aria-hidden="true" />} />
     {timezone&&active.length?<ClassForm action={classAction.bind(null,gymId,"gym_admin",{kind:"session",id:session?.id??null,revision:session?.revision??null})}
       label={session?"Save session":"Publish schedule"}>
-      <ClassField label="Class type"><select name="type" className={classInput} defaultValue={selected?selected.id+":"+selected.revision:""} required>
-        <option value="" disabled>Choose an active class type</option>
-        {active.map(type=><option key={type.id} value={type.id+":"+type.revision}>{type.title}</option>)}
-      </select></ClassField>
-      <ClassField label={"Local start · "+timezone}><input name="start" className={classInput} type="datetime-local" required defaultValue={session?.timezone===timezone?session.local_start:undefined} /></ClassField>
-      {session?<input type="hidden" name="weeks" value="1" />:<ClassField label="Repeat weekly">
-        <select name="weeks" className={classInput} defaultValue="1"><option value="1">One session</option>
-          {[2,3,4,5,6,7,8].map(weeks=><option key={weeks} value={weeks}>{weeks} weekly sessions</option>)}</select>
-      </ClassField>}
+      <ScheduleFields types={active} timezone={timezone} selected={selected?selected.id+":"+selected.revision:""}
+        localStart={session?.timezone===timezone?session.local_start:undefined} edit={Boolean(session)} />
       <p className="text-xs leading-relaxed text-muted-foreground">All sessions must fit inside gym hours. The selected class type supplies the instructor, duration, and capacity.</p>
     </ClassForm>:<p className="text-sm text-muted-foreground">{timezone?"Create an active class type first.":"Configure the gym timezone and opening hours first."}</p>}
   </Card>;
@@ -97,7 +90,9 @@ function ClassCard({session,gymId,role,linked,base}:{session:ClassSession;gymId:
         <Badge className="rounded-full" variant={session.status==="Cancelled"?"gold":"sage"}>{session.status}</Badge>
         {scheduled&&!session.instructor_available?<Badge className="rounded-full" variant="gold">Instructor unavailable</Badge>:null}
         {booked&&session.status!=="Cancelled"?<Badge className="rounded-full" variant="gold">Your booking</Badge>:null}
-        {session.own_booking?.cancelled?<Badge className="rounded-full" variant="neutral">Booking cancelled</Badge>:null}
+        {session.own_booking?.cancelled?<Badge className="rounded-full" variant="neutral">
+          {session.own_booking.reason?cancellationLabels[session.own_booking.reason]:"Booking cancelled"}
+        </Badge>:null}
       </div>
       <p className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-foreground">
         <Clock3 aria-hidden="true" className="size-4" />{sessionTime(session.starts_at,session.timezone)}–{sessionTime(session.ends_at,session.timezone)}

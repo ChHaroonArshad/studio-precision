@@ -18,8 +18,13 @@ export const classTypeInput = z.strictObject({
 });
 export const classSessionInput = z.strictObject({
   type: text.transform(value => value.split(":")).pipe(z.tuple([uuid,integerInput(1,2_147_483_647)])),
-  start: localClassTime, weeks: integerInput(1,8),
+  start: localClassTime, weeks: integerInput(1,8), occurrence: z.enum(["","earlier","later"]).optional(),
 });
+const cancellationReason=z.enum(["member_request","member_archived","membership_revoked","member_unlinked"]);
+export const cancellationLabels:Record<z.infer<typeof cancellationReason>,string>={
+  member_request:"Cancelled by member", member_archived:"Member archived",
+  membership_revoked:"Membership access removed", member_unlinked:"Member account unlinked",
+};
 export const classType = z.object({
   id:uuid,title:text,description:text,duration_minutes:positive,capacity:positive,trainer_id:uuid,active:z.boolean(),revision:positive,
 });
@@ -27,18 +32,21 @@ export const classSession = z.object({
   id:uuid,type_id:uuid,title:text,description:text,instructor:text,timezone:text,starts_at:instant,ends_at:instant,capacity:positive,
   revision:positive,cancelled_at:instant.nullable(),status:z.enum(["Cancelled","In progress","Completed","Scheduled"]),
   instructor_available:z.boolean(),editable:z.boolean(),local_start:localClassTime,booked:count,
-  own_booking:z.object({id:uuid,cancelled:z.boolean()}).nullable(),eligible:z.boolean(),
+  own_booking:z.object({id:uuid,cancelled:z.boolean(),reason:cancellationReason.nullish()}).nullable(),eligible:z.boolean(),
 });
 export const classBoard=z.object({timezone:text.nullable(),linked:z.boolean(),types:z.array(classType),sessions:z.array(classSession)});
 export const classRoster=z.object({
   title:text,instructor:text,starts_at:instant,timezone:text,cancelled:z.boolean(),bookings:z.array(z.object({
-    id:uuid,name:text,number:text,booked_at:instant,status:z.enum(["Cancelled by member","Class cancelled","Booked"]),
+    id:uuid,name:text,number:text,booked_at:instant,status:z.enum([
+      "Cancelled by member","Member archived","Membership access removed","Member account unlinked","Class cancelled","Booked",
+    ]),
   })),
 });
 export type ClassType=z.infer<typeof classType>;
 export type ClassSession=z.infer<typeof classSession>;
 export type ClassView="upcoming"|"history"|"mine";
 export const classPageSize=12;
+export const classInput="min-h-11 w-full min-w-0 rounded-lg border border-border-strong bg-surface-raised px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage-deep sm:text-sm";
 
 export function classesHref(gymId:string,role:GymRole,query:Record<string,string|number|undefined>={}) {
   const params=new URLSearchParams();

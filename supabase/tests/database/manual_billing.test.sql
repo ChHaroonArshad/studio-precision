@@ -41,6 +41,13 @@ select ok((select relrowsecurity from pg_class where oid='public.payment_entries
   and not pg_has_role('authenticated','studio_payment_operator','MEMBER'),'ledger is append-only and scoped to RPC callers');
 set local role authenticated;
 select is(pg_temp.bill_actor(1),pg_temp.bid(1),'Admin identity verified');
+select is(jsonb_array_length(public.billing_workspace(pg_temp.bid(10),'balances','')->'obligations'),0,'legacy terms do not create balances');
+select is(jsonb_array_length(public.billing_workspace(pg_temp.bid(10),'unbilled','')->'obligations'),2,'only own legacy terms are available for review');
+select is(public.record_manual_payment(pg_temp.bid(10),pg_temp.bid(42),pg_temp.bid(101),100,'cash',null,'',null),'recognition_required','cannot record a payment before recognition');
+select is(public.recognize_billing_obligation(pg_temp.bid(10),pg_temp.bid(46)),'not_found','cross-gym terms cannot be recognized');
+select is(public.recognize_billing_obligation(pg_temp.bid(10),pg_temp.bid(42)),'recognized','explicit admin confirmation recognizes the saved term');
+select is(public.recognize_billing_obligation(pg_temp.bid(10),pg_temp.bid(42)),'already_recognized','confirmation is idempotent');
+select is(public.recognize_billing_obligation(pg_temp.bid(10),pg_temp.bid(43)),'recognized','separate term can be confirmed');
 select is(public.billing_workspace(pg_temp.bid(10),'balances','aVeRY')->'obligations'->0->>'outstanding_minor','999','original price defines amount due');
 select is(jsonb_array_length(public.billing_workspace(pg_temp.bid(10),'balances','B-13')->'obligations'),1,'member number filter finds exact matching fixture');
 select is(public.record_manual_payment(pg_temp.bid(10),pg_temp.bid(42),pg_temp.bid(101),0,'cash',null,'',null),'invalid','zero amounts denied');

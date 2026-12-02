@@ -66,9 +66,9 @@ export async function classAction(gymId:string,role:string,requested:Command,_st
   } else if(op.kind==="session"){
     const data=classSessionInput.safeParse(values);
     if(!data.success) return bad;
-    const {type,start,weeks}=data.data;
+    const {type,start,weeks,occurrence}=data.data;
     rpc="save_class_session";
-    args={...args,p_id:op.id,p_revision:op.revision,p_type:type[0],p_type_revision:type[1],p_local_start:start,p_weeks:weeks};
+    args={...args,p_id:op.id,p_revision:op.revision,p_type:type[0],p_type_revision:type[1],p_local_start:start,p_weeks:weeks,p_occurrence:occurrence||null};
   } else {
     if(entries.length) return bad;
     if(op.kind==="cancel_session"){
@@ -85,6 +85,7 @@ export async function classAction(gymId:string,role:string,requested:Command,_st
     if(error?.code==="23P01") return fail("This instructor already has a class that overlaps the selected time.");
     if(error?.code==="22008") return fail("Each class must fit inside the gym’s opening hours.");
     if(error?.code==="22007") return messages.invalid_time;
+    if(error?.code==="P1301") return fail("This local time repeats when the clocks change. Choose the earlier or later occurrence and try again.");
     if(error?.code==="23505") return fail("That class type name is already in use.");
     if(error?.code==="PGRST202"||error?.code==="42883") return fail("Class scheduling is awaiting database activation.");
     if(error||typeof data!=="string"||!Object.hasOwn(messages,data)) return fail("The change could not be confirmed. Reload before trying again.");
