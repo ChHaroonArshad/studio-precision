@@ -72,7 +72,8 @@ function seed(auth) {
   const workout = { id: randomUUID(), gym_id: gymA.id, member_id: firstMember.id, scheduled_on: today, timezone,
     title: template.name, notes: template.notes, prescription: [{ ...exercise, ...item }], ended_at: null, completed_at: null };
   const completed = { ...workout, id: randomUUID(), title: "First strength session", scheduled_on: dateOffset(today, -2), completed_at: now };
-  auth.workouts.workout_assignments.push(workout, completed);
+  const upcoming = { ...workout, id: randomUUID(), title: "Next strength session", scheduled_on: dateOffset(today, 4) };
+  auth.workouts.workout_assignments.push(workout, completed, upcoming);
   for (const set_number of [1, 2]) {
     auth.workouts.workout_set_logs.push({ gym_id: gymA.id, workout_id: completed.id, position: 1, set_number, performed: 8, weight_kg: "15" });
   }
