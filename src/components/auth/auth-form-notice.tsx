@@ -1,13 +1,14 @@
 "use client";
 
 import { Info } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 
 import { studioEase, studioMotion } from "@/lib/motion";
+import { useStudioReducedMotion } from "@/lib/use-studio-reduced-motion";
 import { cn } from "@/lib/utils";
 
 export function AuthFormNotice({ className, error, message }: { className?: string; error?: boolean; message?: string }) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useStudioReducedMotion();
 
   return (
     <AnimatePresence initial={false}>

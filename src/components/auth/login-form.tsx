@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Mail, RotateCcw } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion } from "motion/react";
 import { useActionState, useState, type FormEvent } from "react";
 
 import { requestPasswordReset, signIn } from "@/app/(auth)/actions";
@@ -13,6 +13,7 @@ import { FormReveal } from "@/components/auth/form-reveal";
 import { PasswordField } from "@/components/auth/password-field";
 import { initialAuthFormState, validateEmail, validatePassword, type AuthFormState } from "@/lib/auth/form-state";
 import { studioEase, studioMotion } from "@/lib/motion";
+import { useStudioReducedMotion } from "@/lib/use-studio-reduced-motion";
 import { cn } from "@/lib/utils";
 
 type LoginFormProps = {
@@ -22,7 +23,7 @@ type LoginFormProps = {
 
 export function LoginForm({ mode = "login", notice }: LoginFormProps) {
   const recovery = mode === "recovery";
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useStudioReducedMotion();
   const action = recovery ? requestPasswordReset : signIn;
   const [state, formAction, pending] = useActionState(action, initialAuthFormState, recovery ? "/login?mode=recovery" : "/login");
   const [email, setEmail] = useState("");

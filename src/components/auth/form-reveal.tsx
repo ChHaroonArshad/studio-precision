@@ -1,9 +1,10 @@
 "use client";
 
-import { motion, useReducedMotion } from "motion/react";
+import { motion } from "motion/react";
 import type { ReactNode } from "react";
 
 import { studioEase, studioMotion } from "@/lib/motion";
+import { useStudioReducedMotion } from "@/lib/use-studio-reduced-motion";
 import { cn } from "@/lib/utils";
 
 type FormRevealProps = {
@@ -13,7 +14,7 @@ type FormRevealProps = {
 };
 
 export function FormReveal({ children, className, order = 0 }: FormRevealProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useStudioReducedMotion();
 
   return (
     <motion.div

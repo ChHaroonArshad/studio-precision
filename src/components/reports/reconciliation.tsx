@@ -5,7 +5,7 @@ import { PanelHeading } from "@/components/operations/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { billingHref,billingPageSize,receiptLabel } from "@/lib/billing/model";
+import { billingHref,billingPageSize,paymentMethodName,receiptLabel } from "@/lib/billing/model";
 import { readBillingBoard } from "@/lib/billing/read";
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
 import { formatMembershipDate } from "@/lib/memberships/dates";
@@ -17,7 +17,7 @@ export async function ReportReconciliation({supabase,gymId,from,to,search,page}:
   const data=await readBillingBoard(supabase,gymId,"ledger",search,from,to,page);
   const pageHref=(target:number)=>reportsHref(gymId,{view:"ledger",from,to,q:search,page:target>1?target:undefined});
   return <Card className="min-w-0 space-y-4 rounded-2xl p-4 sm:p-5">
-    <PanelHeading title="Payment reconciliation" detail="Review recorded cash, bank transfers, and linked reversals for this period." icon={<ReceiptText aria-hidden="true" />} />
+    <PanelHeading title="Payment reconciliation" detail="Review recorded payments, refunds, and linked reversals for this period." icon={<ReceiptText aria-hidden="true" />} />
     {data.kind!=="ready"?<p role="status" className="rounded-lg bg-background/70 p-3 text-sm text-muted-foreground">Payment history is unavailable for this period.</p>:
       !data.data.entries.length?<p className="rounded-lg bg-background/70 p-3 text-sm text-muted-foreground">No payment entries match these filters.</p>:<>
         <ul className="divide-y divide-border border-y border-border">{data.data.entries.slice(0,billingPageSize).map(entry=><li key={entry.id}
@@ -28,7 +28,7 @@ export async function ReportReconciliation({supabase,gymId,from,to,search,page}:
             {entry.reference?<p className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">Reference {entry.reference}</p>:null}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Badge className="rounded-full" variant={entry.reversal_of?"gold":"sage"}>{entry.reversal_of?"Reversal":entry.method==="cash"?"Cash":"Bank transfer"}</Badge>
+            <Badge className="rounded-full" variant={entry.reversal_of?"gold":"sage"}>{entry.reversal_of?(entry.method==="online"?"Refund":"Reversal"):paymentMethodName(entry.method)}</Badge>
             <strong className="text-sm tabular-nums">{formatReportMoney((entry.reversal_of?"-":"")+entry.amount_minor,entry.currency,entry.currency_minor_digits)}</strong>
           </div>
           <Button size="sm" variant="secondary" className="w-fit" asChild><Link prefetch={false} href={billingHref(gymId,"gym_admin")+"/"+entry.id}>Open receipt<ArrowUpRight aria-hidden="true" /></Link></Button>

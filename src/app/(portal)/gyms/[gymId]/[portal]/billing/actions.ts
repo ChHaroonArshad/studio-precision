@@ -69,6 +69,7 @@ export async function billingAction(gymId:string,requested:Command,_state:Billin
       ...args,p_gym:gym,p_term:op.term,p_request:op.request,p_reversal:op.kind==="reverse"?op.entry:null,
     });
     if(error?.code==="42501") return denied;
+    if(error?.code==="55000") return fail("An online payment is pending or needs review. Resolve it in Online payments before making a new entry.");
     if(error?.code==="PGRST202"||error?.code==="42883") return fail("Billing is awaiting database activation.");
     if(error||typeof data!=="string"||!Object.hasOwn(messages,data)) return fail("The entry could not be confirmed. Reload the ledger before trying again.");
     const state=messages[data];

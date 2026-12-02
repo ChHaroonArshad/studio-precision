@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { Building2, ChevronDown, Info, Mail, MapPin, ShieldCheck, UserRound } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useRef, useState, type FormEvent } from "react";
 
 import { AuthActionButton } from "@/components/auth/auth-action-button";
 import { FormField, authInputClassName } from "@/components/auth/form-field";
 import { FormReveal } from "@/components/auth/form-reveal";
 import { studioEase, studioMotion } from "@/lib/motion";
+import { useStudioReducedMotion } from "@/lib/use-studio-reduced-motion";
 import { cn } from "@/lib/utils";
 
 type SignupValues = {
@@ -39,7 +40,7 @@ export function SignupForm() {
   const [notice, setNotice] = useState<string | null>(null);
   const [step, setStep] = useState<SignupStep>(1);
   const formRef = useRef<HTMLFormElement>(null);
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useStudioReducedMotion();
 
   function fieldError(field: keyof SignupValues, value: string) {
     if (!value.trim()) return "This field is required.";

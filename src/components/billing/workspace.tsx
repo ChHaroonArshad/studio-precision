@@ -14,7 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { gymPortalHref,type GymRole } from "@/config/portals";
 import type { GymMembership } from "@/lib/auth/gym-access";
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
-import { billingHref,billingPageSize,billingStatus,receiptLabel,type BillingView,type LedgerEntry,type Obligation } from "@/lib/billing/model";
+import { billingHref,billingPageSize,billingStatus,paymentMethodName,receiptLabel,type BillingView,type LedgerEntry,type Obligation } from "@/lib/billing/model";
 import { readBillingBoard,readReceipt } from "@/lib/billing/read";
 import { formatPlanPrice } from "@/lib/membership-plans/catalogue";
 import { formatMembershipDate,isCalendarDate } from "@/lib/memberships/dates";
@@ -28,7 +28,7 @@ const asDate=(value:unknown)=>typeof value==="string"&&isCalendarDate(value)?val
 const toPage=(value:unknown)=>typeof value==="string"&&/^[1-9]\d{0,2}$/.test(value)?Math.min(101,Number(value)):1;
 const date=(value:string)=><time dateTime={value}>{formatMembershipDate(value)}</time>;
 const amount=(value:string,row:{currency:string;currency_minor_digits:number})=>formatPlanPrice(value,row.currency,row.currency_minor_digits);
-const methodName=(method:LedgerEntry["method"])=>method==="cash"?"Cash":"Bank transfer";
+const methodName=paymentMethodName;
 
 export function BillingLoading() {
   return <main className="mx-auto max-w-7xl space-y-4 p-4 sm:p-7" aria-busy="true">
@@ -87,7 +87,7 @@ function EntryList({entries,gymId,role}:{entries:LedgerEntry[];gymId:string;role
         <p className="font-extrabold [overflow-wrap:anywhere]">{receiptLabel(entry.receipt_number)} · {entry.plan_name}</p>
         <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{role==="gym_admin"?entry.full_name+" · ":""}{date(entry.recorded_on)} · {methodName(entry.method)}</p>
       </div>
-      <div className="flex items-center gap-2"><Badge className="rounded-full" variant={entry.reversal_of?"gold":"sage"}>{entry.reversal_of?"Reversal":"Payment"}</Badge>
+      <div className="flex items-center gap-2"><Badge className="rounded-full" variant={entry.reversal_of?"gold":"sage"}>{entry.reversal_of?(entry.method==="online"?"Refund":"Reversal"):"Payment"}</Badge>
         <strong className="text-sm tabular-nums">{entry.reversal_of?"−":""}{amount(entry.amount_minor,entry)}</strong></div>
       <Button size="sm" variant="secondary" asChild><Link prefetch={false} href={billingHref(gymId,role)+"/"+entry.id}>Open receipt<ArrowUpRight aria-hidden="true" /></Link></Button>
     </li>)}</ul>
@@ -137,6 +137,7 @@ export async function BillingWorkspace({membership,supabase,query}:Context&{quer
       <nav aria-label="Billing views" className="flex flex-wrap gap-2">
         {tabs.map(tab=><Button key={tab} asChild variant={view===tab?"primary":"secondary"}><Link prefetch={false}
           href={url(tab)} aria-current={view===tab?"page":undefined}>{tab==="balances"?"Membership balances":tab==="unbilled"?"Unbilled terms":"Payment history"}</Link></Button>)}
+        <Button asChild variant="secondary"><Link prefetch={false} href={base+"/online"}>Online payments</Link></Button>
       </nav>
       <Card className="rounded-2xl p-4 sm:p-5">
         <form className="flex min-w-0 flex-wrap items-end gap-3" action={base} method="get" aria-label="Filter billing">
@@ -177,7 +178,7 @@ export async function BillingReceipt({membership,supabase,entryId}:Context&{entr
   const base=billingHref(gymId,role);
   return <PortalShell backHref={billingHref(gymId,role,{view:"ledger"})} backLabel="Back to payment history" operational>
     <OperationHeader compact gym={gymName} title={entry?receiptLabel(entry.receipt_number):"Payment receipt"} emblem={<ReceiptText />}
-      detail={entry?entry.reversal_of?"Recorded reversal":"Recorded offline payment":"View an authorized receipt from your payment history."} />
+      detail={entry?entry.method==="online"?(entry.reversal_of?"Verified provider refund":"Verified online settlement"):entry.reversal_of?"Recorded reversal":"Recorded offline payment":"View an authorized receipt from your payment history."} />
     <div className="mt-5 max-w-2xl">
       {result.kind!=="ready"?<Failure kind={result.kind} />:entry?<Card className="space-y-4 rounded-2xl p-4 sm:p-6">
         <div className="flex flex-wrap items-center gap-3">
@@ -193,7 +194,7 @@ export async function BillingReceipt({membership,supabase,entryId}:Context&{entr
           {entry.memo?<div><dt className="text-xs font-bold text-muted-foreground">Internal note</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{entry.memo}</dd></div>:null}
         </dl>
         {entry.reversal_of||entry.reversed_by?<Button variant="secondary" asChild><Link prefetch={false} href={base+"/"+(entry.reversal_of??entry.reversed_by)}>{entry.reversal_of?"Open original receipt":"Open reversal receipt"}</Link></Button>:null}
-        {role==="gym_admin"&&!entry.reversal_of&&!entry.reversed_by?<details className="rounded-xl border border-border p-3">
+        {role==="gym_admin"&&entry.method!=="online"&&!entry.reversal_of&&!entry.reversed_by?<details className="rounded-xl border border-border p-3">
           <summary className="cursor-pointer text-sm font-bold">Record a full reversal</summary>
           <p className="my-3 text-sm text-muted-foreground">Confirm the offline correction first. The ledger will preserve this receipt and record an equal reversal.</p>
           <BillingForm label="Confirm reversal" action={billingAction.bind(null,gymId,{kind:"reverse",term:entry.obligation_id,entry:entry.id,request:randomUUID()})}>

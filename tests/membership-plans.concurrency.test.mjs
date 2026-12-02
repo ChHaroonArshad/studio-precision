@@ -385,6 +385,41 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
       assert.equal(await query(`begin; ${claim} ${payment(1)} commit;`),"unchanged");
     });
 
+    await t.test("competing online checkouts, settlements, and full refunds each produce one record", async () => {
+      const gym = planFirstGym;
+      const member = "61920000-0000-4000-8000-000000000007";
+      const memberAuth = "61900000-0000-4000-8000-000000000007";
+      const term = await query(`select id from public.membership_assignments where gym_id='${gym}' and member_id='${member}';`);
+      const currency = await query(`select currency from public.membership_assignments where id='${term}';`);
+      assert.match(term, /^[0-9a-f-]{36}$/);
+      assert.match(currency, /^[A-Z]{3}$/);
+      await query(`insert into studio_private.payment_connections(gym_id,provider,merchant_ref,status)
+        values('${gym}','simulator','qa-race-merchant','sandbox');`);
+      const checkout = n => `select public.start_checkout('${gym}','${term}','619a1000-0000-4000-8000-00000000000${n}');`;
+      const session = claim.replaceAll(user, memberAuth);
+      const started = await assertRace(checkout(1), checkout(2), undefined, { firstSetup: session, secondSetup: session });
+      const id = started.follower;
+      assert.match(id, /^[0-9a-f-]{36}$/);
+      assert.ok(started.leader.split(/\s+/).includes(id));
+      assert.equal(await query(`select count(*) from studio_private.checkout_attempts where gym_id='${gym}' and term_id='${term}';`), "1");
+      const event = (kind, key) => `select studio_private.apply_payment_event('simulator','qa-race-merchant','${id}','${key}','${kind}',30,'${currency}');`;
+      const restricted = { firstSetup: "set local role studio_online_ingest;", secondSetup: "set local role studio_online_ingest;" };
+      const settled = await assertRace(event("settled", "settled-a"), event("settled", "settled-b"), undefined, restricted);
+      assert.match(settled.leader, /^settled$/m);
+      assert.equal(settled.follower, "ignored");
+      const refund = `select public.request_online_refund('${gym}','${id}');`;
+      const requested = await assertRace(refund, refund);
+      assert.match(requested.leader, /^t$/m);
+      assert.equal(requested.follower, "t");
+      const refunded = await assertRace(event("refunded", "refund-a"), event("refunded", "refund-b"), undefined, restricted);
+      assert.match(refunded.leader, /^refunded$/m);
+      assert.equal(refunded.follower, "ignored");
+      assert.equal(await query(`select count(*),count(reversal_of) from public.payment_entries
+        where gym_id='${gym}' and obligation_id='${term}' and method='online';`), "2|1");
+      assert.equal(await query(`select count(*),sum(amount_minor*(case when reversal_of is null then 1 else -1 end))
+        from public.payment_entries where gym_id='${gym}' and obligation_id='${term}';`), "3|70");
+    });
+
     await t.test("racing provisioning and acceptance create one gym and one first Admin", async () => {
       const staff = "61900000-0000-4000-8000-000000000021";
       const recipient = "61900000-0000-4000-8000-000000000022";

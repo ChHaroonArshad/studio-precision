@@ -32,6 +32,7 @@ export function buildReportCsv(report: GymReport) {
   }
   for (const entry of report.money) {
     const amounts = {gross:entry.gross,reversed:entry.reversed,net:entry.net,cash:entry.cash,bank_transfer:entry.bank,
+      online:BigInt(entry.gross)-BigInt(entry.cash)-BigInt(entry.bank),
       billed_through_date:entry.billed,outstanding_through_date:entry.outstanding};
     for (const [key,value] of Object.entries(amounts)) {
       rows.push(["Money (minor units)",key,report.from,report.to,entry.currency,entry.digits,BigInt(value)]);

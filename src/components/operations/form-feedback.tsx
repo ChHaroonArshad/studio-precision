@@ -26,15 +26,8 @@ export function OperationNotice({ children, tone, className, ...props }: Pick<Co
 }
 
 export function OperationSubmit({ pending, children }: { pending: boolean; children: string }) {
-  const reduced = useReducedMotion();
-
-  // MOTION: Lift the button slightly on hover and compress it on press. Keep pending and reduced-motion controls still.
-  return <motion.span className="inline-flex" whileHover={pending || reduced ? undefined : { y: -1 }}
-    whileTap={pending || reduced ? undefined : { scale: 0.98 }}
-    transition={{ duration: studioMotion.fast, ease: studioEase }}>
-    <Button disabled={pending} size="lg" type="submit">
-      {pending ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : <ArrowRight aria-hidden="true" />}
-      {pending ? "Saving…" : children}
-    </Button>
-  </motion.span>;
+  return <Button disabled={pending} size="lg" type="submit">
+    {pending ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : <ArrowRight aria-hidden="true" />}
+    {pending ? "Saving…" : children}
+  </Button>;
 }

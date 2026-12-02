@@ -3,11 +3,12 @@
 import Image from "next/image";
 import Link from "next/link";
 import { Check, ShieldCheck } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion } from "motion/react";
 import type { ReactNode } from "react";
 
 import { BrandMark } from "@/components/brand/brand-mark";
 import { studioEase, studioMotion } from "@/lib/motion";
+import { useStudioReducedMotion } from "@/lib/use-studio-reduced-motion";
 
 type AuthShellProps = {
   children: ReactNode;
@@ -30,7 +31,7 @@ const shellContent = {
 } as const;
 
 export function AuthShell({ children, mode }: AuthShellProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useStudioReducedMotion();
   const content = shellContent[mode];
   const previewsAvailable = process.env.NODE_ENV === "development";
 

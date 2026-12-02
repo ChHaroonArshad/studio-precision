@@ -1,10 +1,11 @@
 "use client";
 
-import { motion, useReducedMotion, type HTMLMotionProps } from "motion/react";
+import { motion, type HTMLMotionProps } from "motion/react";
 import type { ReactNode } from "react";
 
 import { buttonVariants } from "@/components/ui/button";
 import { studioEase, studioMotion } from "@/lib/motion";
+import { useStudioReducedMotion } from "@/lib/use-studio-reduced-motion";
 import { cn } from "@/lib/utils";
 
 type AuthActionButtonProps = Omit<HTMLMotionProps<"button">, "children"> & {
@@ -13,7 +14,7 @@ type AuthActionButtonProps = Omit<HTMLMotionProps<"button">, "children"> & {
 };
 
 export function AuthActionButton({ children, className, variant = "primary", ...props }: AuthActionButtonProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useStudioReducedMotion();
 
   return (
     <motion.button

@@ -82,7 +82,7 @@ async function listen(server) {
   return server.address().port;
 }
 
-async function fakeAuth() {
+async function fakeAuth({ paymentDatabase } = {}) {
   const accessTokens = new Map();
   const refreshTokens = new Map();
   const challenges = new Map();
@@ -401,7 +401,23 @@ async function fakeAuth() {
       });
     }
 
+    const onlineOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(read_online_payments|start_checkout|request_online_refund|set_online_preference|simulator_payment_details)$/)?.[1];
     const billingOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(billing_workspace|payment_receipt|record_manual_payment|recognize_billing_obligation)$/)?.[1];
+    if (paymentDatabase && (onlineOperation || billingOperation)) {
+      if (!auth) return fail(401, "42501");
+      try {
+        const input = request.method === "GET" ? Object.fromEntries(uri.searchParams) : body;
+        return send(200, await paymentDatabase(auth.user, onlineOperation ?? billingOperation, input));
+      } catch (error) {
+        return fail(error?.code === "42501" ? 403 : 500, error?.code ?? "payment_fixture_error");
+      }
+    }
+    if (onlineOperation) {
+      const gym = body.gym;
+      if (!managesGym(auth, gym) && !hasRole(auth, gym, "member")) return fail(403, "42501");
+      if (onlineOperation !== "read_online_payments") return fail(404, "PGRST202");
+      return send(200, { connected: true, preference: null, attempts: [] });
+    }
     if (billingOperation) {
       const input=request.method==="GET"?Object.fromEntries(uri.searchParams):body;
       const gym=input.p_gym;
@@ -1208,7 +1224,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
 
   app = spawn(process.execPath, [require.resolve("next/dist/bin/next"), "dev", "--turbopack", "--hostname", "127.0.0.1", "--port", String(port)], {
     cwd: workspace,
-    env: { ...process.env, NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1", APP_ORIGIN: origin,
+    env: { ...process.env, NODE_ENV: "development", STUDIO_PAYMENT_SIMULATOR: "0", NEXT_TELEMETRY_DISABLED: "1", APP_ORIGIN: origin,
       NEXT_FONT_GOOGLE_MOCKED_RESPONSES: fonts,
       NEXT_PUBLIC_SUPABASE_URL: auth.origin, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_loopback_test" },
     stdio: ["ignore", "pipe", "pipe"],
@@ -1244,6 +1260,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     const dashboard = await fresh.request("/");
     assert.equal(dashboard.status, 200);
     assert.match(dashboard.headers.get("content-security-policy"), /base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'/);
+    assert.equal(dashboard.headers.get("referrer-policy"), "same-origin");
     assert.equal(dashboard.headers.get("permissions-policy"), "camera=(), microphone=(), geolocation=()");
     assert.ok(dashboard.body.includes("Preview data") && dashboard.body.includes("Good morning,"));
     const signup = await fresh.request("/signup");
@@ -1764,6 +1781,25 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match((await member.request(memberPath+path)).body,/Open reversal receipt/);
     assert.match((await member.request(memberPath)).body,/Outstanding/);
     assert.equal(auth.billing.entries[0].amount_minor,"333");
+  });
+
+  await t.test("gates online payment routes and keeps the simulator off by default", async () => {
+    const admin = await signInTenant("billing-admin");
+    const member = await signInTenant("billing-member");
+    const trainer = await signInTenant("trainer");
+    const memberPath = portal(gymA, "member") + "/billing/online";
+    const adminPath = portal(gymA, "admin") + "/billing/online";
+    assertRedirect(await browser(origin).request(memberPath), "/login?status=session-required");
+    assertDenied(await member.request(adminPath), gymA);
+    assertDenied(await admin.request(portal(gymB, "admin") + "/billing/online"), gymB);
+    assert.doesNotMatch((await trainer.request(portal(gymA, "trainer") + "/billing/online")).body, /Checkout history/);
+    const page = await member.request(memberPath + "?status=settled");
+    assert.match(page.body, /No live provider connected/);
+    assert.match(page.body, /No checkout activity/);
+    assert.doesNotMatch(page.body, /Start checkout|Open verified receipt|Send test notification/);
+    assert.match((await admin.request(adminPath)).body, /Checkout history/);
+    const notification = await fetch(origin + "/api/payments/simulator", { method: "POST", body: "{}" });
+    assert.equal(notification.status, 404);
   });
 
   await t.test("enforces platform MFA and capabilities, onboards the first Admin, and gates tenant access on suspension", async () => {

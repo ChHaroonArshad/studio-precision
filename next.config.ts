@@ -17,7 +17,8 @@ const nextConfig: NextConfig = {
       headers: [
         { key: "X-Content-Type-Options", value: "nosniff" },
         { key: "X-Frame-Options", value: "DENY" },
-        { key: "Referrer-Policy", value: "no-referrer" },
+        // Preserve same-origin native form submissions while withholding cross-origin referrers.
+        { key: "Referrer-Policy", value: "same-origin" },
         { key: "Content-Security-Policy", value: "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'" },
         { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
       ],

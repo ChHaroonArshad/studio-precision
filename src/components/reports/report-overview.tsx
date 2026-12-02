@@ -109,6 +109,7 @@ export function ReportOverview({report}:{report:GymReport}) {
               <Metric label="Net recorded collections" value={amount(entry.net)} />
               <Metric label="Outstanding obligations" value={amount(entry.outstanding)} />
               <Metric label="Cash recorded" value={amount(entry.cash)} /><Metric label="Bank transfers recorded" value={amount(entry.bank)} />
+              <Metric label="Online collections" value={amount(String(BigInt(entry.gross)-BigInt(entry.cash)-BigInt(entry.bank)))} />
               <Metric label="Billed through period close" value={amount(entry.billed)} />
               <Metric label="Partially paid terms" value={number(entry.partial)} note={number(entry.settled)+" settled of "+number(entry.terms)+" terms"} />
             </dl>
