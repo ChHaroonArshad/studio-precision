@@ -4,7 +4,7 @@
 
 ## Reviewed database manifest
 
-The original seven-file migration tree is anchored at `2a39c14dc08e0fe6ee2be0c60f1d976102c5fa28`. Use the security-audit checkpoint for review of the new eighth migration. The authorized read-only target is **Gym-Management** (`doudsjfajxbpdpnxawkb`). The release preflight observed PostgreSQL 17.12, history through `20261201000300`, `public` and `graphql_public` exposed, and `public` and `extensions` in the extra search path. Refresh that evidence before approval.
+The original seven-file migration tree is anchored at `2a39c14dc08e0fe6ee2be0c60f1d976102c5fa28`. Use the independent audit checkpoint for review of both subsequent security migrations. The authorized read-only target is **Gym-Management** (`doudsjfajxbpdpnxawkb`). The release preflight observed PostgreSQL 17.12, history through `20261201000300`, `public` and `graphql_public` exposed, and `public` and `extensions` in the extra search path. Refresh that evidence before approval.
 
 | Order | Pending migration |
 | --- | --- |
@@ -16,8 +16,9 @@ The original seven-file migration tree is anchored at `2a39c14dc08e0fe6ee2be0c60
 | 6 | `20261202000600_explicit_billing_obligations.sql` |
 | 7 | `20261202000700_operation_budgets.sql` |
 | 8 | `20261202000800_require_fresh_operator_mfa.sql` |
+| 9 | `20261202000900_restrict_recovery_tenant_access.sql` |
 
-The read-only catalog and checkpoint comparison confirmed the first seven files at release preparation. The new operator MFA migration requires separate review. The checkout contains no separate seed or role files. **The verified-TLS CLI dry-run remains pending because the database credential was unavailable.**
+The read-only catalog and checkpoint comparison confirmed the first seven files at release preparation. The two security migrations require review and a fresh dry-run. The checkout contains no separate seed or role files. **The verified-TLS CLI dry-run remains pending because the database credential was unavailable.**
 
 ### Verify the dry-run in the release window
 
@@ -29,7 +30,7 @@ Verify the authenticated database connection with hostname and certificate valid
 npx.cmd --no-install supabase db push --remote=doudsjfajxbpdpnxawkb --skip-vault --dry-run --output-format=json
 ```
 
-Accept only a dry-run response for the expected ref and name with the eight approved files above in order and empty roles and seed arrays, if the hosted baseline is unchanged. Use the verified local wrapper so only sanitized plan results are recorded. Keep the dry-run flags and reject scope expansion, unexpected history, or TLS errors. [Supabase CLI target selection](https://supabase.com/docs/guides/local-development/local-and-hosted-projects)
+Accept only a dry-run response for the expected ref and name with the nine approved files above in order and empty roles and seed arrays, if the hosted baseline is unchanged. Use the verified local wrapper so only sanitized plan results are recorded. Keep the dry-run flags and reject scope expansion, unexpected history, or TLS errors. [Supabase CLI target selection](https://supabase.com/docs/guides/local-development/local-and-hosted-projects)
 
 ## Go/no-go checklist
 
@@ -37,8 +38,8 @@ Every stage requires a named owner, recorded result, and evidence. Complete stag
 
 | Stage | Pass criteria | Stop condition and recovery |
 | --- | --- | --- |
-| 1. Migration approval | Approver signs the exact target, eight-file manifest, reviewed code revision, maintenance window, and recovery owner. The source has a known backup point. | If target, history, scope, or approvals differ, stop. Reconcile history and obtain a fresh approval for the exact manifest. |
-| 2. Verified dry-run | Authenticated TLS, expected executor and eight files in order. No seed or separate role work. | Stop on credentials, certificate, executor, or plan mismatch. Fix the connection or review the changed scope and rerun read-only checks. |
+| 1. Migration approval | Approver signs the exact target, nine-file manifest, reviewed code revision, maintenance window, and recovery owner. The source has a known backup point. | If target, history, scope, or approvals differ, stop. Reconcile history and obtain a fresh approval for the exact manifest. |
+| 2. Verified dry-run | Authenticated TLS, expected executor and nine files in order. No seed or separate role work. | Stop on credentials, certificate, executor, or plan mismatch. Fix the connection or review the changed scope and rerun read-only checks. |
 | 3. Controlled cloud deployment | Separate write approval is recorded. Pause app writes, apply only the approved manifest, verify versions, and stage the compatible app build. Keep traffic paused through backfill and schema checks. | Stop at any SQL, privilege, or history error. Record the applied prefix. Preserve logs, keep writes paused, and prepare reviewed forward recovery. Never use migration repair or reset as a shortcut. |
 | 4. Post-deployment security | Expected constraints, RLS, owners, narrow grants, exposed schemas and approved public RPCs. No private Data API access. Signed-out, wrong-role, cross-gym, revoked, and suspended cases deny. | Stop activation on a boundary failure. Disable affected traffic and review a corrective migration or isolated recovery. Verify both authorized and denied requests again. |
 | 5. Synthetic end-to-end QA | Approved fixtures run Gym Admin attendance, classes, billing/reversal and reports, Trainer workout review, Member self-service, and platform lifecycle checks. Report CSV and history reconcile. | Stop on any unexpected write or incorrect result. Preserve the fixture and investigate the last successful operation. Retry only when the intended state is known. |
@@ -53,7 +54,7 @@ For Vercel, keep Preview values isolated from Production, including `APP_ORIGIN`
 
 ## Release-candidate review
 
-The results below are from the release preparation checkpoint. The [application security audit](security-audit.md) records the later verification and operator MFA changes.
+The results below are from the release preparation checkpoint. The [independent quality audit](quality-audit.md) records the newer integrated verification and tenant recovery-session changes. The [application security audit](security-audit.md) records the operator MFA migration.
 
 - App routes, session checks, gym role gates, trainer and member scope, suspension, invitation identity binding, financial reversals, exports, and SQL grants were reviewed against the existing security tests and disposable rehearsal.
 - Removed production links to the development dashboard from the auth shell. Unexpected workspace errors now show a keyboard-accessible generic fallback with retry. Normal loading and expected-denial states continue to use their existing route-specific interfaces.

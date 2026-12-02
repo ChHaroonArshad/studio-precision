@@ -5,10 +5,10 @@ import { once } from "node:events";
 import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { calendarDateInZone, membershipEndDate } from "../src/lib/memberships/dates.ts";
 
 const require = createRequire(import.meta.url);
@@ -1151,7 +1151,9 @@ function assertRedirect(result, path) {
     "Expected a server-rendered redirect to " + path);
 }
 
-test("Studio Precision authentication and authorization through Next.js and Supabase SSR", { timeout: 900_000 }, async (t) => {
+export { fakeAuth, fixturePassword, gymA, gymB, suspendedGym, emptyGym, portal, tenantEmail };
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) test("Studio Precision authentication and authorization through Next.js and Supabase SSR", { timeout: 900_000 }, async (t) => {
   const auth = await fakeAuth();
   t.after(() => auth.server.close());
   const portProbe = createServer();
@@ -1167,7 +1169,9 @@ test("Studio Precision authentication and authorization through Next.js and Supa
   assert.equal(await realpath(scratch), scratch, "Integration scratch directory must be inside the repository");
   const workspace = await mkdtemp(join(scratch, "auth-integration-"));
   let app;
+  let stoppingApp = false;
   t.after(async () => {
+    stoppingApp = true;
     if (app && app.exitCode === null && app.signalCode === null) {
       const exited = once(app, "exit");
       app.kill();
@@ -1208,6 +1212,9 @@ test("Studio Precision authentication and authorization through Next.js and Supa
       NEXT_FONT_GOOGLE_MOCKED_RESPONSES: fonts,
       NEXT_PUBLIC_SUPABASE_URL: auth.origin, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_loopback_test" },
     stdio: ["ignore", "pipe", "pipe"],
+  });
+  app.once("exit", (code, signal) => {
+    if (!stoppingApp) t.diagnostic(`Local Next.js fixture exited before cleanup (code ${code}, signal ${signal})`);
   });
   let appLog = "";
   for (const stream of [app.stdout, app.stderr]) {
@@ -2030,6 +2037,8 @@ test("Studio Precision authentication and authorization through Next.js and Supa
     assert.ok(portalPage.body.includes('href="' + directory(gymA) + '"'));
     const first = await admin.request(directory(gymA));
     assert.equal(first.status, 200);
+    assert.match(first.body, /href="#portal-main"[^>]*>Skip to content<\/a>/);
+    assert.match(first.body, /<main id="portal-main" tabindex="-1"/i);
     assert.ok(first.body.includes("Members directory"));
     assert.ok(first.body.includes('for="member-search"') && first.body.includes('for="member-status"'));
     assert.ok(first.body.includes('role="region"') && first.body.includes('aria-label="Members table"'));

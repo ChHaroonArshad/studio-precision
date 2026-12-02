@@ -112,6 +112,19 @@ select throws_ok($$select studio_private.gym_report_aggregate(pg_temp.hid(10),nu
 select throws_ok($$update studio_private.operation_budgets set used=1$$,'42501',null,'authenticated callers cannot reset budgets');
 select is(pg_temp.h_actor(5),pg_temp.hid(5),'unrelated Admin verified');
 select is(public.gym_report(pg_temp.hid(20))->>'kind','ready','independent tenant and actor retain own budget');
+select set_config('request.jwt.claims', (current_setting('request.jwt.claims')::jsonb ||
+  '{"amr":[{"method":"recovery","timestamp":1}]}'::jsonb)::text, true);
+select is(auth.uid(),pg_temp.hid(5),'recovery fixture retains the authenticated subject');
+select is((select count(gym_id) from public.gym_members),0::bigint,'recovery session cannot read the tenant membership');
+select throws_ok($$select public.gym_report(pg_temp.hid(20))$$,'42501',null,'recovery session cannot run a Gym Admin report');
+select set_config('request.jwt.claims', (current_setting('request.jwt.claims')::jsonb ||
+  '{"amr":["recovery"]}'::jsonb)::text, true);
+select throws_ok($$select public.billing_workspace(pg_temp.hid(20),'ledger','')$$,'42501',null,'string-form recovery cannot read billing');
+select set_config('request.jwt.claims', (current_setting('request.jwt.claims')::jsonb ||
+  '{"amr":"recovery"}'::jsonb)::text, true);
+select is((select count(id) from public.gyms),0::bigint,'malformed authentication methods fail closed');
+select is(pg_temp.h_actor(5),pg_temp.hid(5),'restore ordinary authenticated claims');
+select is(public.gym_report(pg_temp.hid(20))->>'kind','ready','ordinary session retains its authorized tenant role');
 reset role;
 select * from finish();
 rollback;

@@ -440,6 +440,15 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
       const start = performance.now();
       assert.equal(await restoredQuery(`begin; ${claim} select public.gym_report('${planFirstGym}')->>'kind'; rollback;`),"ready");
       console.log(`Restored report round trip including psql startup took ${Math.round(performance.now()-start)} ms on synthetic fixtures.`);
+      const plan = JSON.parse(await restoredQuery(`begin; ${claim}
+        explain (analyze, buffers, format json)
+        select member_id,checked_in_at from public.attendance
+        where gym_id='${planFirstGym}' and attendance_date=(statement_timestamp() at time zone 'UTC')::date
+        order by checked_in_at desc, member_id limit 20; rollback;`))[0];
+      assert.equal(plan.Plan["Actual Rows"], 1, "Scoped attendance probe should read the one restored fixture visit.");
+      const scan = plan.Plan.Plans?.[0] ?? plan.Plan;
+      console.log(JSON.stringify({ probe: "tenant attendance page", scan: scan["Node Type"], index: scan["Index Name"] ?? null,
+        rows: plan.Plan["Actual Rows"], planningMs: plan["Planning Time"], executionMs: plan["Execution Time"] }));
     });
   } finally {
     if (started) await run("pg_ctl", [...ctl, "-m", "fast", "stop"]);

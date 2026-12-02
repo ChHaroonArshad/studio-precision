@@ -1,0 +1,18 @@
+# Studio Precision feature inventory
+
+Reviewed from the source at `24b7b7b` and the local audit changes. **Implemented** means an application route and backing operation exist. Several modules require locally prepared migrations on a hosted environment. The release runbook records activation separately.
+
+| Role | Implemented workflows | Disabled, partial, or missing |
+| --- | --- | --- |
+| Platform operator | `/platform` uses database-backed capability checks and TOTP. Provision a staged gym, prepare and revoke an invitation, activate the first Gym Admin, suspend or restore a tenant, and review capability-scoped audit events. `/platform/join/[invitationId]` accepts the intended confirmed account. | Operator bootstrap, revocation, and recovery are custodian SQL operations. The app challenges an existing factor. Enrollment and real invitation email delivery remain managed processes. Platform operators have no implicit gym role, customer browsing, or impersonation. |
+| Gym Admin | `/gyms/[gymId]/admin` links attendance, member management, trainers, membership plans, workouts, classes, billing, reports, and settings. Members can be added and their names edited. Admins assign or renew membership, check in members, manage primary trainer assignments, add exercises, oversee workouts, schedule classes, recognize obligations, record offline payments or full reversals, reconcile reports, and export CSV. | Member archive and identity linking lack ordinary UI writes. No trainer invitation UI, online checkout, partial refund, automatic billing, tax configuration, attendance check-out, or recurring waitlist. |
+| Trainer | `/gyms/[gymId]/trainer` shows current assignments. Assigned member details link to authorized workout history and performance. Trainers create exercises, build and schedule workout templates for assigned members, and read their own class rosters. | Generic navigation previews are development-only. Trainers have no tenant billing, settings, member-identity, or admin capability. |
+| Member | `/gyms/[gymId]/member` shows linked membership terms and attendance, assigned workouts, set logging and completion, class availability and own booking/cancellation, and own balances and receipts. | There is no member self-registration, self check-in, checkout, trainer-management action, independent progress-tracking module, or unlinked account access to customer records. |
+
+## Shared app and intentional boundaries
+
+- Login, password recovery and session refresh use Supabase SSR. The deployed signup route gives invitation instructions. Local marketing previews are isolated from authenticated app data. See `src/lib/auth/require-user.ts:19`, `src/app/(auth)/signup/page.tsx:14`, and `src/app/preview/[role]/page.tsx:21`.
+- The app has exercise photo selection from a bundled asset and validated YouTube links. Direct video and file uploads are absent. See `src/lib/workouts/model.ts:16`.
+- Settings support a gym-local IANA timezone, currency, and one opening interval per day. Currency locks when plans exist. Overnight, split shift, and 24-hour support remain deferred.
+- Terms and workout prescriptions retain snapshots. Booking history and payment entries remain append-only through the supported operations. Current class rules are in the later lifecycle migration, which supersedes the original Phase 9 policy on release of seats after member revocation.
+- Pages with unavailable hosted dependencies fail closed. A working synthetic screen provides evidence about the UI and app routes. Managed Auth, hosted migration and mail-delivery evidence are separate release gates.
