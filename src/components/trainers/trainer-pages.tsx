@@ -173,7 +173,8 @@ export async function TrainerWorkspace({ membership, supabase, firstName, search
       actions={<><Button variant="secondary" asChild><Link href={workoutsHref(gymId,"trainer")} prefetch={false}><Dumbbell aria-hidden="true" />Workouts</Link></Button>
         <Button variant="secondary" asChild><Link href={classesHref(gymId,"trainer")} prefetch={false}><CalendarDays aria-hidden="true" />Class schedule</Link></Button>
         <Button variant="secondary" asChild><Link href={gymPortalHref(gymId, "trainer") + "/notifications"} prefetch={false}>Notifications</Link></Button>
-        <Button variant="secondary" asChild><Link href={gymPortalHref(gymId, "trainer") + "/nutrition"} prefetch={false}>Nutrition</Link></Button></>} />
+        <Button variant="secondary" asChild><Link href={gymPortalHref(gymId, "trainer") + "/nutrition"} prefetch={false}>Nutrition</Link></Button>
+        <Button variant="secondary" asChild><Link href={gymPortalHref(gymId, "trainer") + "/progress"} prefetch={false}>Progress review</Link></Button></>} />
     {result.kind !== "ready" ? <ReadFailure kind={result.kind} retry={trainerListingHref(base, { page, search })} /> : (
       <section className="mt-5" aria-labelledby="assigned-members-heading">
         <OperationReveal delay={0.05}>

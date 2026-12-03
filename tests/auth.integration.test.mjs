@@ -406,14 +406,25 @@ async function fakeAuth({ paymentDatabase } = {}) {
     const billingOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(billing_workspace|payment_receipt|record_manual_payment|recognize_billing_obligation)$/)?.[1];
     const communicationOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(communication_inbox|communication_mark|communication_preference|communication_admin|communication_save_rules|communication_resend)$/)?.[1];
     const nutritionOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(nutrition_board|nutrition_write)$/)?.[1];
-    if (paymentDatabase && (onlineOperation || billingOperation || communicationOperation || nutritionOperation)) {
+    const progressOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(member_progress_board|member_progress_write)$/)?.[1];
+    if (paymentDatabase && (onlineOperation || billingOperation || communicationOperation || nutritionOperation || progressOperation)) {
       if (!auth) return fail(401, "42501");
       try {
         const input = request.method === "GET" ? Object.fromEntries(uri.searchParams) : body;
-        return send(200, await paymentDatabase(auth.user, onlineOperation ?? billingOperation ?? communicationOperation ?? nutritionOperation, input));
+        return send(200, await paymentDatabase(auth.user, onlineOperation ?? billingOperation ?? communicationOperation ?? nutritionOperation ?? progressOperation, input));
       } catch (error) {
         return fail(error?.code === "42501" ? 403 : 500, error?.code ?? "payment_fixture_error");
       }
+    }
+    if (progressOperation) {
+      const sample = auth?.user?.id === tenantFixtures.get(tenantEmail("billing-member"))?.id;
+      if (progressOperation === "member_progress_write") {
+        return hasRole(auth, body.p_gym, "member") && sample && body.p_kind === "measurement" && body.p.weight === "70"
+          ? send(200, true) : fail(403, "42501");
+      }
+      if (!["member","trainer"].includes(body.p_role) || !hasRole(auth, body.p_gym, body.p_role)) return fail(403, "42501");
+      return send(200, { member: sample ? "55d7593a-a2a6-4bea-be6d-9c3374e93e4f" : null, roster: [],
+        today: calendarDateInZone("Asia/Karachi"), records: [] });
     }
     if (nutritionOperation) {
       if (!hasRole(auth, body.p_gym, body.p_role)) return fail(403, "42501");
@@ -1962,6 +1973,29 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match((await admin.request(library, formData(page, { ...fields, serving: "-1" }, "Save food"))).body, /Check the required fields/);
     assert.match((await admin.request(library, formData(page, fields, "Save food"))).body, /Saved\./);
     assert.doesNotMatch((await member.request(library, formData(page, fields, "Save food"))).body, /Saved\./);
+  });
+
+  await t.test("protects personal progress measurements and exports at the verified member route", async () => {
+    const member = await signInTenant("billing-member");
+    const trainer = await signInTenant("trainer");
+    const admin = await signInTenant("billing-admin");
+    const path = portal(gymA, "member") + "/progress";
+    const review = portal(gymA, "trainer") + "/progress";
+    const form = await member.request(path);
+    const fields = { id: "", version: "0", day: calendarDateInZone("Asia/Karachi"), weight: "70", height: "",
+      waist: "", hip: "", chest: "", arm: "", thigh: "", body_fat: "", weight_unit: "kg", length_unit: "cm", method: "", notes: "" };
+    assert.match(form.body, /Record measurements/);
+    assert.match((await member.request(path, formData(form, { ...fields, weight: "", body_fat: "25" }, "Save measurements"))).body, /Include the method/);
+    assert.match((await member.request(path, formData(form, fields, "Save measurements"))).body, /Progress saved/);
+    assertDenied(await trainer.request(path), gymA);
+    assertDenied(await admin.request(path), gymA);
+    assert.doesNotMatch((await trainer.request(review)).body, /Private notes \(optional\)|Save measurements/);
+    assert.equal((await trainer.request(review + "/export")).status, 404);
+    assertRedirect(await browser(origin).request(path), "/login?status=session-required");
+    const file = await member.request(path + "/export");
+    assert.equal(file.status, 200);
+    assert.equal(file.headers.get("cache-control"), "private, no-store");
+    assert.deepEqual(JSON.parse(file.body).records, []);
   });
 
   await t.test("reports tenant activity, reconciles payments, and exports only authorized totals", async () => {

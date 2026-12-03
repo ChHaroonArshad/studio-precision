@@ -528,6 +528,33 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
         where (gym_id,entry_id)=('${gym}','${entry}');`), "250,300");
     });
 
+    await t.test("competing progress readings and sharing updates preserve revisions", async () => {
+      const gym = planFirstGym;
+      const memberUser = randomUUID();
+      const trainer = randomUUID();
+      const customer = randomUUID();
+      const assignment = randomUUID();
+      await query(`insert into auth.users(id,email) values ('${memberUser}','progress-race@example.test'),
+        ('${trainer}','progress-trainer-race@example.test');
+        insert into public.gym_members(gym_id,user_id,role,status) values
+          ('${gym}','${memberUser}','member','active'),('${gym}','${trainer}','trainer','active');
+        insert into public.members(id,gym_id,user_id,member_number,full_name)
+          values ('${customer}','${gym}','${memberUser}','PGR-RACE','Synthetic Progress Race');
+        insert into public.trainer_assignments(id,gym_id,member_id,trainer_id) values
+          ('${assignment}','${gym}','${customer}','${trainer}');`);
+      const memberClaim = claim.replaceAll(user, memberUser);
+      const scope = { firstSetup: memberClaim, secondSetup: memberClaim };
+      const entry = `select public.member_progress_write('${gym}','${randomUUID()}','measurement','{"version":0,"weight":"70.5"}');`;
+      const result = await assertRace(entry, entry, null, scope);
+      assert.equal(result.leader, "t");
+      assert.equal(result.follower, "t");
+      assert.equal(await query(`select count(*) from studio_private.progress_entries where (gym_id,member_id)=('${gym}','${customer}');`), "1");
+      const share = enabled => `select public.member_progress_write('${gym}','${randomUUID()}','share',
+        jsonb_build_object('id','${assignment}','version',0,'training',${enabled},'measurements',false));`;
+      await assertRace(share(false), share(true), /40001/, scope);
+      assert.equal(await query(`select training,version from studio_private.progress_sharing where assignment_id='${assignment}';`), "f|1");
+    });
+
     await t.test("restores a synthetic archive into a separate local database", async () => {
       const archive = join(root,"studio-rehearsal.dump");
       const restored = "studio_restore_check";

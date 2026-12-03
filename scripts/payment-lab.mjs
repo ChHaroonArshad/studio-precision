@@ -59,6 +59,8 @@ const rpc = {
   communication_resend: ["p_gym", "p_delivery"],
   nutrition_board: ["p_gym", "p_role", "p_view", "p_query", "p_archived", "p_offset", "p_plan", "p_version", "p_member", "p_day"],
   nutrition_write: ["p_gym", "p_role", "p_request", "p_kind", "p"],
+  member_progress_board: ["p_gym", "p_role", "p_member", "p_offset"],
+  member_progress_write: ["p_gym", "p_request", "p_kind", "p"],
 };
 let fixtures;
 
@@ -207,6 +209,7 @@ export default { ...config, agentRules: false,
     console.log("Local communication worker PostgreSQL port " + dbPort);
   }
   if (nutrition) for (const role of ["admin", "trainer", "member"]) console.log(role + " " + origin + portal(gymA, role) + "/nutrition");
+  if (nutrition) for (const role of ["trainer", "member"]) console.log(role + " " + origin + portal(gymA, role) + "/progress");
   await Promise.race([once(app, "exit"), done]);
 } finally {
   if (app && app.exitCode === null && app.signalCode === null) {
