@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+html[data-private-history="hidden"] body { visibility: hidden; }
+
+body {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
 :root {
   color-scheme: light;
   --background: #f3f0e8;

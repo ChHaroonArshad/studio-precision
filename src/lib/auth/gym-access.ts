@@ -1,5 +1,6 @@
 import "server-only";
 
+import { cache } from "react";
 import { isGymRole, type GymRole } from "@/config/portals";
 import { requireAuthenticatedUser, type AuthenticatedUser } from "@/lib/auth/require-user";
 
@@ -62,7 +63,7 @@ export function resolveActiveGymMemberships(user: AuthenticatedUser) {
   return readMemberships(user);
 }
 
-export async function requireGymAccess(gymId: string): Promise<GymAccess> {
+export const requireGymAccess = cache(async (gymId: string): Promise<GymAccess> => {
   const user = await requireAuthenticatedUser();
   if (user.kind !== "authenticated") return user;
   if (!gymIdPattern.test(gymId)) return { kind: "forbidden" };
@@ -72,7 +73,7 @@ export async function requireGymAccess(gymId: string): Promise<GymAccess> {
   const [membership] = result.memberships;
   if (result.memberships.length > 1) return { kind: "unavailable" };
   return membership ? { kind: "authorized", membership, userId: user.id, firstName: user.firstName, supabase: user.supabase } : { kind: "forbidden" };
-}
+});
 
 export async function requireGymRole(gymId: string, role: GymRole): Promise<GymAccess> {
   const access = await requireGymAccess(gymId);

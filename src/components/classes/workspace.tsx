@@ -139,7 +139,7 @@ export async function ClassWorkspace({membership,supabase,query}:{query:ClassQue
     ? await readWaitlist(supabase,gymId,result.data.sessions.map(session=>session.id)) : null;
   const base=classesHref(gymId,role,{view:view==="upcoming"?undefined:view,page:page===1?undefined:page});
   const tabs=role==="member"?[["upcoming","Browse classes"],["mine","My bookings and waitlist"]]:[["upcoming","Upcoming"],["history","Session history"]];
-  return <PortalShell backHref={gymPortalHref(gymId,role)} backLabel="Back to workspace" operational>
+  return <PortalShell gymId={gymId} backHref={gymPortalHref(gymId,role)} backLabel="Back to workspace" operational>
     <OperationHeader gym={gymName} title={role==="member"?"Classes & bookings":"Class schedule"} emblem={<CalendarDays />}
       detail={role==="gym_admin"?"Publish classes, manage bookings, and review rosters.":role==="trainer"?"Review your upcoming classes and the members booked to attend.":"Find your next session and manage your reservations."} />
     <div className="mt-5 space-y-5">
@@ -202,7 +202,7 @@ export async function ClassRosterPage({membership,supabase,sessionId}:Context&{s
     readClassRoster(supabase,gymId,sessionId), readWaitlist(supabase,gymId,[sessionId],role==="gym_admin"),
   ]);
   const waitlist=queue.kind==="ready"?queue.data[sessionId]:null;
-  return <PortalShell backHref={classesHref(gymId,role)} backLabel="Back to class schedule" operational>
+  return <PortalShell gymId={gymId} backHref={classesHref(gymId,role)} backLabel="Back to class schedule" operational>
     <OperationHeader compact gym={gymName} title={roster.kind==="ready"?roster.data.title:"Class roster"} emblem={<UsersRound />}
       detail={roster.kind==="ready"?sessionDate(roster.data.starts_at,roster.data.timezone)+" · "+roster.data.instructor:"Booking history for your authorized session."} />
     <div className="mt-5 grid gap-4">

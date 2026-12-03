@@ -87,7 +87,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   const refreshTokens = new Map();
   const challenges = new Map();
   const counts = { login: 0, refresh: 0, update: 0, logout: 0, membership: 0, members: 0,
-    memberInserts: 0, memberProfiles: 0, memberUpdates: 0, authRequests: 0, dataRequests: 0,
+    memberInserts: 0, memberProfiles: 0, memberUpdates: 0, authRequests: 0, dataRequests: 0, brandingReads: 0,
     settingsReads: 0, settingsWrites: 0, settingsDirectWrites: 0, planReads: 0, planInserts: 0, planUpdates: 0 };
   const directoryRows = structuredClone(initialDirectoryRows);
   const settingsRows = new Map();
@@ -104,6 +104,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   const notifications = new Map();
   const crm = { leads: [], writes: 0, failure: null };
   const retention = { mode: "pending", scopes: [] };
+  const branding = { rows: new Map(), writes: 0 };
   const platform = {
     gyms: [], invites: new Map(), events: [], calls: 0, revoked: false, otpUsed: false,
     factorId: randomUUID(), challenge: randomUUID(),
@@ -147,6 +148,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   tenant("trainer-assignment-suspended", [[suspendedGym, "trainer"]]);
   tenant("member", [[gymA, "member"]], { first_name: "Riley" });
   tenant("other-admin", [[gymB, "gym_admin"]]);
+  tenant("branding-member-b", [[gymB, "member"]], { first_name: "Morgan" });
   tenant("revoked-member", [[gymA, "member", "revoked"]]);
   tenant("suspended-admin", [[suspendedGym, "gym_admin"]]);
   tenant("multiple", [[gymA, "gym_admin"], [gymB, "trainer"]]);
@@ -220,6 +222,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   dashboard("dashboard-member", gymA, "  Samira Patel  ", [...past, ["My current snapshot", start], ["My next renewal", renewalStart],
     ["Third booked term", membershipEndDate(renewalStart, 1)]]);
   dashboard("dashboard-member", gymB, "Samira Patel", [["Birch future snapshot", renewalStart]]);
+  dashboard("branding-member-b", gymB, "Morgan Reed", [["Birch future snapshot", renewalStart]]);
   dashboard("dashboard-unlinked", gymA, "Casey Unlinked", []);
   dashboard("dashboard-empty", gymA, null, []);
   dashboard("dashboard-expired", gymA, "Expired Member", [["Previous snapshot", "2024-02-29"]]);
@@ -413,10 +416,11 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
     const waitlistOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(class_waitlist_board|class_waitlist_action)$/)?.[1];
     const crmOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(crm_board|crm_write)$/)?.[1];
     const retentionOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(retention_board)$/)?.[1];
+    const brandingOperation = uri.pathname === "/rest/v1/rpc/save_gym_branding" ? "save_gym_branding" : undefined;
     const classReadOrBooking = nativeClasses
       ? uri.pathname.match(/^\/rest\/v1\/rpc\/(class_board|class_roster|change_class_booking)$/)?.[1] : undefined;
     const localOperation = onlineOperation ?? billingOperation ?? communicationOperation ?? nutritionOperation
-      ?? progressOperation ?? mediaOperation ?? waitlistOperation ?? classReadOrBooking ?? crmOperation ?? retentionOperation;
+      ?? progressOperation ?? mediaOperation ?? waitlistOperation ?? classReadOrBooking ?? crmOperation ?? retentionOperation ?? brandingOperation;
     if (paymentDatabase && localOperation) {
       if (!auth) return fail(401, "42501");
       try {
@@ -425,6 +429,27 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       } catch (error) {
         return fail(error?.code === "42501" ? 403 : 500, error?.code ?? "payment_fixture_error");
       }
+    }
+    if (uri.pathname === "/rest/v1/gym_branding") {
+      counts.brandingReads++;
+      const gym = uri.searchParams.get("gym_id")?.slice(3);
+      if (!auth || request.method !== "GET") return fail(403, "42501");
+      if (!["gym_admin", "trainer", "member"].some(role => hasRole(auth, gym, role))) return send(200, []);
+      if (!paymentDatabase) return send(200, [branding.rows.get(gym)].filter(Boolean));
+      try {
+        return send(200, await paymentDatabase(auth.user, "gym_branding", { gym }));
+      } catch (error) {
+        return fail(500, error?.code ?? "branding_fixture_error");
+      }
+    }
+    if (brandingOperation) {
+      if (!managesGym(auth, body.p_gym)) return fail(403, "42501");
+      if ((branding.rows.get(body.p_gym)?.revision ?? 0) !== body.p_revision) return send(200, null);
+      const next = body.p_revision + 1;
+      branding.writes++;
+      branding.rows.set(body.p_gym, body.p_reset ? { revision: next, display_name: null, primary_color: null, accent_color: null,
+        contact_email: null, contact_phone: null, logo: null, tagline: null } : { ...body.p_brand, revision: next });
+      return send(200, next);
     }
     if (retentionOperation) {
       if (!managesGym(auth,body.p_gym)) return fail(403,"42501");
@@ -1246,7 +1271,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   });
   origin = "http://127.0.0.1:" + await listen(server);
   return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests, settingsRows, planRows,
-    assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState, workouts, classes, billing, reports, platform, crm, retention,
+    assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState, workouts, classes, billing, reports, platform, crm, retention, branding,
     tenantId(name) { return tenantFixtures.get(tenantEmail(name)).id; },
     get recoveryLink() { return recoveryLink; },
     revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; },
@@ -1598,6 +1623,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     const requestsBefore = auth.counts.dataRequests;
     const membershipsBefore = auth.counts.membership;
     const attendanceBefore = auth.attendanceState.reads;
+    const brandingBefore = auth.counts.brandingReads;
     const trainerPage = await trainer.request(portal(gymA, "trainer"));
     assertPortal(trainerPage, gymA, "Trainer", "Good to see you, Jordan");
     assert.match(trainerPage.body, /Assigned members/);
@@ -1616,7 +1642,9 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assertDenied(await member.request(portal(gymB, "member")), gymB);
     const attendanceReads = auth.attendanceState.reads - attendanceBefore;
     assert.equal(attendanceReads, 1, "Only the authorized Member portal reads attendance");
-    assert.equal(auth.counts.dataRequests - requestsBefore, auth.counts.membership - membershipsBefore + 6 + attendanceReads);
+    const brandingReads = auth.counts.brandingReads - brandingBefore;
+    assert.equal(brandingReads, 2, "Only the two authorized portals read branding once each");
+    assert.equal(auth.counts.dataRequests - requestsBefore, auth.counts.membership - membershipsBefore + 6 + attendanceReads + brandingReads);
   });
 
   await t.test("assigns, reassigns, searches and ends primary trainer assignments without losing history", async () => {
@@ -2084,6 +2112,68 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     } finally {
       auth.retention.mode="pending";
     }
+  });
+
+  await t.test("validates, saves and resets tenant branding and isolates authenticated workspaces", async () => {
+    const path = settings(gymA) + "/branding";
+    const foreignPath = settings(gymB) + "/branding";
+    const admin = await signInTenant("billing-admin");
+    const otherAdmin = await signInTenant("other-admin");
+    const member = await signInTenant("billing-member");
+    const otherMember = await signInTenant("branding-member-b");
+    const trainer = await signInTenant("trainer");
+    assertRedirect(await browser(origin).request(path), "/login?status=session-required");
+    assertDenied(await admin.request(foreignPath), gymB);
+    assertDenied(await member.request(path), gymA);
+    const page = await admin.request(path);
+    assert.match(page.body, /Gym branding/);
+    assert.match(page.headers.get("cache-control"), /no-store/);
+    const fields = { revision: "0", intent: "save", display_name: "Crimson Training Club", tagline: "Move with purpose",
+      logo: "summit", primary_color: "#702a49", accent_color: "#75582E", contact_email: "club@example.test", contact_phone: "+442079460123" };
+    assert.match((await admin.request(path, formData(page, {...fields, primary_color: "#ffffff"}, "Save branding"))).body, /Review the highlighted fields/);
+    assert.match((await admin.request(path, formData(page, {...fields, tagline: "<script>invalid</script>"}, "Save branding"))).body, /Review the highlighted fields/);
+    assert.equal(auth.branding.writes, 0);
+    assert.match((await admin.request(path, formData(page, fields, "Save branding"))).body, /Gym branding saved/);
+    assert.match((await admin.request(path, formData(page, fields, "Save branding"))).body, /Branding changed in another session/);
+    const second = await otherAdmin.request(foreignPath);
+    assert.match((await otherAdmin.request(foreignPath, formData(second, {...fields, display_name: "Verdant Studio", logo: "orbit",
+      contact_email: "other@example.test", primary_color: "#234737"}, "Save branding"))).body, /Gym branding saved/);
+    const a = await member.request(portal(gymA, "member"));
+    const b = await otherMember.request(portal(gymB, "member"));
+    assert.match(a.body, /Crimson Training Club/);
+    assert.match(a.body, /club@example.test/);
+    assert.doesNotMatch(a.body, /Verdant Studio|other@example.test/);
+    assert.match(b.body, /Verdant Studio/);
+    assert.doesNotMatch(b.body, /Crimson Training Club|club@example.test/);
+    assertDenied(await otherMember.request(portal(gymA, "member")), gymA);
+    assert.match((await trainer.request(portal(gymA,"trainer"))).body,/Crimson Training Club/);
+    const saved = await admin.request(path);
+    assert.match((await admin.request(path, formData(saved, {revision: "1", intent: "reset"}, "Save branding"))).body, /Studio Precision defaults restored/);
+    assert.doesNotMatch((await member.request(portal(gymA,"member"))).body, /Crimson Training Club|club@example.test/);
+    assert.equal(auth.branding.writes, 3);
+  });
+
+  await t.test("publishes one platform manifest and an uncacheable worker on the shared host", async () => {
+    const manifest = await fetch(origin + "/manifest.webmanifest");
+    assert.equal(manifest.status, 200);
+    assert.match(manifest.headers.get("content-type"), /manifest\+json/);
+    const item = await manifest.json();
+    assert.equal(item.id, "/studio-precision");
+    assert.equal(item.scope, "/");
+    assert.equal(item.start_url, "/account");
+    assert.equal(item.display, "standalone");
+    const foreign = await fetch(origin + "/manifest.webmanifest?gym=" + gymB.id, {headers: {"X-Forwarded-Host":"foreign.example.test"}});
+    assert.deepEqual(await foreign.json(), item);
+    for (const size of [192, 512]) {
+      const response = await fetch(new URL(item.icons.find(icon => icon.sizes === `${size}x${size}`).src, origin));
+      assert.match(response.headers.get("content-type"), /image\/png/);
+      const image = Buffer.from(await response.arrayBuffer());
+      assert.equal(image.readUInt32BE(16), size);
+      assert.equal(image.readUInt32BE(20), size);
+    }
+    const worker = await fetch(origin + "/sw.js");
+    assert.match(worker.headers.get("cache-control"), /no-store/);
+    assert.match(await worker.text(), /fetch\(request, \{ cache: "no-store" \}\)/);
   });
 
   await t.test("protects CRM leads, validates writes and searches only the authorized gym", async () => {

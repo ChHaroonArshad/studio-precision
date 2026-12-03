@@ -44,7 +44,7 @@ async function Catalogue({ params, searchParams }: PageProps) {
   ]);
 
   return (
-    <PortalShell backHref={adminHref} backLabel="Gym Admin" operational>
+    <PortalShell gymId={authorizedGym} backHref={adminHref} backLabel="Gym Admin" operational>
       <OperationHeader gym={gymName} title="Membership Plans" emblem={<ListChecks />}
         detail="Set prices and durations for the memberships your gym offers."
         actions={catalogue.kind === "ready" && currency.kind === "ready" ? <Button asChild variant="secondary" size="lg"><a href="#new-plan"><Plus aria-hidden="true" />New plan</a></Button> : undefined} />

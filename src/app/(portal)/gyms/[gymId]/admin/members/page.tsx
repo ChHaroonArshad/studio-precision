@@ -62,7 +62,7 @@ async function DirectoryContent({ params, searchParams }: Props) {
   const firstPage = membersDirectoryHref(gym.gymId, { ...filters, page: 1 });
 
   return (
-    <PortalShell backHref={gymPortalHref(gym.gymId, "gym_admin")} backLabel="Gym Admin" operational>
+    <PortalShell gymId={gym.gymId} backHref={gymPortalHref(gym.gymId, "gym_admin")} backLabel="Gym Admin" operational>
       <OperationHeader compact={adding} gym={gym.gymName} title="Members directory" emblem={<UsersRound />}
         detail="Find member records and manage walk-ins."
         actions={!adding ? <Button asChild size="lg" variant="secondary"><Link href={addHref + "#add-member"} prefetch={false}><Plus aria-hidden="true" />Add member</Link></Button> : undefined} />

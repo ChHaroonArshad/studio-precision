@@ -130,7 +130,7 @@ export async function BillingWorkspace({membership,supabase,query}:Context&{quer
   const base=billingHref(gymId,role);
   const url=(current:BillingView,position?:number)=>billingHref(gymId,role,{view:current==="balances"?undefined:current,q:search,from:from??undefined,to:to??undefined,page:position});
   const tabs:BillingView[]=admin?["balances","unbilled","ledger"]:["balances","ledger"];
-  return <PortalShell backHref={gymPortalHref(gymId,role)} backLabel="Back to workspace" operational>
+  return <PortalShell gymId={gymId} backHref={gymPortalHref(gymId,role)} backLabel="Back to workspace" operational>
     <OperationHeader gym={gymName} title={admin?"Payments & balances":"My billing"} emblem={<CreditCard />}
       detail={admin?"Record confirmed offline payments and review outstanding membership balances.":"Review your membership balances and open payment receipts."} />
     <div className="mt-5 space-y-5">
@@ -176,7 +176,7 @@ export async function BillingReceipt({membership,supabase,entryId}:Context&{entr
   const result=await readReceipt(supabase,gymId,entryId);
   const entry=result.kind==="ready"?result.data:null;
   const base=billingHref(gymId,role);
-  return <PortalShell backHref={billingHref(gymId,role,{view:"ledger"})} backLabel="Back to payment history" operational>
+  return <PortalShell gymId={gymId} backHref={billingHref(gymId,role,{view:"ledger"})} backLabel="Back to payment history" operational>
     <OperationHeader compact gym={gymName} title={entry?receiptLabel(entry.receipt_number):"Payment receipt"} emblem={<ReceiptText />}
       detail={entry?entry.method==="online"?(entry.reversal_of?"Verified provider refund":"Verified online settlement"):entry.reversal_of?"Recorded reversal":"Recorded offline payment":"View an authorized receipt from your payment history."} />
     <div className="mt-5 max-w-2xl">

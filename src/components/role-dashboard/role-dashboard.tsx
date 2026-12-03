@@ -2,6 +2,8 @@ import { ArrowDownRight, CreditCard, LockKeyhole } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { GymContact } from "@/components/brand/gym-identity";
+import type { WorkspaceBrand } from "@/lib/gyms/branding";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,7 +21,7 @@ import { RoleDashboardShell } from "./dashboard-shell";
 type DashboardProps =
   | { role: "trainer"; scope: string; firstName?: string; preview?: never; liveMembership?: never; liveAttendance?: never; liveWorkouts?: never }
   | { role: DashboardRole; scope: string; firstName?: string; preview: DashboardPreview; liveMembership?: never; liveAttendance?: never; liveWorkouts?: never }
-  | { role: "member"; scope: string; firstName?: string; preview?: never; liveMembership: { data: MemberDashboardData; href: string; page: number }; liveAttendance: ReactNode; liveWorkouts: ReactNode };
+  | { role: "member"; scope: string; identity?: WorkspaceBrand; firstName?: string; preview?: never; liveMembership: { data: MemberDashboardData; href: string; page: number }; liveAttendance: ReactNode; liveWorkouts: ReactNode };
 
 const heroSurfaces: Record<DashboardRole, string> = {
   trainer: "bg-[#293b32]",
@@ -172,12 +174,13 @@ function DashboardPanel({ panel, data }: { panel: SectionDefinition; data?: Dash
 export function RoleDashboard(props: DashboardProps) {
   const { role, scope, preview, liveMembership, liveAttendance, liveWorkouts } = props;
   const definition = dashboardDefinitions[role];
+  const identity = "identity" in props ? props.identity : undefined;
   const panels = liveMembership ? [
     ...memberWorkspacePanels().filter(({ id }) => id !== "membership" && id !== "attendance"),
     { id: "payments", title: "Payments", icon: CreditCard },
   ] : definition.panels;
   return (
-    <RoleDashboardShell preview={Boolean(preview)} role={role} scope={scope}>
+    <RoleDashboardShell preview={Boolean(preview)} role={role} scope={scope} identity={identity}>
       {preview ? (
         <p className="mb-3 flex items-center gap-2 text-xs leading-relaxed font-semibold text-muted-foreground">
           <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-gold-deep" /> Synthetic examples for UI review
@@ -208,6 +211,7 @@ export function RoleDashboard(props: DashboardProps) {
           </Reveal>
         ))}
       </div>
+      <GymContact brand={identity?.brand} />
     </RoleDashboardShell>
   );
 }

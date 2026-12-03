@@ -81,7 +81,7 @@ export async function WorkoutDetail({ membership,supabase,workoutId }: { members
   const result = await readWorkouts(supabase,gymId,{ id:workoutId });
   const workout = result.kind === "ready" ? result.rows[0] : undefined;
   const logs = workout ? await readWorkoutSets(supabase,gymId,workout.id) : null;
-  return <PortalShell backHref={workoutsHref(gymId,role,{view:"assignments",member:role === "trainer" ? workout?.member_id : undefined})} backLabel="Back to workouts" operational>
+  return <PortalShell gymId={gymId} backHref={workoutsHref(gymId,role,{view:"assignments",member:role === "trainer" ? workout?.member_id : undefined})} backLabel="Back to workouts" operational>
     <OperationHeader gym={gymName} title={workout?.title ?? "Workout details"} emblem={<Dumbbell />}
       detail={workout ? <span className="flex flex-wrap items-center gap-2"><WorkoutStatus workout={workout} /><time dateTime={workout.scheduled_on}>Scheduled {formatMembershipDate(workout.scheduled_on)}</time></span> : undefined} />
     <div className="mt-5 space-y-4">

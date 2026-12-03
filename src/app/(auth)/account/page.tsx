@@ -8,6 +8,7 @@ import { AuthLoading } from "@/components/auth/auth-loading";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { SignOutButton } from "@/components/auth/sign-out-button";
 import { WorkspaceList } from "@/components/portal/workspace-list";
+import { InstallGuide } from "@/components/pwa/install-guide";
 import { resolveActiveGymMemberships } from "@/lib/auth/gym-access";
 import { requireAuthenticatedUser } from "@/lib/auth/require-user";
 import { readPlatformAccess } from "@/lib/platform/access";
@@ -51,6 +52,7 @@ async function AccountContent() {
       <form action={signOut} className="mt-7">
         <SignOutButton />
       </form>
+      <InstallGuide />
     </div>
   );
 }

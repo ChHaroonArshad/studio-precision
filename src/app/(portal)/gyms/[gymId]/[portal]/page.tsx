@@ -14,6 +14,7 @@ import { MemberWorkoutOverview } from "@/components/workouts/member-overview";
 import { gymPortalHref, roleForPortal } from "@/config/portals";
 import { attendancePage } from "@/lib/attendance/filters";
 import { requireGymRole } from "@/lib/auth/gym-access";
+import { readWorkspaceBrand } from "@/lib/gyms/read-branding";
 import { readMemberDashboard } from "@/lib/memberships/member-dashboard";
 import { membershipHistoryPage } from "@/lib/memberships/read";
 import { trainerPage, trainerSearch } from "@/lib/trainers/routes";
@@ -40,10 +41,10 @@ async function PortalContent({ params, searchParams }: PortalProps) {
     const { gymId, gymName } = access.membership;
     const query = await searchParams;
     const page = membershipHistoryPage(query.membershipPage);
-    const data = await readMemberDashboard(access.supabase, gymId, page);
+    const [data, identity] = await Promise.all([readMemberDashboard(access.supabase, gymId, page), readWorkspaceBrand(gymId)]);
     const firstName = data.kind === "ready" || data.kind === "unlinked" ? data.firstName : undefined;
     const href = gymPortalHref(gymId, "member");
-    return <RoleDashboard firstName={firstName} role="member" scope={gymName}
+    return <RoleDashboard firstName={firstName} role="member" scope={identity?.brand?.display_name ?? gymName} identity={identity}
       liveMembership={{ data, href, page }}
       liveWorkouts={<Suspense fallback={<Skeleton className="h-32 w-full rounded-2xl motion-reduce:animate-none" aria-label="Loading assigned workouts" />}>
         <MemberWorkoutOverview gymId={gymId} supabase={access.supabase} />

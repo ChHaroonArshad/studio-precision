@@ -1,5 +1,6 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Instrument_Serif, Manrope } from "next/font/google";
+import { BrowserLifecycle } from "@/components/pwa/browser-lifecycle";
 import "./globals.css";
 
 const manrope = Manrope({
@@ -23,14 +24,17 @@ export const metadata: Metadata = {
     template: "%s | Studio Precision",
   },
   description: "A refined operations workspace for modern fitness studios.",
+  icons: { apple: "/pwa/studio-192.png" },
 };
+
+export const viewport: Viewport = { themeColor: "#293f35", viewportFit: "cover" };
 
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" className={`${manrope.variable} ${instrumentSerif.variable}`}>
-      <body>{children}</body>
+      <body><BrowserLifecycle />{children}</body>
     </html>
   );
 }

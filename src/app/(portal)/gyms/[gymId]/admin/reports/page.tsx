@@ -64,7 +64,7 @@ async function Content({params,searchParams}:Props) {
   const detail=report?.kind==="unconfigured"||clock?.kind==="unconfigured"?"Configure the gym timezone in Gym Settings to run reports."
     :report?.kind==="pending"?"Reporting is awaiting database activation."
     :report?.kind==="limited"?"Report request limit reached. Try again in a minute.":"The report is unavailable. Reload and try again.";
-  return <PortalShell backHref={gymPortalHref(gym,"gym_admin")} backLabel="Gym Admin" operational>
+  return <PortalShell gymId={gym} backHref={gymPortalHref(gym,"gym_admin")} backLabel="Gym Admin" operational>
     <OperationHeader gym={gymName} title="Reports & reconciliation" emblem={<ChartNoAxesCombined />}
       detail="Review gym activity, membership trends, and recorded collections by reporting period."
       actions={report?.kind==="ready"?<Button asChild variant="secondary"><a href={reportsHref(gym,{from,to},true)}><Download aria-hidden="true" />Export summary CSV</a></Button>:null} />

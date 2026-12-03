@@ -22,6 +22,13 @@ const nextConfig: NextConfig = {
         { key: "Content-Security-Policy", value: "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'" },
         { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
       ],
+    }, {
+      source: "/sw.js",
+      headers: [
+        { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+        { key: "Content-Type", value: "text/javascript; charset=utf-8" },
+        { key: "Content-Security-Policy", value: "default-src 'self'; connect-src 'self'" },
+      ],
     }];
   },
   turbopack: {

@@ -4,19 +4,21 @@ import type { ReactNode } from "react";
 
 import { signOut } from "@/app/(auth)/actions";
 import { SignOutButton } from "@/components/auth/sign-out-button";
+import { BrandSurface } from "@/components/brand/gym-identity";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { WorkspaceBrand } from "@/lib/gyms/branding";
 
 import { dashboardDefinitions, type DashboardRole } from "./config";
 import { RoleMobileNavigation, RoleSidebar } from "./navigation";
 
-export function RoleDashboardShell({ role, scope, preview, children }: {
-  role: DashboardRole; scope: string; preview: boolean; children: ReactNode;
+export function RoleDashboardShell({ role, scope, preview, identity, children }: {
+  role: DashboardRole; scope: string; preview: boolean; identity?: WorkspaceBrand; children: ReactNode;
 }) {
-  const navigation = { role, scope, preview };
+  const navigation = { role, scope, preview, identity };
 
   return (
-    <div className="min-h-dvh bg-background lg:grid lg:grid-cols-[15rem_minmax(0,1fr)]">
+    <BrandSurface identity={identity} className="min-h-dvh bg-background lg:grid lg:grid-cols-[15rem_minmax(0,1fr)]">
       <a className="sr-only z-[60] focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:rounded-md focus:bg-surface-raised focus:px-4 focus:py-3"
         href="#role-main">Skip to content</a>
       <RoleSidebar {...navigation} />
@@ -27,7 +29,7 @@ export function RoleDashboardShell({ role, scope, preview, children }: {
               <RoleMobileNavigation {...navigation} />
               <div className="min-w-0">
                 <span className="block truncate text-sm font-bold text-foreground">{dashboardDefinitions[role].navTitle}</span>
-                <span className="block truncate text-xs text-muted-foreground lg:hidden">{scope}</span>
+                <span className="block truncate text-xs font-semibold text-[var(--gym-primary,var(--muted-foreground))] lg:hidden">{identity?.brand?.display_name ?? scope}</span>
               </div>
             </div>
             {preview ? <Badge className="shrink-0" variant="gold">Preview data</Badge> : (
@@ -46,7 +48,7 @@ export function RoleDashboardShell({ role, scope, preview, children }: {
           {children}
         </main>
       </div>
-    </div>
+    </BrandSurface>
   );
 }
 

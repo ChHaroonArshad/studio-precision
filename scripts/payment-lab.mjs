@@ -21,7 +21,9 @@ const nutrition = process.argv.includes("--nutrition");
 const mediaPreview = process.argv.includes("--exercise-media-preview");
 const nativeClasses = process.argv.includes("--class-waitlist");
 const retention = process.argv.includes("--retention");
-const crm = process.argv.includes("--crm") || retention;
+const branding = process.argv.includes("--branding");
+const brandingProduction = branding && process.argv.includes("--production");
+const crm = process.argv.includes("--crm") || retention || branding;
 const syntheticExerciseId = "1686c72d-aa0d-40ef-9a0a-b1fe3f59ea77";
 const bin = process.env.STUDIO_TEST_POSTGRES_BIN;
 assert.ok(bin, "Set STUDIO_TEST_POSTGRES_BIN to a local PostgreSQL 17+ bin directory.");
@@ -76,17 +78,24 @@ const rpc = {
   crm_board: ["p_gym","p_view","p_lead","p_search","p_stage","p_offset"],
   crm_write: ["p_gym","p_lead","p_revision","p_request","p_kind","p"],
   retention_board: ["p_gym","p_view","p_signal","p_search","p_offset"],
+  save_gym_branding: ["p_gym","p_revision","p_reset","p_brand"],
 };
 let fixtures;
 
 async function paymentDatabase(user, name, input) {
-  assert.ok(Object.hasOwn(rpc, name));
+  assert.ok(name === "gym_branding" || Object.hasOwn(rpc, name));
   const keys = rpc[name];
   const client = await fixtures.connect();
   try {
     await client.query("begin; set local role authenticated");
     const claims = { sub: user.id, role: "authenticated", is_anonymous: user.is_anonymous === true };
     await client.query("select set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claims',$2,true)", [user.id, JSON.stringify(claims)]);
+    if (name === "gym_branding") {
+      const result = await client.query(`select display_name,tagline,logo,primary_color,accent_color,contact_email,contact_phone,revision
+        from public.gym_branding where gym_id=$1`, [input.gym]);
+      await client.query("commit");
+      return result.rows;
+    }
     const result = await client.query(`select public.${name}(${keys.map((_, index) => "$" + (index + 1)).join(",")}) as value`,
       keys.map(key => input[key] ?? null));
     await client.query("commit");
@@ -178,6 +187,19 @@ try {
       }
     }
     if (retention) await seedRetentionFixtures(db,{ gym:gymA.id, admin, trainer:auth.tenantId("trainer"), customer, plan });
+    if (branding) {
+      const otherAdmin = auth.tenantId("other-admin");
+      const otherMember = auth.tenantId("branding-member-b");
+      await db.query(`insert into auth.users(id,email,email_confirmed_at) values($1,'branding-member-b@example.test',now());`, [otherMember]);
+      await db.query(`insert into public.gym_members(gym_id,user_id,role,status) values($1,$2,'member','active');`, [gymB.id, otherMember]);
+      for (const [gym, user, display_name, tagline, logo, primary_color, accent_color] of [
+        [gymA.id, admin, "Aster Training Club", "Strength in the details", "summit", "#702A49", "#75582E"],
+        [gymB.id, otherAdmin, "Birch Movement Studio", "Find your rhythm", "orbit", "#234737", "#354466"],
+      ]) {
+        assert.equal(await paymentDatabase({ id: user }, "save_gym_branding", { p_gym: gym, p_revision: 0, p_reset: false,
+          p_brand: { display_name, tagline, logo, primary_color, accent_color, contact_email: "desk@example.test" } }), 1);
+      }
+    }
     if (nutrition) await seedNutritionFoods(paymentDatabase, gymA.id, admin);
     if (nativeClasses) {
       const trainer = auth.tenantId("trainer");
@@ -247,13 +269,18 @@ export default { ...config, agentRules: false,
   turbopack: { ...config.turbopack, root: ${JSON.stringify(root)} },
 };
 `);
-  const appEnv = { ...env, NODE_ENV: "development", STUDIO_EXERCISE_MEDIA: "0", NEXT_TELEMETRY_DISABLED: "1", APP_ORIGIN: origin,
+  const appEnv = { ...env, NODE_ENV: brandingProduction ? "production" : "development", STUDIO_EXERCISE_MEDIA: "0", NEXT_TELEMETRY_DISABLED: "1", APP_ORIGIN: origin,
     NEXT_PUBLIC_SUPABASE_URL: auth.origin, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_loopback_test",
-    STUDIO_PAYMENT_SIMULATOR: "1", STUDIO_PAYMENT_SIMULATOR_ORIGIN: origin,
+    STUDIO_PAYMENT_SIMULATOR: brandingProduction ? "0" : "1", STUDIO_PAYMENT_SIMULATOR_ORIGIN: origin,
     STUDIO_PAYMENT_SIMULATOR_SECRET: randomBytes(32).toString("hex"),
     STUDIO_PAYMENT_INGEST_DATABASE_URL: `postgresql://studio_payment_lab_delivery@127.0.0.1:${dbPort}/postgres`,
   };
-  app = spawn(process.execPath, [require.resolve("next/dist/bin/next"), "dev", "--hostname", "127.0.0.1", "--port", String(appPort)], {
+  if (brandingProduction) {
+    const build = spawn(process.execPath, [require.resolve("next/dist/bin/next"), "build"], { cwd: appDir, env: appEnv, stdio: "inherit" });
+    const [status] = await once(build, "exit");
+    assert.equal(status, 0, "The isolated production preview must build successfully.");
+  }
+  app = spawn(process.execPath, [require.resolve("next/dist/bin/next"), brandingProduction ? "start" : "dev", "--hostname", "127.0.0.1", "--port", String(appPort)], {
     cwd: appDir, env: appEnv, stdio: "inherit",
   });
   console.log("Payment lab uses a newly seeded disposable PostgreSQL cluster.");
@@ -268,6 +295,11 @@ export default { ...config, agentRules: false,
   if (nativeClasses) for (const role of ["admin", "trainer", "member"]) console.log(role + " " + origin + portal(gymA, role) + "/classes");
   if (crm) console.log("CRM " + origin + portal(gymA, "admin") + "/leads");
   if (retention) console.log("Retention " + origin + portal(gymA, "admin") + "/retention");
+  if (branding) {
+    for (const gym of [gymA, gymB]) for (const role of ["admin", "member"]) {
+      console.log("Branding " + origin + portal(gym, role) + (role === "admin" ? "/settings/branding" : ""));
+    }
+  }
   await Promise.race([once(app, "exit"), done]);
 } finally {
   if (app && app.exitCode === null && app.signalCode === null) {

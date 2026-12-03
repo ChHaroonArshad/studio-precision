@@ -173,7 +173,7 @@ export function CrmWorkspace({ membership, supabase, filter }: {
 }) {
   const { gymId, gymName } = membership;
   const root = crmHref(gymId);
-  return <PortalShell operational backHref={gymPortalHref(gymId, "gym_admin")} backLabel="Back to workspace">
+  return <PortalShell gymId={gymId} operational backHref={gymPortalHref(gymId, "gym_admin")} backLabel="Back to workspace">
     <OperationHeader gym={gymName} title="Leads & referrals" emblem={<BriefcaseBusiness aria-hidden="true" />}
       detail="Track enquiries, run trial visits, and review how leads become members." />
     <div className="mt-5 space-y-5">

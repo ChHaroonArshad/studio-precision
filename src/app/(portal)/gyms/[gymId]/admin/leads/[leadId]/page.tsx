@@ -26,7 +26,7 @@ async function Content({ params, searchParams }: Props) {
   const { gymId: gym, gymName } = access.membership;
   const result = await readCrm(access.supabase, gym, "detail", detailSchema, { lead: leadId, page });
   if (result.kind === "missing") notFound();
-  if (result.kind !== "ready") return <PortalShell operational backHref={crmHref(gym)} backLabel="Back to leads">
+  if (result.kind !== "ready") return <PortalShell gymId={gym} operational backHref={crmHref(gym)} backLabel="Back to leads">
     <CrmUnavailable pending={result.kind === "pending"} />
   </PortalShell>;
   return <LeadDetail gym={gym} gymName={gymName} value={result.data} page={page} />;

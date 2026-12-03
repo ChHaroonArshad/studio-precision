@@ -14,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { gymPortalHref } from "@/config/portals";
 import { requireGymRole } from "@/lib/auth/gym-access";
 import { gymCurrencies } from "@/lib/gyms/currencies";
+import { brandingHref } from "@/lib/gyms/branding";
 import { gymSettingsHref, gymSettingsRowSchema, weekdays } from "@/lib/gyms/settings";
 import { saveGymSettings } from "./actions";
 
@@ -51,9 +52,10 @@ async function SettingsContent({ params }: { params: Promise<{ gymId: string }> 
   const currencyNames = new Intl.DisplayNames("en", { type: "currency" });
 
   return (
-    <PortalShell backHref={adminHref} backLabel="Gym Admin" operational>
+    <PortalShell backHref={adminHref} backLabel="Gym Admin" operational gymId={membership.gymId}>
       <OperationHeader gym={gymName} title="Gym Settings" emblem={<Settings2 />}
-        detail="Update your gym profile, local time, billing currency, and weekly hours." />
+        detail="Update your gym profile, local time, billing currency, and weekly hours."
+        actions={<Button asChild variant="secondary"><Link href={brandingHref(membership.gymId)} prefetch={false}>Gym branding</Link></Button>} />
       {unavailable ? (
         <Card className="mt-6 space-y-3 rounded-2xl px-5 py-6 sm:px-7" role="status">
           <h2 className="text-base font-bold text-foreground">{pending ? "Settings activation pending" : "Settings could not be loaded"}</h2>

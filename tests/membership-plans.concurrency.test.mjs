@@ -549,6 +549,16 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
       assert.equal(await query(`select used from studio_private.operation_budgets where actor='${reportingAdmin}' and operation='report';`),"30");
     });
 
+    await t.test("competing branding edits produce one version and one private audit event", async () => {
+      const save = (name) => `select coalesce(public.save_gym_branding('${planFirstGym}',0,false,
+        jsonb_build_object('display_name','${name}'))::text,'stale');`;
+      const raced = await assertRace(save("First Studio"), save("Second Studio"));
+      assert.equal(raced.leader, "1");
+      assert.equal(raced.follower, "stale");
+      assert.equal(await query(`select display_name,revision from public.gym_branding where gym_id='${planFirstGym}'`), "First Studio|1");
+      assert.equal(await query(`select action,revision,actor_id from studio_private.gym_branding_activity where gym_id='${planFirstGym}'`), `save|1|${user}`);
+    });
+
     await t.test("racing provisioning and acceptance create one gym and one first Admin", async () => {
       const staff = "61900000-0000-4000-8000-000000000021";
       const recipient = "61900000-0000-4000-8000-000000000022";

@@ -6,14 +6,15 @@ import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
 
-import { BrandMark } from "@/components/brand/brand-mark";
+import { BrandSurface, GymIdentity } from "@/components/brand/gym-identity";
 import { Button } from "@/components/ui/button";
 import { studioEase, studioMotion } from "@/lib/motion";
 import { cn } from "@/lib/utils";
+import type { WorkspaceBrand } from "@/lib/gyms/branding";
 
 import { dashboardDefinitions, dashboardOverview, memberWorkspacePanels, type DashboardRole } from "./config";
 
-type NavigationProps = { role: DashboardRole; scope: string; preview: boolean };
+type NavigationProps = { role: DashboardRole; scope: string; preview: boolean; identity?: WorkspaceBrand };
 
 function subscribeToSection(onChange: () => void) {
   window.addEventListener("hashchange", onChange);
@@ -28,12 +29,13 @@ function subscribeToMotionPreference(onChange: () => void) {
   return () => media.removeEventListener("change", onChange);
 }
 
-function SidebarContent({ role, scope, preview, onNavigate, onPreviewNavigate }: NavigationProps & {
+function SidebarContent({ role, scope, preview, identity, onNavigate, onPreviewNavigate }: NavigationProps & {
   onNavigate?: (event: MouseEvent<HTMLAnchorElement>, id: string) => void;
   onPreviewNavigate?: () => void;
 }) {
   const definition = dashboardDefinitions[role];
   const ScopeIcon = definition.scopeIcon;
+  const brandedNavigation = Boolean(identity?.brand?.primary_color || identity?.brand?.accent_color);
   const liveMember=role==="member"&&!preview;
   const panels=liveMember?memberWorkspacePanels():definition.panels;
   const items = [dashboardOverview, ...panels.flatMap((panel) => panel.navLabel
@@ -43,9 +45,9 @@ function SidebarContent({ role, scope, preview, onNavigate, onPreviewNavigate }:
   const current = items.some((item) => item.id === hash) ? hash : dashboardOverview.id;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-surface">
+    <BrandSurface identity={identity} className="flex h-full min-h-0 flex-col bg-surface">
       <div className="shrink-0 border-b border-border/75 px-5 py-5">
-        <BrandMark />
+        <GymIdentity identity={identity} className={onNavigate ? "pr-9" : undefined} />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-3.5 pt-5 pb-4 [scrollbar-width:thin]">
         <div className="mx-1 mb-6 flex items-center gap-3 rounded-lg border border-border bg-background px-3 py-3">
@@ -65,12 +67,12 @@ function SidebarContent({ role, scope, preview, onNavigate, onPreviewNavigate }:
                   aria-current={current === id ? "location" : undefined}
                   className={cn(
                     "motion-control relative flex min-h-11 items-center gap-3 rounded-md px-3.5 text-sm font-semibold transition-colors",
-                    current === id ? "bg-sage-soft text-sage-deep" : "text-muted-foreground hover:bg-background hover:text-foreground",
+                    current === id ? (brandedNavigation ? "bg-background text-[var(--gym-primary)]" : "bg-sage-soft text-sage-deep") : "text-muted-foreground hover:bg-background hover:text-foreground",
                   )}
                   href={"#" + id}
                   onClick={onNavigate ? (event) => onNavigate(event, id) : undefined}
                 >
-                  {current === id ? <span aria-hidden="true" className="absolute inset-y-2.5 left-0 w-0.5 rounded-full bg-sage-deep" /> : null}
+                  {current === id ? <span aria-hidden="true" className="absolute inset-y-2.5 left-0 w-0.5 rounded-full bg-[var(--gym-accent,var(--sage-deep))]" /> : null}
                   <Icon aria-hidden="true" className="size-[17px] shrink-0" />
                   {title}
                 </a>
@@ -100,7 +102,7 @@ function SidebarContent({ role, scope, preview, onNavigate, onPreviewNavigate }:
           </nav>
         ) : null}
       </div>
-    </div>
+    </BrandSurface>
   );
 }
 

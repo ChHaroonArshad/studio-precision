@@ -140,7 +140,7 @@ export function LeadDetail({ gym, gymName, value, page }: { gym: string; gymName
   const { lead, activity } = value.data;
   const root = crmHref(gym);
   const open = lead.stage !== "converted" && lead.stage !== "lost";
-  return <PortalShell operational backHref={root} backLabel="Back to leads">
+  return <PortalShell gymId={gym} operational backHref={root} backLabel="Back to leads">
     <OperationHeader gym={gymName} title={lead.name} emblem={<UserRound aria-hidden="true" />} compact
       detail={<span className="flex flex-wrap items-center gap-2"><StageBadge stage={lead.stage} />{sourceLabels[lead.source]} enquiry</span>} />
     {/* // MOTION: Move the profile and next steps into place together, with reduced-motion handling in OperationReveal. */}

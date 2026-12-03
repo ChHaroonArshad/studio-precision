@@ -40,7 +40,7 @@ async function Content({ params, searchParams }: Props) {
   ]);
   const parsedInbox = inboxResponse.safeParse(inbox.data);
   const parsedDelivery = deliveryResponse.safeParse(delivery?.data);
-  return <PortalShell operational backHref={href} backLabel="Back to workspace">
+  return <PortalShell gymId={p_gym} operational backHref={href} backLabel="Back to workspace">
     <OperationHeader title="Notifications" gym={access.membership.gymName} emblem={<Bell aria-hidden="true" />}
       detail="Membership, classes, training, and billing updates from your gym." />
     {parsedInbox.success && (view !== "delivery" || parsedDelivery.success)

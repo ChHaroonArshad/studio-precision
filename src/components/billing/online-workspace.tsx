@@ -131,7 +131,7 @@ export async function OnlinePaymentWorkspace({ membership, supabase, query }: {
     return path + "?" + params;
   }
 
-  return <PortalShell backHref={base} backLabel="Back to billing" operational>
+  return <PortalShell gymId={gym} backHref={base} backLabel="Back to billing" operational>
     <OperationHeader gym={gymName} title="Online payments" emblem={<CreditCard aria-hidden="true" />}
       detail={admin ? "Review checkout activity, provider refunds, and the entries matched to your gym’s ledger." : "Review payment activity and open receipts after a verified settlement."} />
     <div className="mt-5 space-y-5">

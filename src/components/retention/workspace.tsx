@@ -99,7 +99,7 @@ async function Results({ query, gym, supabase }: Request) {
 
 export function RetentionWorkspace({ membership, query, supabase }: Omit<Request, "gym"> & { membership: GymMembership }) {
   const { gymId: gym, gymName } = membership;
-  return <PortalShell operational backHref={gymPortalHref(gym, "gym_admin")} backLabel="Back to workspace">
+  return <PortalShell gymId={gym} operational backHref={gymPortalHref(gym, "gym_admin")} backLabel="Back to workspace">
     <OperationHeader gym={gymName} title="Retention insights" emblem={<Activity aria-hidden="true" />}
       detail="Review recorded activity and decide where a conversation or schedule change might help." />
     <div className="mt-5 space-y-5">

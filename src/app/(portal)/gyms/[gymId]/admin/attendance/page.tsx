@@ -40,7 +40,7 @@ async function AttendanceContent({ params, searchParams }: Props) {
   const ready = clock.kind === "ready" && log?.kind === "ready" && candidates !== null;
 
   return (
-    <PortalShell backHref={gymPortalHref(gym, "gym_admin")} backLabel="Gym Admin" operational>
+    <PortalShell gymId={gym} backHref={gymPortalHref(gym, "gym_admin")} backLabel="Gym Admin" operational>
       <OperationHeader gym={gymName} title="Attendance" emblem={<ScanLine />}
         detail="Record member visits and review the gym’s daily attendance." />
       {ready ? (

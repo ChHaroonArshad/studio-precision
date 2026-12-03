@@ -49,7 +49,7 @@ async function Content({ params, searchParams }: Props) {
   const result = view === "foods" ? librarySchema.safeParse(data)
     : view === "plans" ? plansSchema.safeParse(data) : diarySchema.safeParse(data);
 
-  return <PortalShell operational backHref={href} backLabel="Back to workspace">
+  return <PortalShell gymId={gym} operational backHref={href} backLabel="Back to workspace">
     <OperationHeader gym={gymName} title="Nutrition" emblem={<Apple aria-hidden="true" />}
       detail="Explore the gym’s food library and build practical habits around training." />
     {!error && result.success

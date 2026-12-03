@@ -37,7 +37,7 @@ async function Content({ params }: Props) {
   const entries = exerciseMediaList.safeParse(listing.data);
   const available = mediaEnabled();
   const name = typeof exercise.data?.name === "string" ? exercise.data.name : "Exercise media";
-  return <PortalShell operational backHref={workoutsHref(gym, role, { view: "library" })} backLabel="Back to exercise library">
+  return <PortalShell gymId={gym} operational backHref={workoutsHref(gym, role, { view: "library" })} backLabel="Back to exercise library">
     <OperationHeader title={name} gym={access.membership.gymName} emblem={<Clapperboard aria-hidden="true" />}
       detail="Manage photos, thumbnails, and instructional clips for this exercise." />
     {!exercise.error && !exercise.data ? <p className={"mt-5 " + panel}>This exercise is unavailable.</p>

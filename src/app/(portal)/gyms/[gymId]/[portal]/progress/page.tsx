@@ -32,7 +32,7 @@ async function Content({ params, searchParams }: Props) {
     p_offset: (page - 1) * 12,
   });
   const decoded = progressBoard.safeParse(data);
-  return <PortalShell operational backHref={root} backLabel="Back to workspace">
+  return <PortalShell gymId={gym} operational backHref={root} backLabel="Back to workspace">
     <OperationHeader gym={access.membership.gymName} title={role === "member" ? "My progress" : "Progress review"}
       emblem={<ChartLine aria-hidden="true" />} detail={role === "member" ? "Record measurements, track training, and set your own goals."
         : "Review progress shared by your currently assigned members."} />

@@ -99,7 +99,7 @@ export async function TrainerRoster({ membership, supabase, page }: GymContext &
   const { gymId, gymName } = membership;
   const path = trainerRosterHref(gymId);
   const result = await readTrainerRoster(supabase, gymId, { offset: (page - 1) * trainerPageSize });
-  return <PortalShell backHref={gymPortalHref(gymId, "gym_admin")} backLabel="Gym Admin" operational>
+  return <PortalShell backHref={gymPortalHref(gymId, "gym_admin")} backLabel="Gym Admin" operational gymId={gymId}>
     <OperationHeader gym={gymName} title="Trainers" detail="Review trainer access and manage member assignments." emblem={<UserRoundCog />} />
     {result.kind !== "ready" ? <ReadFailure kind={result.kind} retry={trainerListingHref(path, { page })} /> : (
       <section className="mt-6" aria-labelledby="trainer-roster-heading">
@@ -131,7 +131,7 @@ export async function AdminTrainerDetails({ membership, supabase, trainerId, his
     readTrainerRoster(supabase, gymId, { trainerId, limit: 1 }), readTrainerAssignments(supabase, gymId, { trainerId, history, page }),
   ]);
   const trainer = roster.kind === "ready" ? roster.rows[0] : undefined;
-  return <PortalShell backHref={trainerRosterHref(gymId)} backLabel="Back to Trainers" operational>
+  return <PortalShell backHref={trainerRosterHref(gymId)} backLabel="Back to Trainers" operational gymId={gymId}>
     <OperationHeader gym={gymName} title={trainer ? trainerLabel(trainer.trainer_name, trainer.trainer_id) : "Trainer assignments"} emblem={<UserRoundCheck />}
       detail={trainer ? <span className="flex flex-wrap items-center gap-2.5"><TrainerStatus status={trainer.trainer_status} />
         <span className="tabular-nums">{number.format(trainer.member_count)} assigned {trainer.member_count === 1 ? "member" : "members"}</span></span> : "Review the trainer’s current and ended assignments."} />
@@ -167,7 +167,7 @@ export async function TrainerWorkspace({ membership, supabase, firstName, search
   ]);
   const summaryResult = summary ?? result;
   const total = summaryResult.kind === "ready" ? summaryResult.rows[0]?.total_count ?? 0 : null;
-  return <PortalShell operational>
+  return <PortalShell operational gymId={gymId}>
     <OperationHeader gym={gymName} title={firstName ? `Good to see you, ${firstName}` : "Welcome back"} headingId="role-heading" emblem={<UserRoundCheck />}
       detail="Trainer workspace · Find the members currently assigned to you."
       actions={<><Button variant="secondary" asChild><Link href={workoutsHref(gymId,"trainer")} prefetch={false}><Dumbbell aria-hidden="true" />Workouts</Link></Button>
@@ -210,7 +210,7 @@ export async function TrainerMemberDetails({ membership, supabase, memberId }: G
   const { gymId, gymName } = membership;
   const result = await readTrainerAssignments(supabase, gymId, { memberId, limit: 1 });
   const member = result.kind === "ready" ? result.rows[0] : undefined;
-  return <PortalShell backHref={gymPortalHref(gymId, "trainer")} backLabel="Back to assigned members" operational>
+  return <PortalShell backHref={gymPortalHref(gymId, "trainer")} backLabel="Back to assigned members" operational gymId={gymId}>
     <OperationHeader gym={gymName} title={member?.full_name ?? "Assigned member"} emblem={member ? <span className="text-base font-extrabold">{memberInitials(member.full_name)}</span> : <UserRoundCheck />}
       detail={member ? <span className="tabular-nums [overflow-wrap:anywhere]">{member.member_number}</span> : "Trainer workspace"}
       actions={member ? <Button variant="secondary" asChild><Link href={workoutsHref(gymId,"trainer",{view:"assignments",member:memberId})} prefetch={false}><Dumbbell aria-hidden="true" />Member workouts</Link></Button> : null} />

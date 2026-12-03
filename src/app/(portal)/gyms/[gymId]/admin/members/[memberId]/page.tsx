@@ -63,7 +63,7 @@ async function ProfileContent({ params, searchParams }: Props) {
     const missing = result.kind === "missing";
     const pending = !missing && result.grantMissing;
     return (
-      <PortalShell backHref={backHref} backLabel="Back to Members" operational>
+      <PortalShell gymId={gym.gymId} backHref={backHref} backLabel="Back to Members" operational>
         <Card className="mt-6 rounded-2xl p-5 sm:p-6">
           <h1 className="type-section-title text-foreground">
             {missing ? "Member not found" : pending ? "Member profile access is pending" : "Member profile could not be loaded"}
@@ -89,7 +89,7 @@ async function ProfileContent({ params, searchParams }: Props) {
   const editHref = profileHref + (profileHref.includes("?") ? "&" : "?") + "edit=1";
 
   return (
-    <PortalShell backHref={backHref} backLabel="Back to Members" operational>
+    <PortalShell gymId={gym.gymId} backHref={backHref} backLabel="Back to Members" operational>
       <OperationHeader compact={editing || query.membership === "manage"} gym={gym.gymName} title={member.full_name}
         emblem={<span className="text-lg font-extrabold sm:text-xl">{memberInitials(member.full_name)}</span>}
         detail={<span className="flex flex-wrap items-center gap-2.5"><span className="type-number [overflow-wrap:anywhere]">{member.member_number}</span><MemberStatus active={active} /></span>}

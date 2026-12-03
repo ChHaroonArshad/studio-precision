@@ -200,7 +200,7 @@ export function WorkoutWorkspace({membership,userId,supabase,query}:Context&{que
   const view=role==="member"?"assignments":query.view==="assignments"||query.view==="templates"?query.view:"library";
   const page=pageNumber(query.page);
   const tabs=[{key:"library",label:"Exercise library"},{key:"templates",label:"Templates"},{key:"assignments",label:"Assignments"}];
-  return <PortalShell backHref={gymPortalHref(gymId,role)} backLabel={role==="member"?"Member portal":role==="trainer"?"Trainer workspace":"Gym Admin"} operational>
+  return <PortalShell gymId={gymId} backHref={gymPortalHref(gymId,role)} backLabel={role==="member"?"Member portal":role==="trainer"?"Trainer workspace":"Gym Admin"} operational>
     <OperationHeader gym={gymName} title="Workouts" emblem={<Dumbbell />} detail={role==="member"?"Follow your training plan, record sets, and review completed workouts.":"Build training sessions and review workout progress in this gym."} />
     {role!=="member"?<nav aria-label="Workout sections" className="mt-5 flex flex-wrap gap-2">{tabs.map(tab=><Button asChild variant={tab.key===view?"primary":"secondary"} key={tab.key}>
       <Link href={workoutsHref(gymId,role,{view:tab.key})} prefetch={false} aria-current={tab.key===view?"page":undefined}>{tab.label}</Link></Button>)}</nav>:null}

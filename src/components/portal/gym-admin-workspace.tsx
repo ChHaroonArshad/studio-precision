@@ -1,6 +1,6 @@
 import "server-only";
 
-import { Activity, Apple, Bell, BriefcaseBusiness, Building2, CalendarDays, ChartNoAxesCombined, CreditCard, Dumbbell, ListChecks, ScanLine, Settings2, UserRoundCheck, UsersRound } from "lucide-react";
+import { Activity, Apple, Bell, BriefcaseBusiness, Building2, CalendarDays, ChartNoAxesCombined, CreditCard, Dumbbell, ListChecks, Palette, ScanLine, Settings2, UserRoundCheck, UsersRound } from "lucide-react";
 import { Suspense } from "react";
 
 import { OperationReveal } from "@/components/operations/reveal";
@@ -15,6 +15,7 @@ import type { AuthenticatedUser } from "@/lib/auth/require-user";
 import { billingHref } from "@/lib/billing/model";
 import { crmHref } from "@/lib/crm/model";
 import { gymSettingsHref } from "@/lib/gyms/settings";
+import { brandingHref } from "@/lib/gyms/branding";
 import { membersDirectoryHref } from "@/lib/members/directory-filters";
 import { membershipPlansHref } from "@/lib/membership-plans/catalogue";
 import { formatMembershipDate } from "@/lib/memberships/dates";
@@ -97,6 +98,7 @@ export function GymAdminWorkspace({ membership, supabase }: { membership: GymMem
     { title: "Retention insights", description: "Review recorded engagement, upcoming renewals, and workload.", href: retentionHref(gymId), icon: Activity },
     { title: "Membership Plans", description: "Manage the plans available for new memberships.", href: membershipPlansHref(gymId), icon: ListChecks, gold: true },
     { title: "Gym Settings", description: "Manage the gym name, timezone, currency, and opening hours.", href: gymSettingsHref(gymId), icon: Settings2 },
+    { title: "Gym branding", description: "Preview and update your gym’s workspace identity.", href: brandingHref(gymId), icon: Palette },
     { title: "Trainers", description: "Review trainer access and manage member assignments.", href: trainerRosterHref(gymId), icon: UserRoundCheck },
     { title: "Workouts", description: "Manage the exercise library and review training progress.", href: workoutsHref(gymId,"gym_admin"), icon: Dumbbell },
     { title: "Class schedule", description: "Publish classes, manage availability, and review rosters.", href: classesHref(gymId,"gym_admin"), icon: CalendarDays },
@@ -107,7 +109,7 @@ export function GymAdminWorkspace({ membership, supabase }: { membership: GymMem
   ];
 
   return (
-    <PortalShell operational>
+    <PortalShell operational gymId={gymId}>
       <div className="mt-3 space-y-6 sm:mt-4 sm:space-y-7">
         <OperationReveal>
           <header aria-labelledby="role-heading" className="relative isolate overflow-hidden rounded-2xl border border-[#293e33] bg-[#293f35] px-5 py-5 text-white shadow-soft sm:px-7 sm:py-6 lg:px-8">
