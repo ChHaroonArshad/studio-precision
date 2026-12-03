@@ -49,14 +49,14 @@ src/
   app/                 App Router layouts, pages, and route states
   components/
     brand/             Studio Precision identity
-    dashboard/         Gym Admin dashboard features
-    layout/            Sidebar, top bar, and application shell
+    portal/            Authenticated workspace shells and navigation
+    role-dashboard/    Role dashboards and development-only previews
     ui/                Reusable shadcn-compatible primitives
   config/              Role-aware navigation configuration
   lib/                 Utilities and temporary preview data
 ```
 
-The `(gym)` route group contains the development dashboard preview. Authenticated gym workspaces use `/gyms/[gymId]/admin`, `/gyms/[gymId]/trainer`, or `/gyms/[gymId]/member`. The platform workspace at `/platform` requires separate operator authorization and MFA.
+The public landing page is at `/`. A verified session at `/` opens its sole authorized workspace or goes to `/account` to choose among current memberships and platform access. Use the address configured in `APP_ORIGIN` when opening the app locally, including its port. Authenticated gym workspaces use `/gyms/[gymId]/admin`, `/gyms/[gymId]/trainer`, or `/gyms/[gymId]/member`. The platform workspace at `/platform` requires separate operator authorization and MFA. Synthetic dashboards under `/preview/*` are development-only.
 
 ## Release preparation
 

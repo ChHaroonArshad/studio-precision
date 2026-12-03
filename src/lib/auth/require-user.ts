@@ -15,9 +15,9 @@ export type AuthenticatedUser = {
   supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>;
 };
 
-export async function readAccountUser() {
+export async function readAccountUser(client?: AuthenticatedUser["supabase"]) {
   try {
-    const supabase = await createServerSupabaseClient();
+    const supabase = client ?? await createServerSupabaseClient();
     const session = await readVerifiedSession(supabase);
     if (session.kind !== "account") return session;
 

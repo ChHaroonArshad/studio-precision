@@ -136,6 +136,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   tenant("billing-member", [[gymA, "member"]]);
   tenant("platform-operator", []);
   tenant("platform-auditor", []);
+  tenant("platform-hybrid", [[gymB, "member"]]);
   tenant("platform-invitee", []);
   tenant("platform-other", [], { platform_admin: true, aal: "aal2" });
   tenant("platform-tenant-admin", [[gymA, "gym_admin"]]);
@@ -150,6 +151,8 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   tenant("other-admin", [[gymB, "gym_admin"]]);
   tenant("branding-member-b", [[gymB, "member"]], { first_name: "Morgan" });
   tenant("revoked-member", [[gymA, "member", "revoked"]]);
+  tenant("root-revocable", [[gymA, "gym_admin"]]);
+  tenant("root-suspendable", [[gymA, "member"]]);
   tenant("suspended-admin", [[suspendedGym, "gym_admin"]]);
   tenant("multiple", [[gymA, "gym_admin"], [gymB, "trainer"]]);
   tenant("unassigned", [], { role: "super_admin" });
@@ -307,7 +310,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
     if (platformOperation) {
       if (!auth || auth.user.is_anonymous) return fail(403,"42501");
       const isOperator = auth.user.email === tenantEmail("platform-operator") && !platform.revoked;
-      const isAuditor = auth.user.email === tenantEmail("platform-auditor");
+      const isAuditor = [tenantEmail("platform-auditor"), tenantEmail("platform-hybrid")].includes(auth.user.email);
       const permissions = isOperator ? ["overview","provision","gym_status","audit"] : isAuditor ? ["overview","audit"] : [];
       if (platformOperation === "access") {
         return send(200, !permissions.length ? {kind:"denied"} : auth.aal !== "aal2"
@@ -1284,8 +1287,8 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
 function browser(origin) {
   const cookies = new Map();
   return {
-    async request(path, form) {
-      const headers = { Cookie: [...cookies].map(([name, value]) => name + "=" + value).join("; ") };
+    async request(path, form, extraHeaders) {
+      const headers = { ...extraHeaders, Cookie: [...cookies].map(([name, value]) => name + "=" + value).join("; ") };
       if (form) headers.Origin = origin;
       const response = await fetch(new URL(path, origin), { method: form ? "POST" : "GET", headers,
         body: form, redirect: "manual", signal: AbortSignal.timeout(90000) });
@@ -1415,16 +1418,21 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     break;
   }
 
-  await t.test("requires a verified session and leaves the dashboard and access request available", async () => {
+  await t.test("protects direct access and serves the public landing and access request", async () => {
     const fresh = browser(origin);
     assertRedirect(await fresh.request("/account"), "/login?status=session-required");
     assertRedirect(await fresh.request("/update-password"), expiredPath);
-    const dashboard = await fresh.request("/");
-    assert.equal(dashboard.status, 200);
-    assert.match(dashboard.headers.get("content-security-policy"), /base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'/);
-    assert.equal(dashboard.headers.get("referrer-policy"), "same-origin");
-    assert.equal(dashboard.headers.get("permissions-policy"), "camera=(), microphone=(), geolocation=()");
-    assert.ok(dashboard.body.includes("Preview data") && dashboard.body.includes("Good morning,"));
+    const landing = await fresh.request("/");
+    assert.equal(landing.status, 200);
+    assert.equal(landing.headers.get("location"), null);
+    assert.match(landing.headers.get("cache-control"), /\bno-store\b/);
+    assert.match(landing.headers.get("content-security-policy"), /base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'/);
+    assert.equal(landing.headers.get("referrer-policy"), "same-origin");
+    assert.equal(landing.headers.get("permissions-policy"), "camera=(), microphone=(), geolocation=()");
+    assert.match(landing.body, /A better way to/);
+    assert.match(landing.body, /A workspace for each role/);
+    assert.match(landing.body, /href="\/login"/);
+    assert.doesNotMatch(landing.body, /href="\/signup"|Preview data|Good morning, Amina|1,248|48\.2K|Aster Studio/);
     const signup = await fresh.request("/signup");
     assert.equal(signup.status, 200);
     assert.ok(signup.body.includes("Onboarding preview"));
@@ -1500,6 +1508,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assertRedirect(await requester.request("/auth/recovery?code=old-proof"), expiredPath);
     assertRedirect(await requester.request("/auth/recovery?code=valid-code&next=https://outside.example"), "/update-password");
     assertRedirect(await requester.request("/account"), "/update-password");
+    assertRedirect(await requester.request("/?next=/platform"), "/update-password");
 
     const update = await requester.request("/update-password");
     assert.match(update.body, /Choose a new password/);
@@ -1539,6 +1548,65 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.ok(!result.body.includes(inaccessibleGym.name));
     assert.ok(!result.body.includes('id="role-heading"'));
   }
+
+  await t.test("routes verified root sessions to a single workspace or the authorized selector", async () => {
+    const home = async (visitor, destination, path = "/", headers) => {
+      const result = await visitor.request(path, undefined, headers);
+      assert.equal(result.status, 307);
+      assert.match(result.headers.get("cache-control"), /private.*no-store/);
+      const location = result.headers.get("location");
+      assert.ok(location);
+      assert.equal(new URL(location, origin).href, origin + destination);
+      assert.ok(["", destination, location].includes(result.body), "The redirect body contains only the destination, if present");
+    };
+    for (const [name, role] of [["gym-admin", "admin"], ["trainer", "trainer"], ["member", "member"]]) {
+      const visitor = await signInTenant(name);
+      await home(visitor, portal(gymA, role), "/?next=https://outside.example&gymId=" + gymB.id,
+        { "X-Forwarded-Host": "outside.example" });
+      assertDenied(await visitor.request(portal(gymB, role)), gymB);
+    }
+
+    const multiple = await signInTenant("multiple");
+    await home(multiple, "/account");
+    const selector = await multiple.request("/account");
+    assert.match(selector.body, /Choose a workspace/);
+    assert.ok(selector.body.includes(portal(gymA, "admin")) && selector.body.includes(portal(gymB, "trainer")));
+
+    const operator = await signInTenant("platform-operator");
+    await home(operator, "/platform");
+    const mfa = await operator.request("/platform");
+    assert.match(mfa.body, /Verify your identity/);
+    assert.doesNotMatch(mfa.body, /Total gyms/);
+    assertRedirect(await operator.request("/platform", formData(mfa, { code: "123456" })), "/platform");
+    await home(operator, "/platform");
+    assert.match((await operator.request("/platform")).body, /Total gyms/);
+    assertDenied(await operator.request(portal(gymA, "admin")), gymA);
+
+    const hybrid = await signInTenant("platform-hybrid");
+    await home(hybrid, "/account");
+    const hybridSelector = await hybrid.request("/account");
+    assert.ok(hybridSelector.body.includes(portal(gymB, "member")) && hybridSelector.body.includes('href="/platform"'));
+    assert.match((await hybrid.request("/platform")).body, /Verify your identity/);
+
+    const revoked = await signInTenant("root-revocable");
+    await home(revoked, portal(gymA, "admin"));
+    auth.revoke("root-revocable");
+    await home(revoked, "/account");
+    assertDenied(await revoked.request(portal(gymA, "admin")), gymA);
+
+    const suspended = await signInTenant("root-suspendable");
+    await home(suspended, portal(gymA, "member"));
+    auth.suspend("root-suspendable");
+    await home(suspended, "/account");
+    assertDenied(await suspended.request(portal(gymA, "member")), gymA);
+
+    await home(await signInTenant("unassigned"), "/account");
+    await home(await signInTenant("tables-missing"), "/account");
+    const anonymous = await signInTenant("anonymous-auth");
+    const readsBefore = auth.counts.dataRequests;
+    assert.equal((await anonymous.request("/")).status, 200);
+    assert.equal(auth.counts.dataRequests, readsBefore);
+  });
 
   function assertPortal(result, gym, role, heading = role === "Gym Admin" ? gym.name : role) {
     assert.equal(result.status, 200);
