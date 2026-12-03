@@ -11,6 +11,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import pg from "pg";
 
+import { reconciledSubscriptionInvoice } from "../src/lib/payments/stripe-subscription-protocol.ts";
+import { stripeInvoiceFixture } from "./fixtures/stripe-invoice.mjs";
+
 const exec = promisify(execFile);
 const binaries = process.env.STUDIO_TEST_POSTGRES_BIN;
 const migrations = new URL("../supabase/migrations/", import.meta.url);
@@ -467,6 +470,44 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
         where gym_id='${gym}' and obligation_id='${term}' and method='online';`), "2|1");
       assert.equal(await query(`select count(*),sum(amount_minor*(case when reversal_of is null then 1 else -1 end))
         from public.payment_entries where gym_id='${gym}' and obligation_id='${term}';`), "3|70");
+    });
+
+    await t.test("matched subscription evidence exercises the existing local ledger without adding a member term", async () => {
+      const gym = planFirstGym;
+      const member = "61920000-0000-4000-8000-000000000008";
+      const memberAuth = "61900000-0000-4000-8000-000000000008";
+      const memberTerms = `from public.membership_assignments where (gym_id,member_id)=('${gym}','${member}')`;
+      const [obligation, amount, currency, digits] = (await query(`select id,price_minor,currency,currency_minor_digits ${memberTerms};`)).split("|");
+      assert.equal(amount, "100");
+      const history = await query(`select jsonb_agg(to_jsonb(m) order by starts_on) from (select * ${memberTerms}) m;`);
+      assert.equal(await query(`begin; ${claim} select public.recognize_billing_obligation('${gym}','${obligation}'); commit;`), "recognized");
+      const attempt = await query(`begin; ${claim.replaceAll(user,memberAuth)}
+        select public.start_checkout('${gym}','${obligation}','${randomUUID()}'); commit;`);
+      assert.match(attempt,/^[0-9a-f-]{36}$/);
+      const evidenceBinding = { account: "acct_LedgerFixture", customer: "cus_LedgerFixture", subscription: "sub_LedgerFixture",
+        price: "price_LedgerFixture", invoice: "in_LedgerFixture", domain: "gym_membership", obligation, currency, amount,
+        currencyMinorDigits: Number(digits),
+        periodStart: 1796280000, periodEnd: 1798958400 };
+      const provider = stripeInvoiceFixture(evidenceBinding);
+      const entryCount = `select count(*) from public.payment_entries where gym_id='${gym}' and obligation_id='${obligation}';`;
+      assert.equal(reconciledSubscriptionInvoice(evidenceBinding,{...provider,account:"acct_ForeignFixture"}),null);
+      provider.paymentIntent.status = "requires_payment_method";
+      assert.equal(reconciledSubscriptionInvoice(evidenceBinding,provider),null);
+      assert.equal(await query(entryCount), "0");
+      provider.paymentIntent.status = "succeeded";
+      const candidate = reconciledSubscriptionInvoice(evidenceBinding,provider);
+      assert.ok(candidate);
+      // Exercise only the local simulator connection. This assertion creates no Stripe account or ledger route.
+      const settlement = `select studio_private.apply_payment_event('simulator','qa-race-merchant','${attempt}',
+        '${candidate.invoice}','settled',${candidate.amount},'${candidate.currency}');`;
+      const ingest = "set local role studio_online_ingest;";
+      const repeated = await assertRace(settlement,settlement,null,{ firstSetup: ingest, secondSetup: ingest });
+      assert.equal(repeated.leader,"settled");
+      assert.equal(repeated.follower,"duplicate");
+      assert.equal(await query(`begin; ${ingest} select studio_private.apply_payment_event('simulator','qa-race-merchant','${attempt}',
+        'local-older-failure','failed',${candidate.amount},'${candidate.currency}'); commit;`),"ignored");
+      assert.equal(await query(entryCount),"1");
+      assert.equal(await query(`select jsonb_agg(to_jsonb(m) order by starts_on) from (select * ${memberTerms}) m;`),history);
     });
 
     await t.test("racing provisioning and acceptance create one gym and one first Admin", async () => {
