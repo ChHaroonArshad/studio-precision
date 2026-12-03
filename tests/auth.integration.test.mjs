@@ -101,6 +101,7 @@ async function fakeAuth({ paymentDatabase } = {}) {
   const billing = { entries: [], calls: 0, recognized: false, term:{id:randomUUID(),plan_name:"QA Monthly Term",starts_on:"2026-11-01",
     ends_before:"2026-12-01",price_minor:"999",currency:"USD",currency_minor_digits:2,full_name:"QA Billing Member",member_number:"B-100"} };
   const reports = { state: "ready", calls: 0 };
+  const notifications = new Map();
   const platform = {
     gyms: [], invites: new Map(), events: [], calls: 0, revoked: false, otpUsed: false,
     factorId: randomUUID(), challenge: randomUUID(),
@@ -403,14 +404,46 @@ async function fakeAuth({ paymentDatabase } = {}) {
 
     const onlineOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(read_online_payments|start_checkout|request_online_refund|set_online_preference|simulator_payment_details)$/)?.[1];
     const billingOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(billing_workspace|payment_receipt|record_manual_payment|recognize_billing_obligation)$/)?.[1];
-    if (paymentDatabase && (onlineOperation || billingOperation)) {
+    const communicationOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(communication_inbox|communication_mark|communication_preference|communication_admin|communication_save_rules|communication_resend)$/)?.[1];
+    if (paymentDatabase && (onlineOperation || billingOperation || communicationOperation)) {
       if (!auth) return fail(401, "42501");
       try {
         const input = request.method === "GET" ? Object.fromEntries(uri.searchParams) : body;
-        return send(200, await paymentDatabase(auth.user, onlineOperation ?? billingOperation, input));
+        return send(200, await paymentDatabase(auth.user, onlineOperation ?? billingOperation ?? communicationOperation, input));
       } catch (error) {
         return fail(error?.code === "42501" ? 403 : 500, error?.code ?? "payment_fixture_error");
       }
+    }
+    if (communicationOperation) {
+      const gym = body.p_gym;
+      const authenticated = ["gym_admin", "trainer", "member"].some(role => hasRole(auth, gym, role));
+      if (!authenticated || (body.p_role && !hasRole(auth, gym, body.p_role))) return fail(403, "42501");
+      const key = gym + ":" + auth.user.id;
+      if (!notifications.has(key)) {
+        const created_at = new Date().toISOString();
+        notifications.set(key, { items: body.p_role === "member" ? [{
+          id: randomUUID(), kind: "payment_settled", category: "transactional", day: created_at.slice(0, 10), created_at, read: false,
+        }] : [], preferences: [] });
+      }
+      const inbox = notifications.get(key);
+      if (communicationOperation === "communication_inbox") {
+        return send(200, { ...inbox, unread: inbox.items.filter(item => !item.read).length, timezone: "Asia/Karachi",
+          verified: { email: true, sms: false, whatsapp: false }, items: inbox.items.slice(body.p_offset ?? 0) });
+      }
+      if (communicationOperation === "communication_mark") {
+        for (const item of inbox.items) if (!body.p_event || item.id === body.p_event) item.read = true;
+        return send(200, true);
+      }
+      if (communicationOperation === "communication_preference") {
+        inbox.preferences = inbox.preferences.filter(item => item.channel !== body.p_channel || item.category !== body.p_category);
+        inbox.preferences.push({ channel: body.p_channel, category: body.p_category, enabled: body.p_enabled, updated_at: new Date().toISOString() });
+        return send(200, true);
+      }
+      if (!managesGym(auth, gym)) return fail(403, "42501");
+      if (communicationOperation !== "communication_admin") return send(200, true);
+      return send(200, { timezone: "Asia/Karachi", counts: { queued: 0, accepted: 0, failed: 0, delivered: 0 }, history: [],
+        rules: { membership_days: [7, 3, 1], class_minutes: [1440, 60], billing_reminders: false, quiet_start: "21:00:00", quiet_end: "08:00:00" },
+        usage: ["email", "sms", "whatsapp"].map(channel => ({ channel, enabled: false, used: 0 })) });
     }
     if (onlineOperation) {
       const gym = body.gym;
@@ -1800,6 +1833,31 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match((await admin.request(adminPath)).body, /Checkout history/);
     const notification = await fetch(origin + "/api/payments/simulator", { method: "POST", body: "{}" });
     assert.equal(notification.status, 404);
+  });
+
+  await t.test("scopes the inbox and delivery workspace and saves recipient preferences", async () => {
+    const member = await signInTenant("billing-member");
+    const admin = await signInTenant("billing-admin");
+    const trainer = await signInTenant("trainer");
+    const memberPath = portal(gymA, "member") + "/notifications";
+    const adminPath = portal(gymA, "admin") + "/notifications";
+    assertRedirect(await browser(origin).request(memberPath), "/login?status=session-required");
+    assertDenied(await member.request(adminPath), gymA);
+    assertDenied(await member.request(portal(gymB, "member") + "/notifications"), gymB);
+    const inbox = await member.request(memberPath);
+    assert.match(inbox.body, /Online payment verified/);
+    assert.match(inbox.body, /1 unread/);
+    await member.request(memberPath, formData(inbox, {}, "Mark all as read"));
+    assert.match((await member.request(memberPath)).body, /caught up/);
+    const preferencesPath = memberPath + "?view=preferences";
+    const preferences = await member.request(preferencesPath);
+    assert.match(preferences.body, /Verification required/);
+    await member.request(preferencesPath, formData(preferences, {}, "Enable Email service updates"));
+    assert.match((await member.request(preferencesPath)).body, /Turn off Email service updates/);
+    assert.doesNotMatch((await member.request(memberPath + "?view=delivery")).body, /Reminder schedule/);
+    assert.match((await trainer.request(portal(gymA, "trainer") + "/notifications")).body, /No notifications on this page/);
+    assert.match((await admin.request(adminPath + "?view=delivery")).body, /Reminder schedule/);
+    assert.equal((await fetch(origin + "/api/communications/simulator", { method: "POST", body: "{}" })).status, 404);
   });
 
   await t.test("enforces platform MFA and capabilities, onboards the first Admin, and gates tenant access on suspension", async () => {

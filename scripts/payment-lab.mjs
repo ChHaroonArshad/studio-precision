@@ -11,8 +11,10 @@ import { promisify } from "node:util";
 import pg from "pg";
 
 import { fakeAuth, gymA, portal } from "../tests/auth.integration.test.mjs";
+import { runCommunicationBatch } from "./lib/communication-simulator.mjs";
 
 const require = createRequire(import.meta.url);
+const communications = process.argv.includes("--communications");
 const bin = process.env.STUDIO_TEST_POSTGRES_BIN;
 assert.ok(bin, "Set STUDIO_TEST_POSTGRES_BIN to a local PostgreSQL 17+ bin directory.");
 const root = await realpath(fileURLToPath(new URL("../", import.meta.url)));
@@ -26,7 +28,7 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
   !/^(?:PG|NEXT_PUBLIC_|SUPABASE_|STUDIO_PAYMENT_|DATABASE_URL$|APP_ORIGIN$|NODE_ENV$)/i.test(name)));
 const exec = promisify(execFile);
 const run = (program, args) => exec(join(bin, program + (process.platform === "win32" ? ".exe" : "")), args, {
-  env, windowsHide: true, timeout: 60000,
+  env, windowsHide: true, timeout: program === "initdb" ? 120000 : 60000,
 });
 
 async function freePort() {
@@ -47,6 +49,12 @@ const rpc = {
   payment_receipt: ["p_gym", "p_entry"],
   recognize_billing_obligation: ["p_gym", "p_term"],
   record_manual_payment: ["p_gym", "p_term", "p_request", "p_amount", "p_method", "p_reference", "p_memo", "p_reversal"],
+  communication_inbox: ["p_gym", "p_role", "p_offset"],
+  communication_admin: ["p_gym", "p_offset", "p_failed"],
+  communication_mark: ["p_gym", "p_role", "p_event"],
+  communication_preference: ["p_gym", "p_channel", "p_category", "p_enabled"],
+  communication_save_rules: ["p_gym", "p_days", "p_minutes", "p_billing", "p_start", "p_end"],
+  communication_resend: ["p_gym", "p_delivery"],
 };
 let fixtures;
 
@@ -92,7 +100,7 @@ try {
       create role service_role nologin bypassrls;
       create schema auth;
       create table auth.users(id uuid primary key,email text,is_anonymous boolean not null default false,
-        email_confirmed_at timestamptz,deleted_at timestamptz,banned_until timestamptz);
+        email_confirmed_at timestamptz,phone text,phone_confirmed_at timestamptz,deleted_at timestamptz,banned_until timestamptz);
       create table auth.mfa_factors(user_id uuid,status text,factor_type text);
       create function auth.uid() returns uuid language sql stable set search_path='' as
         $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
@@ -126,6 +134,38 @@ try {
       values($1,'simulator','synthetic-local-merchant','sandbox')`, [gymA.id]);
     await db.query(`create role studio_payment_lab_delivery login inherit nocreatedb nocreaterole;
       grant studio_online_ingest to studio_payment_lab_delivery with inherit true,set false;`);
+    if (communications) {
+      const trainer = auth.tenantId("trainer");
+      await db.query("insert into auth.users(id,email,email_confirmed_at) values($1,'trainer@example.test',now())", [trainer]);
+      await db.query("update auth.users set phone='+12025550123',phone_confirmed_at=now() where id=$1", [member]);
+      await db.query("insert into public.gym_members(gym_id,user_id,role,status) values($1,$2,'trainer','active')", [gymA.id, trainer]);
+      await db.query("insert into studio_private.communication_rules(gym_id,billing_reminders,quiet_start,quiet_end) values($1,true,'00:00','00:00')", [gymA.id]);
+      await db.query("insert into studio_private.communication_channels select $1,x,true from unnest(array['email','sms','whatsapp']) x", [gymA.id]);
+      for (const channel of ["email", "sms", "whatsapp"]) {
+        await paymentDatabase({ id: member }, "communication_preference", {
+          p_gym: gymA.id, p_channel: channel, p_category: "service", p_enabled: true,
+        });
+      }
+      await db.query("insert into public.trainer_assignments(gym_id,member_id,trainer_id) values($1,$2,$3)", [gymA.id, customer, trainer]);
+      const type = (await db.query(`insert into public.class_types(gym_id,trainer_id,title,description,duration_minutes,capacity)
+        values($1,$2,'Mobility studio','',30,8) returning id`, [gymA.id, trainer])).rows[0].id;
+      const session = (await db.query(`insert into public.class_sessions(gym_id,type_id,trainer_id,instructor,title,description,timezone,starts_at,ends_at,capacity)
+        values($1,$2,$3,'Studio trainer','Mobility studio','','Asia/Karachi',now()+interval '45 minutes',now()+interval '75 minutes',8) returning id`,
+        [gymA.id, type, trainer])).rows[0].id;
+      await db.query("insert into public.class_bookings(gym_id,session_id,member_id,request_id) values($1,$2,$3,gen_random_uuid())", [gymA.id, session, customer]);
+      await db.query(`create role studio_communication_lab_worker login inherit nocreatedb nocreaterole;
+        grant studio_communication_worker to studio_communication_lab_worker with inherit true,set false;`);
+      const worker = new pg.Pool({ host: "127.0.0.1", port: dbPort, user: "studio_communication_lab_worker",
+        database: "postgres", ssl: false, max: 1, connectionTimeoutMillis: 3000 });
+      try {
+        const counts = await runCommunicationBatch(worker, {
+          scenarios: { email: "callback_replay", sms: "rejected", whatsapp: "invalid_template" }, secret: randomBytes(32),
+        });
+        console.log("Synthetic communications fixture " + JSON.stringify(counts));
+      } finally {
+        await worker.end();
+      }
+    }
   } finally {
     db.release();
   }
@@ -154,6 +194,10 @@ export default { ...config, agentRules: false,
   });
   console.log("Payment lab uses a newly seeded disposable PostgreSQL cluster.");
   for (const role of ["admin", "member"]) console.log(role + " " + origin + portal(gymA, role) + "/billing/online");
+  if (communications) {
+    for (const role of ["admin", "trainer", "member"]) console.log(role + " " + origin + portal(gymA, role) + "/notifications");
+    console.log("Local communication worker PostgreSQL port " + dbPort);
+  }
   await Promise.race([once(app, "exit"), done]);
 } finally {
   if (app && app.exitCode === null && app.signalCode === null) {

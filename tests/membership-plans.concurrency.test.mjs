@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import pg from "pg";
 
 const exec = promisify(execFile);
 const binaries = process.env.STUDIO_TEST_POSTGRES_BIN;
@@ -36,7 +37,7 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
   const isolatedEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^PG/i.test(key)));
   const program = (name) => join(binaries, name + (process.platform === "win32" ? ".exe" : ""));
   const run = (name, args, extra = {}) => exec(program(name), args, {
-    env: { ...isolatedEnv, ...extra }, windowsHide: true, timeout: 60000,
+    env: { ...isolatedEnv, ...extra }, windowsHide: true, timeout: name === "initdb" ? 120000 : 60000,
   });
   const temp = await realpath(tmpdir());
   const root = await mkdtemp(join(temp, "studio-plans-race-"));
@@ -45,10 +46,30 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
   await once(probe, "listening");
   const { port } = probe.address();
   await new Promise((resolve) => probe.close(resolve));
-  const psql = ["-X", "-w", "-h", "127.0.0.1", "-p", String(port), "-U", "studio_test", "-d", "postgres", "-qAt",
-    "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose"];
-  const query = async (sql, label = "plan_observer") =>
-    (await run("psql", [...psql, "-c", sql], { PGAPPNAME: label, PGOPTIONS: "-c statement_timeout=25000" })).stdout.trim();
+  const pool = new pg.Pool({ host: "127.0.0.1", port, user: "studio_test", database: "postgres", ssl: false, max: 4,
+    connectionTimeoutMillis: 10000 });
+  async function textQuery(client, sql) {
+    // Preserve PostgreSQL text and null rendering used by the existing assertions.
+    const result = await client.query({ text: sql, rowMode: "array", types: { getTypeParser: () => value => value } });
+    return [result].flat().flatMap(queryResult => queryResult.rows.map(row => row.join("|"))).join("\n").trim();
+  }
+  async function query(sql, label = "plan_observer") {
+    const client = await pool.connect();
+    try {
+      await client.query("select set_config('application_name',$1,false),set_config('statement_timeout','25000',false)", [label]);
+      return await textQuery(client, sql);
+    } catch (error) {
+      error.stderr = `${error.code}: ${error.message}`;
+      throw error;
+    } finally {
+      try {
+        await client.query("rollback; reset session authorization; reset role; reset all");
+        client.release();
+      } catch (error) {
+        client.release(error);
+      }
+    }
+  }
   const ctl = ["-D", data, "-w", "-t", "25"];
   let started = false;
   try {
@@ -67,7 +88,8 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
       create schema auth;
       create table auth.users (
         id uuid primary key, email text, is_anonymous boolean not null default false,
-        email_confirmed_at timestamptz, deleted_at timestamptz, banned_until timestamptz
+        email_confirmed_at timestamptz, deleted_at timestamptz, banned_until timestamptz,
+        phone text, phone_confirmed_at timestamptz
       );
       create table auth.mfa_factors (user_id uuid not null, status text not null, factor_type text not null);
       create function auth.uid() returns uuid language sql stable set search_path = ''
@@ -109,6 +131,7 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
         `);
       }
       const migration = await readFile(new URL(file, migrations), "utf8");
+      // Send migration text over the database connection to avoid the Windows subprocess argument limit.
       await query("set session authorization phase5b_migrator;\n" + migration);
       if (file === "20261129000200_membership_plans.sql") {
         assert.equal(await query(`select not has_any_column_privilege(
@@ -136,23 +159,14 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
     `);
 
     async function assertRace(first, second, expectedError, { firstSetup = claim, secondSetup = claim, secondBegin = "begin;" } = {}) {
-      const leader = spawn(program("psql"), psql, {
-        env: { ...isolatedEnv, PGAPPNAME: "plan_race_first", PGOPTIONS: "-c statement_timeout=25000" },
-        windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
-      });
-      const exited = once(leader, "close");
-      let output = "";
-      let errors = "";
-      leader.stdout.on("data", (chunk) => { output += chunk; });
-      leader.stderr.on("data", (chunk) => { errors += chunk; });
+      const leader = await pool.connect();
       let follower;
       try {
-        leader.stdin.write(`begin;\n${firstSetup}\n${first}\nselect 'race leader ready';\n`);
-        const deadline = Date.now() + 12000;
-        while (!output.includes("race leader ready") && leader.exitCode === null && Date.now() < deadline) await delay(50);
-        assert.match(output, /race leader ready/, errors);
+        await leader.query("set application_name='plan_race_first'; set statement_timeout='25s'; begin");
+        const output = await textQuery(leader, `${firstSetup}\n${first}`);
         follower = query(`${secondBegin} ${secondSetup} ${second} commit;`, "plan_race_second")
           .then((stdout) => ({ stdout }), (error) => ({ error }));
+        const deadline = Date.now() + 12000;
         let blocked = false;
         while (!blocked && Date.now() < deadline) {
           blocked = await query(`select exists (
@@ -163,15 +177,18 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
           if (!blocked) await delay(75);
         }
         assert.ok(blocked, "The competing statement must actually wait for the first transaction.");
-        leader.stdin.end("commit;\n");
-        assert.equal((await exited)[0], 0, errors);
+        await leader.query("commit");
         const result = await follower;
         if (expectedError) assert.match(result.error?.stderr ?? "", expectedError);
         else assert.ifError(result.error);
         return { leader: output, follower: result.stdout };
       } finally {
-        if (leader.exitCode === null) leader.kill();
-        await exited;
+        try {
+          await leader.query("rollback; reset session authorization; reset role; reset all");
+          leader.release();
+        } catch (error) {
+          leader.release(error);
+        }
         if (follower) await follower;
       }
     }
@@ -453,6 +470,39 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
       await assertRace(revoke,provision,/42501:/,{firstSetup:"",secondSetup:staffSession});
     });
 
+    await t.test("a competing worker skips a leased notification and the callback commits once", async () => {
+      const gym = planFirstGym;
+      const member = "61900000-0000-4000-8000-000000000007";
+      await query(`update auth.users set email_confirmed_at=now() where id='${member}';
+        insert into studio_private.communication_channels(gym_id,channel,enabled) values('${gym}','email',true);
+        insert into studio_private.communication_rules(gym_id,quiet_start,quiet_end) values('${gym}','00:00','00:00');`);
+      const memberClaim = claim.replaceAll(user, member);
+      assert.equal(await query(`begin; ${memberClaim} select public.communication_preference('${gym}','email','service',true); commit;`), "t");
+      const event = "4cf42c35-b47c-47d5-a3a0-90b655aedfbb";
+      assert.equal(await query(`set role studio_communication_owner;
+        select studio_private.comm_enqueue('${gym}','${member}','member','class_cancelled','${event}','worker-race');`), "t");
+      const client = new pg.Client({ host: "127.0.0.1", port, user: "studio_test", database: "postgres", ssl: false });
+      await client.connect();
+      try {
+        await client.query("begin; set local role studio_communication_worker");
+        const lease = (await client.query("select studio_private.comm_claim() as job")).rows[0].job;
+        assert.equal(lease.state, "leased");
+        assert.equal(await query("set role studio_communication_worker; select studio_private.comm_claim();", "communication_follower"), "");
+        await client.query("commit");
+        await client.query("set role studio_communication_worker");
+        assert.equal((await client.query("select studio_private.comm_result($1,$2,'accepted') as ok", [lease.id, lease.lease])).rows[0].ok, true);
+        const callback = "27b143ef-703d-4abe-800e-d6abb81224f2";
+        const transitions = await Promise.all([
+          client.query("select studio_private.comm_callback($1,$2,$3,true) as ok", [lease.id, lease.lease, callback]).then(result => result.rows[0].ok),
+          query(`set role studio_communication_worker; select studio_private.comm_callback('${lease.id}','${lease.lease}','${callback}',true);`).then(value => value === "t"),
+        ]);
+        assert.equal(transitions.filter(Boolean).length, 1);
+        assert.equal(await query(`select count(*) from studio_private.communication_delivery_log where delivery_id='${lease.id}' and activity='claimed';`), "1");
+      } finally {
+        await client.end();
+      }
+    });
+
     await t.test("restores a synthetic archive into a separate local database", async () => {
       const archive = join(root,"studio-rehearsal.dump");
       const restored = "studio_restore_check";
@@ -486,6 +536,7 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
         rows: plan.Plan["Actual Rows"], planningMs: plan["Planning Time"], executionMs: plan["Execution Time"] }));
     });
   } finally {
+    await pool.end();
     if (started) await run("pg_ctl", [...ctl, "-m", "fast", "stop"]);
     assert.equal(dirname(await realpath(root)), temp);
     await rm(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 200 });

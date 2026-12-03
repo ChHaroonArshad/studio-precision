@@ -1,11 +1,12 @@
 import "server-only";
 
-import { Building2, CalendarDays, ChartNoAxesCombined, CreditCard, Dumbbell, ListChecks, ScanLine, Settings2, UserRoundCheck, UsersRound } from "lucide-react";
+import { Bell, Building2, CalendarDays, ChartNoAxesCombined, CreditCard, Dumbbell, ListChecks, ScanLine, Settings2, UserRoundCheck, UsersRound } from "lucide-react";
 import { Suspense } from "react";
 
 import { OperationReveal } from "@/components/operations/reveal";
 import { PortalShell } from "@/components/portal/portal-shell";
 import { WorkspaceLink } from "@/components/portal/workspace-link";
+import { gymPortalHref } from "@/config/portals";
 import { attendanceHref } from "@/lib/attendance/filters";
 import { readAttendanceClock } from "@/lib/attendance/read";
 import { classesHref } from "@/lib/classes/model";
@@ -97,6 +98,7 @@ export function GymAdminWorkspace({ membership, supabase }: { membership: GymMem
     { title: "Class schedule", description: "Publish classes, manage availability, and review rosters.", href: classesHref(gymId,"gym_admin"), icon: CalendarDays },
     { title: "Payments", description: "Record offline payments and review membership balances.", href: billingHref(gymId,"gym_admin"), icon: CreditCard, gold: true },
     { title: "Reports", description: "Review membership, activity, and recorded collections.", href: reportsHref(gymId), icon: ChartNoAxesCombined },
+    { title: "Notifications", description: "Review your inbox, delivery history, and reminder rules.", href: gymPortalHref(gymId, "gym_admin") + "/notifications", icon: Bell },
   ];
 
   return (

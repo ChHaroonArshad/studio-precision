@@ -201,6 +201,7 @@ export function RoleDashboard(props: DashboardProps) {
                 <h2 id="billing-title" className="text-lg font-extrabold tracking-tight">Billing</h2>
                 <p className="text-sm text-muted-foreground">View membership balances and payment receipts.</p>
                 <Button asChild variant="secondary"><Link prefetch={false} href={liveMembership.href+"/billing"}>My billing</Link></Button>
+                <Button asChild variant="secondary"><Link prefetch={false} href={liveMembership.href+"/notifications"}>Notifications</Link></Button>
               </Card></section> : <DashboardPanel data={preview?.panels[panel.id]} panel={panel} />}
           </Reveal>
         ))}
