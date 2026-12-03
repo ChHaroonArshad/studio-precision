@@ -69,7 +69,10 @@ async function Library({membership,supabase,page}:Context&{page:number}) {
       <PanelHeading title="Exercise library" detail="Browse gym-approved movements and form cues." icon={<Dumbbell aria-hidden="true" />} id="exercise-library-heading" />
       {entries.rows.length ? <ul className="grid min-w-0 gap-3 sm:grid-cols-2">{entries.rows.slice(0,workoutPageSize).map((exercise,index)=><li key={exercise.id} className="min-w-0">
         {/* // MOTION: Reveal exercise cards in a restrained sequence using the reduced-motion-aware operational reveal. */}
-        <OperationReveal className="h-full" delay={Math.min(index,4)*0.04}><ExerciseCard exercise={exercise} /></OperationReveal>
+        <OperationReveal className="h-full" delay={Math.min(index,4)*0.04}><ExerciseCard exercise={exercise}>
+          <Button asChild size="sm" variant="secondary"><Link prefetch={false}
+            href={gymPortalHref(gymId, role) + "/workouts/library/" + exercise.id}>Manage media</Link></Button>
+        </ExerciseCard></OperationReveal>
       </li>)}</ul>:<WorkoutNotice title="No exercises on this page" description="Add an exercise to build a shared library for this gym." />}
       <Pagination page={page} hasNext={entries.rows.length>workoutPageSize} href={next=>workoutsHref(gymId,role,{view:"library",page:next})} />
     </section>

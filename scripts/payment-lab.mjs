@@ -17,6 +17,8 @@ import { seedNutritionFoods } from "./lib/nutrition-fixtures.mjs";
 const require = createRequire(import.meta.url);
 const communications = process.argv.includes("--communications");
 const nutrition = process.argv.includes("--nutrition");
+const mediaPreview = process.argv.includes("--exercise-media-preview");
+const syntheticExerciseId = "1686c72d-aa0d-40ef-9a0a-b1fe3f59ea77";
 const bin = process.env.STUDIO_TEST_POSTGRES_BIN;
 assert.ok(bin, "Set STUDIO_TEST_POSTGRES_BIN to a local PostgreSQL 17+ bin directory.");
 const root = await realpath(fileURLToPath(new URL("../", import.meta.url)));
@@ -27,7 +29,7 @@ const lab = await mkdtemp(join(cache, "auth-integration-payment-lab-"));
 const appDir = join(lab, "app");
 const databaseDir = join(lab, "db");
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-  !/^(?:PG|NEXT_PUBLIC_|SUPABASE_|STUDIO_PAYMENT_|DATABASE_URL$|APP_ORIGIN$|NODE_ENV$)/i.test(name)));
+  !/^(?:PG|NEXT_PUBLIC_|SUPABASE_|STUDIO_PAYMENT_|STUDIO_EXERCISE_MEDIA|DATABASE_URL$|APP_ORIGIN$|NODE_ENV$)/i.test(name)));
 const exec = promisify(execFile);
 const run = (program, args) => exec(join(bin, program + (process.platform === "win32" ? ".exe" : "")), args, {
   env, windowsHide: true, timeout: program === "initdb" ? 120000 : 60000,
@@ -61,6 +63,7 @@ const rpc = {
   nutrition_write: ["p_gym", "p_role", "p_request", "p_kind", "p"],
   member_progress_board: ["p_gym", "p_role", "p_member", "p_offset"],
   member_progress_write: ["p_gym", "p_request", "p_kind", "p"],
+  exercise_media_listing: ["p_gym", "p_role", "p_exercise"],
 };
 let fixtures;
 
@@ -140,13 +143,19 @@ try {
       values($1,'simulator','synthetic-local-merchant','sandbox')`, [gymA.id]);
     await db.query(`create role studio_payment_lab_delivery login inherit nocreatedb nocreaterole;
       grant studio_online_ingest to studio_payment_lab_delivery with inherit true,set false;`);
-    if (communications || nutrition) {
+    if (communications || nutrition || mediaPreview) {
       const trainer = auth.tenantId("trainer");
       await db.query("insert into auth.users(id,email,email_confirmed_at) values($1,'trainer@example.test',now())", [trainer]);
       await db.query("insert into public.gym_members(gym_id,user_id,role,status) values($1,$2,'trainer','active')", [gymA.id, trainer]);
       await db.query("insert into public.trainer_assignments(gym_id,member_id,trainer_id) values($1,$2,$3)", [gymA.id, customer, trainer]);
     }
     if (nutrition) await seedNutritionFoods(paymentDatabase, gymA.id, admin);
+    if (mediaPreview) {
+      const exercise = await db.query(`insert into public.exercises(id,gym_id,name,instructions,muscle_group,equipment,kind,image_ref)
+        values($1,$2,'Synthetic studio squat','Keep a steady pace during the movement.','Quadriceps','None','reps','studio-floor')
+        returning id,gym_id,name,instructions,muscle_group,equipment,kind,image_ref,video_id`, [syntheticExerciseId, gymA.id]);
+      auth.workouts.exercises.push(exercise.rows[0]);
+    }
     if (communications) {
       const trainer = auth.tenantId("trainer");
       await db.query("update auth.users set phone='+12025550123',phone_confirmed_at=now() where id=$1", [member]);
@@ -193,7 +202,7 @@ export default { ...config, agentRules: false,
   turbopack: { ...config.turbopack, root: ${JSON.stringify(root)} },
 };
 `);
-  const appEnv = { ...env, NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1", APP_ORIGIN: origin,
+  const appEnv = { ...env, NODE_ENV: "development", STUDIO_EXERCISE_MEDIA: "0", NEXT_TELEMETRY_DISABLED: "1", APP_ORIGIN: origin,
     NEXT_PUBLIC_SUPABASE_URL: auth.origin, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_loopback_test",
     STUDIO_PAYMENT_SIMULATOR: "1", STUDIO_PAYMENT_SIMULATOR_ORIGIN: origin,
     STUDIO_PAYMENT_SIMULATOR_SECRET: randomBytes(32).toString("hex"),
@@ -210,6 +219,7 @@ export default { ...config, agentRules: false,
   }
   if (nutrition) for (const role of ["admin", "trainer", "member"]) console.log(role + " " + origin + portal(gymA, role) + "/nutrition");
   if (nutrition) for (const role of ["trainer", "member"]) console.log(role + " " + origin + portal(gymA, role) + "/progress");
+  if (mediaPreview) for (const role of ["admin", "trainer"]) console.log(role + " " + origin + portal(gymA, role) + "/workouts/library/" + syntheticExerciseId);
   await Promise.race([once(app, "exit"), done]);
 } finally {
   if (app && app.exitCode === null && app.signalCode === null) {

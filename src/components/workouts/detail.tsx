@@ -7,24 +7,29 @@ import { OperationReveal } from "@/components/operations/reveal";
 import { PortalShell } from "@/components/portal/portal-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import type { GymRole } from "@/config/portals";
+import { gymPortalHref, type GymRole } from "@/config/portals";
 import type { GymMembership } from "@/lib/auth/gym-access";
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
+import { mediaEnabled } from "@/lib/exercise-media/storage";
 import { formatMembershipDate } from "@/lib/memberships/dates";
 import { type PrescribedExercise, type Workout, type WorkoutSet, workoutsHref, workoutStatus } from "@/lib/workouts/model";
 import { readWorkouts, readWorkoutSets } from "@/lib/workouts/read";
 
 import { ExerciseCard } from "./exercise-card";
+import { PrivateExerciseMedia } from "./private-media";
 import { workoutField, WorkoutField, WorkoutForm } from "./forms";
 import { WorkoutNotice, WorkoutReadFailure, WorkoutStatus } from "./workspace";
 
-function ExercisePrescription({ exercise, logs, gymId, workout, canRecord }: {
-  exercise: PrescribedExercise; logs: WorkoutSet[]; gymId: string; workout: Workout; canRecord: boolean;
+function ExercisePrescription({ exercise, logs, gymId, role, workout, canRecord }: {
+  exercise: PrescribedExercise; logs: WorkoutSet[]; gymId: string; role: GymRole; workout: Workout; canRecord: boolean;
 }) {
   const unit = exercise.kind === "timed" ? "sec" : "reps";
   const saved = new Set(logs.map(row => row.set_number));
   const nextSet = Array.from({ length: exercise.sets }, (_, index) => index + 1).find(set => !saved.has(set));
   return <ExerciseCard exercise={exercise}>
+    {mediaEnabled() && exercise.media?.filter(asset => asset.kind !== "thumbnail" || !exercise.media?.some(item => item.kind === "photo")).map(asset =>
+      <PrivateExerciseMedia key={asset.id} src={gymPortalHref(gymId, role) + "/workouts/media/" + asset.id + "?workout=" + workout.id}
+        kind={asset.kind} description={asset.description} />)}
     <dl className="grid grid-cols-3 gap-2 rounded-xl bg-sage-soft/70 p-3 text-sm tabular-nums">
       <div><dt className="text-xs font-bold text-muted-foreground">Sets</dt><dd className="font-extrabold">{exercise.sets}</dd></div>
       <div><dt className="text-xs font-bold text-muted-foreground">Target</dt><dd className="font-extrabold">{exercise.target} {unit}</dd></div>
@@ -89,7 +94,7 @@ export async function WorkoutDetail({ membership,supabase,workoutId }: { members
             {/* // MOTION: Stagger the first prescription cards using the shared reduced-motion-aware reveal. */}
             <OperationReveal className="h-full" delay={Math.min(index,4)*0.04}>
               <ExercisePrescription exercise={exercise} logs={logs?.kind === "ready" ? logs.rows.filter(row => row.position === exercise.position) : []}
-                gymId={gymId} workout={workout} canRecord={logs?.kind === "ready" && role === "member" && workoutStatus(workout) === "Ready to train"} />
+                gymId={gymId} role={role} workout={workout} canRecord={logs?.kind === "ready" && role === "member" && workoutStatus(workout) === "Ready to train"} />
             </OperationReveal>
           </li>)}</ol>
         </section>

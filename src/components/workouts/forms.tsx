@@ -33,7 +33,7 @@ export function WorkoutForm({action,label,children,disabled=false,secondary=fals
     {children ? <fieldset disabled={pending} className="min-w-0 space-y-3">{children}</fieldset> : null}
     {/* // MOTION: Animate the actual submit target so keyboard focus stays on the button; skip movement in reduced-motion mode. */}
     <Button asChild variant={secondary?"secondary":"primary"} className="hover:translate-y-0">
-      <motion.button type="submit" disabled={pending||disabled} whileHover={pending||disabled||reduced?undefined:{y:-1}}
+      <motion.button type="submit" tabIndex={0} disabled={pending||disabled} whileHover={pending||disabled||reduced?undefined:{y:-1}}
         whileTap={pending||disabled||reduced?undefined:{scale:0.98}} transition={{duration:studioMotion.fast,ease:studioEase}}>
         {pending?<LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" />:<ArrowRight aria-hidden="true" />}
         {pending?"Saving…":label}

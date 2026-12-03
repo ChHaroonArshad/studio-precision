@@ -555,6 +555,30 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
       assert.equal(await query(`select training,version from studio_private.progress_sharing where assignment_id='${assignment}';`), "f|1");
     });
 
+    await t.test("concurrent verified media replacements preserve one active slot and its history", async () => {
+      const gym = planFirstGym;
+      const exercise = randomUUID();
+      await query(`insert into public.exercises(id,gym_id,name,instructions,muscle_group,equipment,kind)
+        values ('${exercise}','${gym}','Synthetic press','Keep a steady pace.','Shoulders','None','reps');`);
+      async function reserve(marker) {
+        return JSON.parse(await query(`begin; ${claim}
+          select public.exercise_media_reserve('${gym}','gym_admin','${exercise}','${randomUUID()}',
+            jsonb_build_object('kind','photo','mime','image/png','bytes',128,'sha256',repeat('${marker}',64),
+              'width',16,'height',16,'description','Synthetic concurrent image','provenance','Local fixture'));
+          commit;`)).id;
+      }
+      const first = await reserve("a");
+      const second = await reserve("b");
+      const verify = (asset, marker) => `select studio_private.exercise_media_verify('${gym}','${asset}','${user}',repeat('${marker}',64),128);`;
+      const verificationRole = "set local role studio_exercise_media_verifier;";
+      const result = await assertRace(verify(first,"a"), verify(second,"b"), null,
+        { firstSetup: verificationRole, secondSetup: verificationRole });
+      assert.equal(result.leader, "t");
+      assert.equal(result.follower, "t");
+      assert.equal(await query(`select state from studio_private.exercise_media where id='${first}';`), "archived");
+      assert.equal(await query(`select state from studio_private.exercise_media where id='${second}';`), "ready");
+    });
+
     await t.test("restores a synthetic archive into a separate local database", async () => {
       const archive = join(root,"studio-rehearsal.dump");
       const restored = "studio_restore_check";

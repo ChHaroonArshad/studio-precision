@@ -36,8 +36,13 @@ export const templateRow = z.object({ id:uuid, author_id:uuid, name:z.string().m
 const prescription = z.object({ position:integer(1,20),sets:integer(1,20),target:integer(1,3600),weight_kg:weight,
   rest_seconds:integer(0,3600),notes:z.string() });
 export const templateItemRow = prescription.extend({ exercise_id:uuid });
+const capturedMedia = z.object({
+  id: uuid, kind: z.enum(["photo", "thumbnail", "clip"]), description: z.string().min(1).max(500),
+});
 export const workoutRow = z.object({ id:uuid, member_id:uuid, scheduled_on:date, timezone:z.string().min(1),
-  title:z.string().min(1), notes:z.string(), prescription:z.array(exerciseFields.extend(prescription.shape)).min(1).max(20),
+  title:z.string().min(1), notes:z.string(), prescription:z.array(exerciseFields.extend({
+    ...prescription.shape, media: z.array(capturedMedia).max(3).optional(),
+  })).min(1).max(20),
   ended_at:stamp.nullable(), completed_at:stamp.nullable() });
 export const setRow = z.object({ position:integer(1,20),set_number:integer(1,20),performed:integer(1,3600),weight_kg:weight });
 

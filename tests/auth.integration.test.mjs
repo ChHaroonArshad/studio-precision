@@ -407,14 +407,20 @@ async function fakeAuth({ paymentDatabase } = {}) {
     const communicationOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(communication_inbox|communication_mark|communication_preference|communication_admin|communication_save_rules|communication_resend)$/)?.[1];
     const nutritionOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(nutrition_board|nutrition_write)$/)?.[1];
     const progressOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(member_progress_board|member_progress_write)$/)?.[1];
-    if (paymentDatabase && (onlineOperation || billingOperation || communicationOperation || nutritionOperation || progressOperation)) {
+    const mediaOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(exercise_media_listing)$/)?.[1];
+    const localOperation = onlineOperation ?? billingOperation ?? communicationOperation ?? nutritionOperation ?? progressOperation ?? mediaOperation;
+    if (paymentDatabase && localOperation) {
       if (!auth) return fail(401, "42501");
       try {
         const input = request.method === "GET" ? Object.fromEntries(uri.searchParams) : body;
-        return send(200, await paymentDatabase(auth.user, onlineOperation ?? billingOperation ?? communicationOperation ?? nutritionOperation ?? progressOperation, input));
+        return send(200, await paymentDatabase(auth.user, localOperation, input));
       } catch (error) {
         return fail(error?.code === "42501" ? 403 : 500, error?.code ?? "payment_fixture_error");
       }
+    }
+    if (mediaOperation) {
+      if (!["gym_admin", "trainer"].includes(body.p_role) || !hasRole(auth, body.p_gym, body.p_role)) return fail(403, "42501");
+      return send(200, []);
     }
     if (progressOperation) {
       const sample = auth?.user?.id === tenantFixtures.get(tenantEmail("billing-member"))?.id;
@@ -1280,7 +1286,8 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
 
   app = spawn(process.execPath, [require.resolve("next/dist/bin/next"), "dev", "--turbopack", "--hostname", "127.0.0.1", "--port", String(port)], {
     cwd: workspace,
-    env: { ...process.env, NODE_ENV: "development", STUDIO_PAYMENT_SIMULATOR: "0", NEXT_TELEMETRY_DISABLED: "1", APP_ORIGIN: origin,
+    env: { ...process.env, NODE_ENV: "development", STUDIO_PAYMENT_SIMULATOR: "0", STUDIO_EXERCISE_MEDIA: "0",
+      NEXT_TELEMETRY_DISABLED: "1", APP_ORIGIN: origin,
       NEXT_FONT_GOOGLE_MOCKED_RESPONSES: fonts,
       NEXT_PUBLIC_SUPABASE_URL: auth.origin, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_loopback_test" },
     stdio: ["ignore", "pipe", "pipe"],
@@ -1973,6 +1980,30 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match((await admin.request(library, formData(page, { ...fields, serving: "-1" }, "Save food"))).body, /Check the required fields/);
     assert.match((await admin.request(library, formData(page, fields, "Save food"))).body, /Saved\./);
     assert.doesNotMatch((await member.request(library, formData(page, fields, "Save food"))).body, /Saved\./);
+  });
+
+  await t.test("gates private exercise media and retains the authorized exercise library", async () => {
+    const trainer = await signInTenant("workout-trainer");
+    const member = await signInTenant("workout-member");
+    const id = randomUUID();
+    auth.workouts.exercises.push({ id, gym_id: gymA.id, name: "Media preview exercise", instructions: "Steady movement",
+      muscle_group: "Core", equipment: "None", kind: "reps", image_ref: "studio-floor", video_id: "AbCdEf123_-" });
+    try {
+      const workspace = portal(gymA, "trainer") + "/workouts";
+      const path = workspace + "/library/" + id;
+      const library = await trainer.request(workspace + "?view=library");
+      assert.match(library.body, /Manage media/);
+      assert.match(library.body, /youtube\.com\/watch\?v=AbCdEf123_-/);
+      const screen = await trainer.request(path);
+      assert.match(screen.body, /Media preview exercise/);
+      assert.match(screen.body, /awaiting private Storage and verifier/);
+      assert.doesNotMatch(screen.body, /name="file"/);
+      assertDenied(await member.request(path), gymA);
+      assertDenied(await trainer.request(portal(gymB, "trainer") + "/workouts/library/" + id), gymB);
+      assert.equal((await trainer.request(workspace + "/media/" + id)).status, 404);
+    } finally {
+      auth.workouts.exercises.splice(auth.workouts.exercises.findIndex(row => row.id === id), 1);
+    }
   });
 
   await t.test("protects personal progress measurements and exports at the verified member route", async () => {
