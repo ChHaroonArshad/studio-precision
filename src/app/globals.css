@@ -12,6 +12,7 @@
   --muted-foreground: #625d56;
   --border: #ddd6c9;
   --border-strong: #c8bdab;
+  --control-border: #858073;
   --sage: #738174;
   --sage-deep: #405348;
   --sage-soft: #e2e8e1;
@@ -50,6 +51,7 @@
   --color-muted-foreground: var(--muted-foreground);
   --color-border: var(--border);
   --color-border-strong: var(--border-strong);
+  --color-control-border: var(--control-border);
   --color-sage: var(--sage);
   --color-sage-deep: var(--sage-deep);
   --color-sage-soft: var(--sage-soft);
@@ -97,6 +99,12 @@ select,
 textarea {
   font: inherit;
   letter-spacing: 0;
+}
+
+/* Neutral form boundaries need more contrast than decorative dividers. */
+:where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="hidden"]), select, textarea):enabled {
+  --border: var(--control-border);
+  --border-strong: var(--control-border);
 }
 
 button,

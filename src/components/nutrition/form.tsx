@@ -6,7 +6,7 @@ import { OperationNotice } from "@/components/operations/form-feedback";
 import { Button } from "@/components/ui/button";
 
 export type NutritionAction = (state: NutritionState, formData: FormData) => Promise<NutritionState>;
-export const nutritionInput = "block min-h-11 w-full min-w-0 rounded-lg border border-[#8d7e6b] bg-surface-raised px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage-deep sm:text-sm";
+export const nutritionInput = "block min-h-11 w-full min-w-0 rounded-lg border border-control-border bg-surface-raised px-3 py-2 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage-deep sm:text-sm";
 
 export function NutritionForm({ action, label, children, secondary = false }: {
   action: NutritionAction; label: string; children?: ReactNode; secondary?: boolean;
