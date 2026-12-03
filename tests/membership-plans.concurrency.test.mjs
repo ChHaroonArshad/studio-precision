@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
@@ -74,8 +75,8 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
   let started = false;
   try {
     await run("initdb", ["-D", data, "-U", "studio_test", "--auth=trust", "--encoding=UTF8", "--no-locale", "--no-sync"]);
-    started = true;
     await run("pg_ctl", [...ctl, "-l", join(root, "server.log"), "-o", `-h 127.0.0.1 -p ${port}`, "start"]);
+    started = true;
 
     await query(`
       create role anon nologin;
@@ -501,6 +502,30 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
       } finally {
         await client.end();
       }
+    });
+
+    await t.test("concurrent nutrition log retries and corrections keep one consistent history", async () => {
+      const gym = planFirstGym;
+      const memberUser = randomUUID();
+      const assigned = randomUUID();
+      await query(`insert into auth.users(id,email) values ('${memberUser}','nutrition-race@example.test');
+        insert into public.gym_members(gym_id,user_id,role,status) values ('${gym}','${memberUser}','member','active');
+        insert into public.members(id,gym_id,user_id,member_number,full_name)
+          values ('${assigned}','${gym}','${memberUser}','NUT-RACE','Synthetic Nutrition Race');`);
+      const memberClaim = claim.replaceAll(user, memberUser);
+      const retry = randomUUID();
+      const log = `select public.nutrition_write('${gym}','member','${retry}','log',
+        jsonb_build_object('day',(now() at time zone 'UTC')::date,'meal','water','portion','250'));`;
+      const results = await assertRace(log, log, null, { firstSetup: memberClaim, secondSetup: memberClaim });
+      assert.equal(results.leader, "t");
+      assert.equal(results.follower, "t");
+      const entry = await query(`select id from studio_private.nutrition_diary where (gym_id,member_id)=('${gym}','${assigned}');`);
+      assert.match(entry,/^[a-f0-9-]{36}$/);
+      const correct = amount => `select public.nutrition_write('${gym}','member','${randomUUID()}','correct',
+        jsonb_build_object('id','${entry}','version',1,'portion','${amount}','voided',false));`;
+      await assertRace(correct("300"), correct("275"), /40001/, { firstSetup: memberClaim, secondSetup: memberClaim });
+      assert.equal(await query(`select string_agg(portion::text,',' order by version) from studio_private.nutrition_diary_revisions
+        where (gym_id,entry_id)=('${gym}','${entry}');`), "250,300");
     });
 
     await t.test("restores a synthetic archive into a separate local database", async () => {

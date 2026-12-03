@@ -405,14 +405,26 @@ async function fakeAuth({ paymentDatabase } = {}) {
     const onlineOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(read_online_payments|start_checkout|request_online_refund|set_online_preference|simulator_payment_details)$/)?.[1];
     const billingOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(billing_workspace|payment_receipt|record_manual_payment|recognize_billing_obligation)$/)?.[1];
     const communicationOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(communication_inbox|communication_mark|communication_preference|communication_admin|communication_save_rules|communication_resend)$/)?.[1];
-    if (paymentDatabase && (onlineOperation || billingOperation || communicationOperation)) {
+    const nutritionOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(nutrition_board|nutrition_write)$/)?.[1];
+    if (paymentDatabase && (onlineOperation || billingOperation || communicationOperation || nutritionOperation)) {
       if (!auth) return fail(401, "42501");
       try {
         const input = request.method === "GET" ? Object.fromEntries(uri.searchParams) : body;
-        return send(200, await paymentDatabase(auth.user, onlineOperation ?? billingOperation ?? communicationOperation, input));
+        return send(200, await paymentDatabase(auth.user, onlineOperation ?? billingOperation ?? communicationOperation ?? nutritionOperation, input));
       } catch (error) {
         return fail(error?.code === "42501" ? 403 : 500, error?.code ?? "payment_fixture_error");
       }
+    }
+    if (nutritionOperation) {
+      if (!hasRole(auth, body.p_gym, body.p_role)) return fail(403, "42501");
+      const today = calendarDateInZone("Asia/Karachi");
+      if (nutritionOperation === "nutrition_write") {
+        return body.p_kind === "food" && body.p_role === "gym_admin" && body.p.source === "Synthetic source"
+          ? send(200, true) : fail(403, "42501");
+      }
+      if (body.p_view === "diary") return send(200, { member: null, members: [], foods: [], day: body.p_day ?? today, today });
+      if (body.p_view === "plans") return send(200, { foods: [], plans: [], plan: null, members: [], today });
+      return send(200, { foods: [] });
     }
     if (communicationOperation) {
       const gym = body.p_gym;
@@ -1930,6 +1942,26 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     const before = auth.platform.calls;
     await operator.request("/platform",requestForm);
     assert.equal(auth.platform.calls,before);
+  });
+
+  await t.test("enforces nutrition portal authorization and validates food writes", async () => {
+    const admin = await signInTenant("billing-admin");
+    const member = await signInTenant("billing-member");
+    const trainer = await signInTenant("trainer");
+    const library = portal(gymA, "admin") + "/nutrition";
+    const diary = portal(gymA, "member") + "/nutrition";
+    assertRedirect(await browser(origin).request(diary), "/login?status=session-required");
+    assertDenied(await trainer.request(library), gymA);
+    assertDenied(await admin.request(portal(gymB, "admin") + "/nutrition"), gymB);
+    assert.match((await member.request(diary)).body, /has not linked a customer record/);
+    assert.doesNotMatch((await member.request(diary + "?view=foods")).body, /Add a food/);
+    const page = await admin.request(library);
+    const fields = { name: "Synthetic oats", category: "grains", serving: "30", unit: "g", kcal: "100",
+      protein: "5", carbs: "18.2", fat: "1.5", fiber: "", source: "Synthetic source" };
+    assert.match(page.body, /No matching foods/);
+    assert.match((await admin.request(library, formData(page, { ...fields, serving: "-1" }, "Save food"))).body, /Check the required fields/);
+    assert.match((await admin.request(library, formData(page, fields, "Save food"))).body, /Saved\./);
+    assert.doesNotMatch((await member.request(library, formData(page, fields, "Save food"))).body, /Saved\./);
   });
 
   await t.test("reports tenant activity, reconciles payments, and exports only authorized totals", async () => {
