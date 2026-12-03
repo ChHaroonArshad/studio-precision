@@ -17,6 +17,8 @@ const command=z.discriminatedUnion("kind",[
   z.strictObject({kind:z.literal("cancel_session"),...existing}),
   z.strictObject({kind:z.literal("book"),...existing,request:uuid}),
   z.strictObject({kind:z.literal("release"),...existing,booking:uuid}),
+  z.strictObject({kind:z.literal("waitlist"),...existing,entry:uuid.nullable(),request:uuid,
+    operation:z.enum(["join","leave","accept"])}),
 ]);
 type Command=z.infer<typeof command>;
 export type ClassFormState={status:"idle"}|{status:"success"|"error";message:string};
@@ -27,7 +29,17 @@ const messages:Record<string,ClassFormState>={
   saved:{status:"success",message:"Schedule changes saved."},
   class_cancelled:{status:"success",message:"Class cancelled. Its booking history is preserved."},
   booked:{status:"success",message:"Your place is booked."},
-  booking_cancelled:{status:"success",message:"Booking cancelled. Your seat is available again."},
+  waiting:{status:"success",message:"You joined the waitlist."},
+  offered:{status:"success",message:"An offer is available. Confirm it before the deadline."},
+  accepted:{status:"success",message:"This offer was already accepted."},
+  left:{status:"success",message:"You left the waitlist."},
+  expired:fail("This offer has expired. Check the schedule for available places."),
+  class_changed:fail("The session changed. Check the updated schedule."),
+  ineligible:fail("Your eligibility changed. Check your active member record and membership dates."),
+  waitlist_offer:fail("You have a seat offer. Confirm it through the waitlist card."),
+  waitlisted:fail("You are on the waitlist. Offers follow the order members joined."),
+  seat_available:fail("A place is available. Book it directly from the class card."),
+  booking_cancelled:{status:"success",message:"Booking cancelled. Your seat was released."},
   unchanged:{status:"success",message:"This booking request was already recorded."},
   full:fail("This class is full. Refresh the schedule to see other sessions."),
   already_booked:fail("You already have a booking for this class."),
@@ -46,7 +58,7 @@ export async function classAction(gymId:string,role:string,requested:Command,_st
   const intent=command.safeParse(requested);
   if(typeof gymId!=="string"||!isGymRole(role)||!intent.success||!(form instanceof FormData)) return bad;
   const op=intent.data;
-  const memberAction=op.kind==="book"||op.kind==="release";
+  const memberAction=op.kind==="book"||op.kind==="release"||op.kind==="waitlist";
   if(role!==(memberAction?"member":"gym_admin")) return denied;
   const access=await requireGymRole(gymId,role);
   if(access.kind!=="authorized") return denied;
@@ -74,6 +86,10 @@ export async function classAction(gymId:string,role:string,requested:Command,_st
     if(op.kind==="cancel_session"){
       rpc="cancel_class_session";
       args={...args,p_id:op.id,p_revision:op.revision};
+    } else if (op.kind==="waitlist") {
+      if (op.operation!=="join" && !op.entry) return bad;
+      rpc="class_waitlist_action";
+      args={...args,p_session:op.id,p_revision:op.revision,p_entry:op.entry,p_request:op.request,p_action:op.operation};
     } else {
       rpc="change_class_booking";
       args={...args,p_session:op.id,p_revision:op.revision,p_request:op.kind==="book"?op.request:null,p_cancel:op.kind==="release"?op.booking:null};
@@ -82,6 +98,7 @@ export async function classAction(gymId:string,role:string,requested:Command,_st
   try {
     const {data,error}=await access.supabase.rpc(rpc,args);
     if(error?.code==="42501") return denied;
+    if(error?.code==="23514" && memberAction) return fail("The available seats changed. Refresh the schedule to see the current offers.");
     if(error?.code==="23P01") return fail("This instructor already has a class that overlaps the selected time.");
     if(error?.code==="22008") return fail("Each class must fit inside the gym’s opening hours.");
     if(error?.code==="22007") return messages.invalid_time;
@@ -90,7 +107,7 @@ export async function classAction(gymId:string,role:string,requested:Command,_st
     if(error?.code==="PGRST202"||error?.code==="42883") return fail("Class scheduling is awaiting database activation.");
     if(error||typeof data!=="string"||!Object.hasOwn(messages,data)) return fail("The change could not be confirmed. Reload before trying again.");
     const result=messages[data];
-    if(result.status==="success") revalidatePath(classesHref(gym,role));
+    if(result.status==="success" || op.kind==="waitlist") revalidatePath(classesHref(gym,role));
     return result;
   } catch {
     return fail("The change could not be confirmed. Reload before trying again.");

@@ -18,6 +18,7 @@ const require = createRequire(import.meta.url);
 const communications = process.argv.includes("--communications");
 const nutrition = process.argv.includes("--nutrition");
 const mediaPreview = process.argv.includes("--exercise-media-preview");
+const nativeClasses = process.argv.includes("--class-waitlist");
 const syntheticExerciseId = "1686c72d-aa0d-40ef-9a0a-b1fe3f59ea77";
 const bin = process.env.STUDIO_TEST_POSTGRES_BIN;
 assert.ok(bin, "Set STUDIO_TEST_POSTGRES_BIN to a local PostgreSQL 17+ bin directory.");
@@ -64,6 +65,11 @@ const rpc = {
   member_progress_board: ["p_gym", "p_role", "p_member", "p_offset"],
   member_progress_write: ["p_gym", "p_request", "p_kind", "p"],
   exercise_media_listing: ["p_gym", "p_role", "p_exercise"],
+  class_board: ["p_gym","p_view","p_offset"],
+  class_roster: ["p_gym","p_session"],
+  change_class_booking: ["p_gym","p_session","p_revision","p_request","p_cancel"],
+  class_waitlist_board: ["p_gym","p_sessions","p_roster"],
+  class_waitlist_action: ["p_gym","p_session","p_revision","p_entry","p_request","p_action"],
 };
 let fixtures;
 
@@ -120,7 +126,7 @@ try {
     for (const name of (await readdir(migrations)).filter(name => /^\d{14}_.+\.sql$/.test(name)).sort()) {
       await db.query(await readFile(join(migrations, name), "utf8"));
     }
-    auth = await fakeAuth({ paymentDatabase });
+    auth = await fakeAuth({ paymentDatabase, nativeClasses });
     const admin = auth.tenantId("billing-admin");
     const member = auth.tenantId("billing-member");
     await db.query(`insert into auth.users(id,email,email_confirmed_at) values
@@ -143,13 +149,29 @@ try {
       values($1,'simulator','synthetic-local-merchant','sandbox')`, [gymA.id]);
     await db.query(`create role studio_payment_lab_delivery login inherit nocreatedb nocreaterole;
       grant studio_online_ingest to studio_payment_lab_delivery with inherit true,set false;`);
-    if (communications || nutrition || mediaPreview) {
+    if (communications || nutrition || mediaPreview || nativeClasses) {
       const trainer = auth.tenantId("trainer");
       await db.query("insert into auth.users(id,email,email_confirmed_at) values($1,'trainer@example.test',now())", [trainer]);
       await db.query("insert into public.gym_members(gym_id,user_id,role,status) values($1,$2,'trainer','active')", [gymA.id, trainer]);
       await db.query("insert into public.trainer_assignments(gym_id,member_id,trainer_id) values($1,$2,$3)", [gymA.id, customer, trainer]);
     }
     if (nutrition) await seedNutritionFoods(paymentDatabase, gymA.id, admin);
+    if (nativeClasses) {
+      const trainer = auth.tenantId("trainer");
+      const waiter = auth.tenantId("class-member");
+      await db.query("insert into auth.users(id,email,email_confirmed_at) values($1,'class-member@example.test',now())", [waiter]);
+      await db.query("insert into public.gym_members(gym_id,user_id,role,status) values($1,$2,'member','active')", [gymA.id, waiter]);
+      const waitingMember = (await db.query(`insert into public.members(gym_id,user_id,member_number,full_name)
+        values($1,$2,'QA-WAIT','Synthetic Waitlist Member') returning id`,[gymA.id,waiter])).rows[0].id;
+      await db.query(`insert into public.membership_assignments(gym_id,member_id,plan_id,starts_on,plan_name,duration_months,price_minor,currency,currency_minor_digits)
+        values($1,$2,$3,(now() at time zone 'Asia/Karachi')::date,'Studio Monthly',1,200000,'PKR',2)`,[gymA.id,waitingMember,plan]);
+      const kind = (await db.query(`insert into public.class_types(gym_id,trainer_id,title,description,duration_minutes,capacity)
+        values($1,$2,'Synthetic waitlist class','',30,1) returning id`,[gymA.id,trainer])).rows[0].id;
+      const session = (await db.query(`insert into public.class_sessions(gym_id,type_id,trainer_id,instructor,title,description,timezone,starts_at,ends_at,capacity)
+        values($1,$2,$3,'Studio trainer','Synthetic waitlist class','','Asia/Karachi',now()+interval '1 hour',now()+interval '90 minutes',1) returning id`,
+        [gymA.id,kind,trainer])).rows[0].id;
+      await db.query("insert into public.class_bookings(gym_id,session_id,member_id,request_id) values($1,$2,$3,gen_random_uuid())",[gymA.id,session,customer]);
+    }
     if (mediaPreview) {
       const exercise = await db.query(`insert into public.exercises(id,gym_id,name,instructions,muscle_group,equipment,kind,image_ref)
         values($1,$2,'Synthetic studio squat','Keep a steady pace during the movement.','Quadriceps','None','reps','studio-floor')
@@ -220,6 +242,7 @@ export default { ...config, agentRules: false,
   if (nutrition) for (const role of ["admin", "trainer", "member"]) console.log(role + " " + origin + portal(gymA, role) + "/nutrition");
   if (nutrition) for (const role of ["trainer", "member"]) console.log(role + " " + origin + portal(gymA, role) + "/progress");
   if (mediaPreview) for (const role of ["admin", "trainer"]) console.log(role + " " + origin + portal(gymA, role) + "/workouts/library/" + syntheticExerciseId);
+  if (nativeClasses) for (const role of ["admin", "trainer", "member"]) console.log(role + " " + origin + portal(gymA, role) + "/classes");
   await Promise.race([once(app, "exit"), done]);
 } finally {
   if (app && app.exitCode === null && app.signalCode === null) {

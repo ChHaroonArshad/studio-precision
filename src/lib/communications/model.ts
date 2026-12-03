@@ -7,6 +7,7 @@ export const communicationTemplates = {
   membership_expired: { title: "Membership expired", text: "Open your membership to review your options.", destination: "" },
   workout_assigned: { title: "Workout assigned", text: "Your trainer added a workout to your plan.", destination: "/workouts" },
   booking_confirmed: { title: "Class booking confirmed", text: "Your reservation is listed in your classes.", destination: "/classes" },
+  class_waitlist_offer: { title: "Class waitlist offer", text: "A seat was offered from the waitlist. Open Classes to check its current status and deadline.", destination: "/classes" },
   class_cancelled: { title: "Class cancelled", text: "A class on your schedule has been cancelled.", destination: "/classes" },
   class_rescheduled: { title: "Class rescheduled", text: "Check the schedule for the updated start time.", destination: "/classes" },
   class_reminder: { title: "Class coming up", text: "Open your class schedule for the start time.", destination: "/classes" },

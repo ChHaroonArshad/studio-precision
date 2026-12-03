@@ -35,6 +35,15 @@ export const classSession = z.object({
   own_booking:z.object({id:uuid,cancelled:z.boolean(),reason:cancellationReason.nullish()}).nullable(),eligible:z.boolean(),
 });
 export const classBoard=z.object({timezone:text.nullable(),linked:z.boolean(),types:z.array(classType),sessions:z.array(classSession)});
+const waitlistState = z.enum(["waiting", "offered", "accepted", "left", "expired", "ineligible", "class_changed"]);
+export const waitlistSummary = z.object({
+  mine: z.object({ id: uuid, state: waitlistState, deadline: instant.nullable(), position: positive.nullable() }).nullable(),
+  waiting: count, held: count,
+  roster: z.array(z.object({ id: uuid, state: waitlistState, joined_at: instant, deadline: instant.nullable(),
+    full_name: text, member_number: text })),
+});
+export const waitlistBoard = z.record(uuid, waitlistSummary.nullable());
+export type WaitlistSummary = z.infer<typeof waitlistSummary>;
 export const classRoster=z.object({
   title:text,instructor:text,starts_at:instant,timezone:text,cancelled:z.boolean(),bookings:z.array(z.object({
     id:uuid,name:text,number:text,booked_at:instant,status:z.enum([

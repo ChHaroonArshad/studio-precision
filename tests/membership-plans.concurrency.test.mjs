@@ -385,6 +385,37 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
       assert.equal(await query(`select count(*) filter(where cancelled_at is null),count(*) from public.class_bookings where session_id='${next}';`),"1|2");
     });
 
+    await t.test("a cancellation reserves the last seat for the waitlist and competing accepts cannot double-book", async () => {
+      const gym = planFirstGym;
+      const session = "61970000-0000-4000-8000-000000000003";
+      const incumbent = "61900000-0000-4000-8000-000000000007";
+      const waiter = "61900000-0000-4000-8000-000000000008";
+      const acting = id => claim.replaceAll(user, id);
+      await query(`insert into public.class_sessions(id,gym_id,type_id,trainer_id,instructor,title,description,timezone,starts_at,ends_at,capacity)
+        select '${session}',gym_id,type_id,trainer_id,instructor,title,description,timezone,
+          starts_at+interval '4 hours',ends_at+interval '4 hours',capacity
+        from public.class_sessions where id='61970000-0000-4000-8000-000000000001';`);
+      const book = `select public.change_class_booking('${gym}','${session}',1,'${randomUUID()}',null);`;
+      assert.equal(await query(`begin; ${acting(incumbent)} ${book} commit;`), "booked");
+      const initial = await query(`select id from public.class_bookings where session_id='${session}' and cancelled_at is null;`);
+      const join = `select public.class_waitlist_action('${gym}','${session}',1,null,'${randomUUID()}','join');`;
+      assert.equal(await query(`begin; ${acting(waiter)} ${join} commit;`), "waiting");
+      const release = `select public.change_class_booking('${gym}','${session}',1,null,'${initial}');`;
+      const direct = `select public.change_class_booking('${gym}','${session}',1,'${randomUUID()}',null);`;
+      const result = await assertRace(release, direct, null, { firstSetup: acting(incumbent), secondSetup: acting(waiter) });
+      assert.equal(result.leader,"booking_cancelled");
+      assert.equal(result.follower,"waitlist_offer");
+      const offer = await query(`select id from studio_private.class_waitlist where session_id='${session}' and state='offered';`);
+      assert.match(offer,/^[a-f0-9-]{36}$/);
+      const accept = `select public.class_waitlist_action('${gym}','${session}',1,'${offer}','${randomUUID()}','accept');`;
+      const accepted = await assertRace(accept, accept, null, { firstSetup: acting(waiter), secondSetup: acting(waiter) });
+      assert.equal(accepted.leader,"booked");
+      assert.equal(accepted.follower,"booked");
+      assert.equal(await query(`select count(*) from public.class_bookings where session_id='${session}' and cancelled_at is null;`), "1");
+      assert.equal(await query(`select count(*) from studio_private.communication_events
+        where kind='class_waitlist_offer' and source_id='${offer}';`), "1");
+    });
+
     await t.test("racing offline payments cannot exceed the membership price", async () => {
       const gym=planFirstGym;
       const member="61920000-0000-4000-8000-000000000007";

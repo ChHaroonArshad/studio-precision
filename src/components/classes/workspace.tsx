@@ -14,11 +14,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { gymPortalHref,type GymRole } from "@/config/portals";
 import type { GymMembership } from "@/lib/auth/gym-access";
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
-import { cancellationLabels,classInput,classesHref,classPageSize,sessionDate,sessionTime,type ClassSession,type ClassType,type ClassView } from "@/lib/classes/model";
-import { readClassBoard,readClassRoster } from "@/lib/classes/read";
+import { cancellationLabels,classInput,classesHref,classPageSize,sessionDate,sessionTime,type ClassSession,type ClassType,type ClassView,type WaitlistSummary } from "@/lib/classes/model";
+import { readClassBoard,readClassRoster,readWaitlist } from "@/lib/classes/read";
 import { readAssignableTrainers,type TrainerRosterRow } from "@/lib/trainers/read";
 
 import { ClassField,ClassForm,ScheduleFields } from "./class-form";
+import { WaitlistMember, WaitlistRoster } from "./waitlist-panel";
 
 type Context={membership:GymMembership;supabase:AuthenticatedUser["supabase"]};
 export type ClassQuery=Record<string,string|string[]|undefined>;
@@ -74,8 +75,9 @@ function ScheduleForm({gymId,types,timezone,session}:{gymId:string;types:ClassTy
   </Card>;
 }
 
-function ClassCard({session,gymId,role,linked,base}:{session:ClassSession;gymId:string;role:GymRole;linked:boolean;base:string}) {
-  const left=Math.max(0,session.capacity-session.booked);
+function ClassCard({session,gymId,role,linked,base,waitlist}:{session:ClassSession;gymId:string;role:GymRole;linked:boolean;base:string;waitlist?:WaitlistSummary|null}) {
+  const occupied=session.booked+(waitlist?.held??0);
+  const left=Math.max(0,session.capacity-occupied);
   const booked=session.own_booking&&!session.own_booking.cancelled?session.own_booking:null;
   const scheduled=session.status==="Scheduled";
   return <Card className="flex h-full min-w-0 flex-col overflow-hidden rounded-2xl">
@@ -90,6 +92,7 @@ function ClassCard({session,gymId,role,linked,base}:{session:ClassSession;gymId:
         <Badge className="rounded-full" variant={session.status==="Cancelled"?"gold":"sage"}>{session.status}</Badge>
         {scheduled&&!session.instructor_available?<Badge className="rounded-full" variant="gold">Instructor unavailable</Badge>:null}
         {booked&&session.status!=="Cancelled"?<Badge className="rounded-full" variant="gold">Your booking</Badge>:null}
+        {role==="member"&&waitlist?.mine?.state==="expired"&&<Badge className="rounded-full" variant="neutral">Previous offer expired</Badge>}
         {session.own_booking?.cancelled?<Badge className="rounded-full" variant="neutral">
           {session.own_booking.reason?cancellationLabels[session.own_booking.reason]:"Booking cancelled"}
         </Badge>:null}
@@ -102,13 +105,16 @@ function ClassCard({session,gymId,role,linked,base}:{session:ClassSession;gymId:
       {session.description?<p className="text-sm leading-relaxed whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{session.description}</p>:null}
       <div className="mt-auto space-y-1">
         <p className="text-sm font-bold">{scheduled?left?`${left} ${left===1?"place":"places"} available`:"Class full":session.booked+" bookings"} <span className="text-xs font-normal text-muted-foreground">· {session.capacity} capacity</span></p>
-        <div className="h-1.5 overflow-hidden rounded-full bg-sage-soft" aria-hidden="true"><div className="h-full rounded-full bg-sage-deep" style={{width:`${Math.min(100,session.booked/session.capacity*100)}%`}} /></div>
+        <div className="h-1.5 overflow-hidden rounded-full bg-sage-soft" aria-hidden="true"><div className="h-full rounded-full bg-sage-deep" style={{width:`${Math.min(100,occupied/session.capacity*100)}%`}} /></div>
+        {role!=="member"&&waitlist?<p className="text-xs text-muted-foreground">{waitlist.waiting} waiting · {waitlist.held} offers holding seats</p>:null}
       </div>
       {role==="member"&&scheduled?<div className="border-t border-border pt-3">
         {booked?<ClassForm key="cancel" action={classAction.bind(null,gymId,role,{kind:"release",id:session.id,revision:session.revision,booking:booked.id})} label="Cancel my booking" />:
           !session.instructor_available?<p className="text-sm text-muted-foreground">Booking paused while the instructor is unavailable.</p>:
           !linked||!session.eligible?<p className="text-sm text-muted-foreground">An active member record and a membership covering this date are required.</p>:
-          left?<ClassForm key="book" action={classAction.bind(null,gymId,role,{kind:"book",id:session.id,revision:session.revision,request:randomUUID()})} label="Book a place" />:null}
+          waitlist&&(!left||waitlist.mine?.state==="waiting"||waitlist.mine?.state==="offered")
+            ? <WaitlistMember gym={gymId} session={session} row={waitlist} full={!left} />
+            : left?<ClassForm key="book" action={classAction.bind(null,gymId,role,{kind:"book",id:session.id,revision:session.revision,request:randomUUID()})} label="Book a place" />:null}
       </div>:null}
       {role!=="member"?<div className="space-y-2 border-t border-border pt-3">
         <div className="flex flex-wrap gap-2"><Button asChild variant="secondary" size="sm"><Link prefetch={false} href={classesHref(gymId,role)+"/"+session.id}>View roster</Link></Button>
@@ -129,8 +135,10 @@ export async function ClassWorkspace({membership,supabase,query}:{query:ClassQue
   const view:ClassView=role==="member"?(query.view==="mine"?"mine":"upcoming"):(query.view==="history"?"history":"upcoming");
   const page=pageNumber(query.page);
   const result=await readClassBoard(supabase,gymId,view,page);
+  const queue=result.kind==="ready"&&result.data.sessions.length
+    ? await readWaitlist(supabase,gymId,result.data.sessions.map(session=>session.id)) : null;
   const base=classesHref(gymId,role,{view:view==="upcoming"?undefined:view,page:page===1?undefined:page});
-  const tabs=role==="member"?[["upcoming","Browse classes"],["mine","My bookings"]]:[["upcoming","Upcoming"],["history","Session history"]];
+  const tabs=role==="member"?[["upcoming","Browse classes"],["mine","My bookings and waitlist"]]:[["upcoming","Upcoming"],["history","Session history"]];
   return <PortalShell backHref={gymPortalHref(gymId,role)} backLabel="Back to workspace" operational>
     <OperationHeader gym={gymName} title={role==="member"?"Classes & bookings":"Class schedule"} emblem={<CalendarDays />}
       detail={role==="gym_admin"?"Publish classes, manage bookings, and review rosters.":role==="trainer"?"Review your upcoming classes and the members booked to attend.":"Find your next session and manage your reservations."} />
@@ -145,11 +153,12 @@ export async function ClassWorkspace({membership,supabase,query}:{query:ClassQue
         {role==="gym_admin"?<AdminTools membership={membership} supabase={supabase} types={result.data.types} sessions={result.data.sessions}
           timezone={result.data.timezone} query={query} base={base} />:null}
         <section aria-labelledby="class-list">
-          <PanelHeading id="class-list" title={view==="mine"?"Your bookings":view==="history"?"Past and cancelled sessions":"Upcoming classes"}
+          <PanelHeading id="class-list" title={view==="mine"?"Your bookings and waitlist":view==="history"?"Past and cancelled sessions":"Upcoming classes"}
             icon={<DoorOpen aria-hidden="true" />} />
           {result.data.sessions.length?<ul className="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{result.data.sessions.slice(0,classPageSize).map((session,index)=><li className="min-w-0" key={session.id}>
             {/* // MOTION: Stagger the first session cards using the shared reduced-motion-aware reveal. */}
-            <OperationReveal className="h-full" delay={Math.min(index,4)*0.04}><ClassCard session={session} gymId={gymId} role={role} linked={result.data.linked} base={base} /></OperationReveal>
+            <OperationReveal className="h-full" delay={Math.min(index,4)*0.04}><ClassCard session={session} gymId={gymId} role={role} linked={result.data.linked}
+              base={base} waitlist={queue?.kind==="ready"?queue.data[session.id]:undefined} /></OperationReveal>
           </li>)}</ul>:<div className="mt-3"><Notice title={view==="mine"?"No bookings to show":"No sessions on this page"} detail={view==="mine"?"Reserve a place in an eligible class to build your booking history.":"Sessions will appear here when they match this view."} /></div>}
           {page>1||result.data.sessions.length>classPageSize?<nav aria-label="Class pages" className="mt-4 flex flex-wrap items-center gap-3">
             {page>1?<Button asChild variant="secondary"><Link href={classesHref(gymId,role,{view,page:page-1})} prefetch={false}>Previous</Link></Button>:null}
@@ -189,11 +198,14 @@ async function AdminTools({membership,supabase,types,sessions,timezone,query,bas
 
 export async function ClassRosterPage({membership,supabase,sessionId}:Context&{sessionId:string}) {
   const {gymId,gymName,role}=membership;
-  const roster=await readClassRoster(supabase,gymId,sessionId);
+  const [roster,queue]=await Promise.all([
+    readClassRoster(supabase,gymId,sessionId), readWaitlist(supabase,gymId,[sessionId],role==="gym_admin"),
+  ]);
+  const waitlist=queue.kind==="ready"?queue.data[sessionId]:null;
   return <PortalShell backHref={classesHref(gymId,role)} backLabel="Back to class schedule" operational>
     <OperationHeader compact gym={gymName} title={roster.kind==="ready"?roster.data.title:"Class roster"} emblem={<UsersRound />}
       detail={roster.kind==="ready"?sessionDate(roster.data.starts_at,roster.data.timezone)+" · "+roster.data.instructor:"Booking history for your authorized session."} />
-    <div className="mt-5">
+    <div className="mt-5 grid gap-4">
       {roster.kind!=="ready"?<Failure kind={roster.kind} />:roster.data.bookings.length?<Card className="space-y-3 rounded-2xl p-4 sm:p-5">
         <PanelHeading title="Booking history" icon={<UsersRound aria-hidden="true" />} />
         <ul className="divide-y divide-border">{roster.data.bookings.map(entry=><li key={entry.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-3">
@@ -202,6 +214,7 @@ export async function ClassRosterPage({membership,supabase,sessionId}:Context&{s
           <Badge className="rounded-full" variant={entry.status==="Booked"?"sage":"gold"}>{entry.status}</Badge>
         </li>)}</ul>
       </Card>:<Notice title="No bookings yet" detail="Bookings and cancellations for this session will appear here." />}
+      {roster.kind==="ready"&&waitlist&&<WaitlistRoster row={waitlist} admin={role==="gym_admin"} timezone={roster.data.timezone} />}
     </div>
   </PortalShell>;
 }

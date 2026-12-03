@@ -82,7 +82,7 @@ async function listen(server) {
   return server.address().port;
 }
 
-async function fakeAuth({ paymentDatabase } = {}) {
+async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   const accessTokens = new Map();
   const refreshTokens = new Map();
   const challenges = new Map();
@@ -97,7 +97,7 @@ async function fakeAuth({ paymentDatabase } = {}) {
   const trainerAssignments = [];
   const trainerState = { ready: true, reads: 0, writes: 0, failure: false };
   const workouts = { exercises: [], workout_templates: [], workout_template_items: [], workout_assignments: [], workout_set_logs: [], calls: 0, pending: false };
-  const classes = { types: [], sessions: [], bookings: [], calls: 0, requiresOccurrence: false };
+  const classes = { types: [], sessions: [], bookings: [], calls: 0, requiresOccurrence: false, waitlist: null };
   const billing = { entries: [], calls: 0, recognized: false, term:{id:randomUUID(),plan_name:"QA Monthly Term",starts_on:"2026-11-01",
     ends_before:"2026-12-01",price_minor:"999",currency:"USD",currency_minor_digits:2,full_name:"QA Billing Member",member_number:"B-100"} };
   const reports = { state: "ready", calls: 0 };
@@ -408,7 +408,11 @@ async function fakeAuth({ paymentDatabase } = {}) {
     const nutritionOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(nutrition_board|nutrition_write)$/)?.[1];
     const progressOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(member_progress_board|member_progress_write)$/)?.[1];
     const mediaOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(exercise_media_listing)$/)?.[1];
-    const localOperation = onlineOperation ?? billingOperation ?? communicationOperation ?? nutritionOperation ?? progressOperation ?? mediaOperation;
+    const waitlistOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(class_waitlist_board|class_waitlist_action)$/)?.[1];
+    const classReadOrBooking = nativeClasses
+      ? uri.pathname.match(/^\/rest\/v1\/rpc\/(class_board|class_roster|change_class_booking)$/)?.[1] : undefined;
+    const localOperation = onlineOperation ?? billingOperation ?? communicationOperation ?? nutritionOperation
+      ?? progressOperation ?? mediaOperation ?? waitlistOperation ?? classReadOrBooking;
     if (paymentDatabase && localOperation) {
       if (!auth) return fail(401, "42501");
       try {
@@ -417,6 +421,27 @@ async function fakeAuth({ paymentDatabase } = {}) {
       } catch (error) {
         return fail(error?.code === "42501" ? 403 : 500, error?.code ?? "payment_fixture_error");
       }
+    }
+    if (waitlistOperation) {
+      if (!classes.waitlist) return fail(404,"PGRST202");
+      const gym = body.p_gym;
+      if (!["gym_admin","trainer","member"].some(role=>hasRole(auth,gym,role))) return fail(403,"42501");
+      const state = classes.waitlist;
+      if (waitlistOperation === "class_waitlist_board") {
+        return send(200,Object.fromEntries(body.p_sessions.map(id=>[id,id===state.session
+          ? { mine: auth.user.id===state.user ? state.entry : null, waiting: state.entry?.state==="waiting"?1:0,
+            held: 0, roster: [] } : null])));
+      }
+      if (!hasRole(auth,gym,"member") || auth.user.id!==state.user || body.p_session!==state.session) return fail(403,"42501");
+      if (body.p_action==="join") {
+        state.entry={id:randomUUID(),state:"waiting",deadline:null,position:1};
+        return send(200,"waiting");
+      }
+      if (body.p_action==="leave" && body.p_entry===state.entry?.id) {
+        state.entry={...state.entry,state:"left",position:null};
+        return send(200,"left");
+      }
+      return send(200,"stale");
     }
     if (mediaOperation) {
       if (!["gym_admin", "trainer"].includes(body.p_role) || !hasRole(auth, body.p_gym, body.p_role)) return fail(403, "42501");
@@ -534,7 +559,9 @@ async function fakeAuth({ paymentDatabase } = {}) {
       if (!admin && !trainer && !customer) return fail(403,"42501");
       if (classOperation === "class_board") {
         let sessions = classes.sessions.filter(row => row.gym_id === gym && (!trainer || row.trainer === auth.user.id));
-        if (input.p_view === "mine" && customer) sessions = sessions.filter(row => classes.bookings.some(b => b.session === row.id && b.actor === auth.user.id));
+        if (input.p_view === "mine" && customer) sessions = sessions.filter(row =>
+          classes.bookings.some(b => b.session === row.id && b.actor === auth.user.id)
+          || (classes.waitlist?.session === row.id && classes.waitlist.user === auth.user.id && classes.waitlist.entry));
         else sessions = sessions.filter(row => (input.p_view === "history") === (row.status === "Cancelled"));
         return send(200,{ timezone:"Asia/Karachi",linked:true,types:admin?classes.types.filter(row => row.gym_id === gym):[],
           sessions:sessions.map(row => {
@@ -1980,6 +2007,41 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match((await admin.request(library, formData(page, { ...fields, serving: "-1" }, "Save food"))).body, /Check the required fields/);
     assert.match((await admin.request(library, formData(page, fields, "Save food"))).body, /Saved\./);
     assert.doesNotMatch((await member.request(library, formData(page, fields, "Save food"))).body, /Saved\./);
+  });
+
+  await t.test("protects the class waitlist forms and displays membership-scoped queue state", async () => {
+    const member = await signInTenant("class-member");
+    const trainer = await signInTenant("class-trainer");
+    const session = randomUUID();
+    const type = randomUUID();
+    const today = calendarDateInZone("Asia/Karachi");
+    const user = auth.tenantId("class-member");
+    auth.classes.sessions.push({ id:session,gym_id:gymA.id,type_id:type,trainer:auth.tenantId("class-trainer"),
+      title:"Synthetic full class",description:"Local waitlist fixture",instructor:"Test instructor",timezone:"Asia/Karachi",
+      starts_at:today+"T12:00:00Z",ends_at:today+"T12:30:00Z",capacity:1,revision:1,cancelled_at:null,
+      status:"Scheduled",instructor_available:true,local_start:today+"T17:00",editable:false,eligible:true });
+    auth.classes.bookings.push({id:randomUUID(),session,actor:auth.tenantId("billing-member"),cancelled:false});
+    auth.classes.waitlist={session,user,entry:null};
+    try {
+      const path = portal(gymA,"member")+"/classes";
+      const initial = await member.request(path);
+      assert.match(initial.body,/Synthetic full class/);
+      assert.match(initial.body,/Join the waitlist/);
+      const joined = await member.request(path,formData(initial,{},"Join the waitlist"));
+      assert.match(joined.body.replaceAll("<!-- -->", ""),/Position 1/);
+      assert.match(joined.body,/Leave the waitlist/);
+      assert.match((await member.request(path+"?view=mine")).body,/Synthetic full class/);
+      assert.doesNotMatch((await trainer.request(path,formData(joined,{},"Leave the waitlist"))).body,/You left the waitlist/);
+      assert.equal(auth.classes.waitlist.entry.state,"waiting");
+      const left = await member.request(path,formData(joined,{},"Leave the waitlist"));
+      assert.match(left.body,/Left waitlist/);
+      assertRedirect(await browser(origin).request(path),"/login?status=session-required");
+      assertDenied(await member.request(portal(gymB,"member")+"/classes"),gymB);
+    } finally {
+      auth.classes.waitlist=null;
+      auth.classes.sessions.splice(auth.classes.sessions.findIndex(row=>row.id===session),1);
+      auth.classes.bookings.splice(auth.classes.bookings.findIndex(row=>row.session===session),1);
+    }
   });
 
   await t.test("gates private exercise media and retains the authorized exercise library", async () => {
