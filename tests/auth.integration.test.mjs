@@ -103,6 +103,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   const reports = { state: "ready", calls: 0 };
   const notifications = new Map();
   const crm = { leads: [], writes: 0, failure: null };
+  const retention = { mode: "pending", scopes: [] };
   const platform = {
     gyms: [], invites: new Map(), events: [], calls: 0, revoked: false, otpUsed: false,
     factorId: randomUUID(), challenge: randomUUID(),
@@ -411,10 +412,11 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
     const mediaOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(exercise_media_listing)$/)?.[1];
     const waitlistOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(class_waitlist_board|class_waitlist_action)$/)?.[1];
     const crmOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(crm_board|crm_write)$/)?.[1];
+    const retentionOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(retention_board)$/)?.[1];
     const classReadOrBooking = nativeClasses
       ? uri.pathname.match(/^\/rest\/v1\/rpc\/(class_board|class_roster|change_class_booking)$/)?.[1] : undefined;
     const localOperation = onlineOperation ?? billingOperation ?? communicationOperation ?? nutritionOperation
-      ?? progressOperation ?? mediaOperation ?? waitlistOperation ?? classReadOrBooking ?? crmOperation;
+      ?? progressOperation ?? mediaOperation ?? waitlistOperation ?? classReadOrBooking ?? crmOperation ?? retentionOperation;
     if (paymentDatabase && localOperation) {
       if (!auth) return fail(401, "42501");
       try {
@@ -423,6 +425,19 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       } catch (error) {
         return fail(error?.code === "42501" ? 403 : 500, error?.code ?? "payment_fixture_error");
       }
+    }
+    if (retentionOperation) {
+      if (!managesGym(auth,body.p_gym)) return fail(403,"42501");
+      retention.scopes.push(body.p_gym);
+      if (retention.mode === "pending") return fail(404,"PGRST202");
+      if (retention.mode !== "ready") return send(200,{kind:retention.mode});
+      const name=body.p_gym===gymA.id?"Synthetic Local Retention Member":"Synthetic Foreign Retention Member";
+      const today=calendarDateInZone("Asia/Karachi");
+      const item={id:"d43200d9-8cb7-4475-acd8-c8c638e5104d",full_name:name,member_number:"R-120",recent_visits:1,
+        previous_visits:4,scheduled_workouts:3,completed_workouts:1,unfinished_workouts:2,recent_bookings:0,previous_bookings:2,
+        ends_before:today,has_renewal:false,signals:["attendance","workouts"]};
+      return send(200,{kind:"ready",today,timezone:"Asia/Karachi",rows:body.p_view==="people" &&
+        (!body.p_search || name.toLowerCase().includes(body.p_search.toLowerCase())) ? [item] : []});
     }
     if (crmOperation) {
       const params = request.method === "GET" ? Object.fromEntries(uri.searchParams) : body;
@@ -1231,7 +1246,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   });
   origin = "http://127.0.0.1:" + await listen(server);
   return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests, settingsRows, planRows,
-    assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState, workouts, classes, billing, reports, platform, crm,
+    assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState, workouts, classes, billing, reports, platform, crm, retention,
     tenantId(name) { return tenantFixtures.get(tenantEmail(name)).id; },
     get recoveryLink() { return recoveryLink; },
     revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; },
@@ -2039,6 +2054,36 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match((await admin.request(library, formData(page, { ...fields, serving: "-1" }, "Save food"))).body, /Check the required fields/);
     assert.match((await admin.request(library, formData(page, fields, "Save food"))).body, /Saved\./);
     assert.doesNotMatch((await member.request(library, formData(page, fields, "Save food"))).body, /Saved\./);
+  });
+
+  await t.test("shows recorded retention evidence to the active Gym Admin and keeps other roles out", async () => {
+    const admin = await signInTenant("billing-admin");
+    const foreign = await signInTenant("other-admin");
+    const trainer = await signInTenant("trainer");
+    const signedOut = browser(origin);
+    const path = portal(gymA,"admin")+"/retention";
+    const other = portal(gymB,"admin")+"/retention";
+    assertRedirect(await signedOut.request(path),"/login?status=session-required");
+    assertDenied(await trainer.request(path),gymA);
+    assertDenied(await admin.request(other),gymB);
+    assert.equal(auth.retention.scopes.length,0);
+    assert.match((await admin.request(path)).body,/Retention insights are awaiting database activation/);
+    auth.retention.mode="ready";
+    try {
+      const viewed=await admin.request(path+"?q=Local&signal=attendance");
+      assert.match(viewed.body,/Synthetic Local Retention Member/);
+      assert.match(viewed.body,/1 visit in the recent period, down from 4/);
+      assert.match(viewed.body,/Review member/);
+      assert.doesNotMatch(viewed.body,/Synthetic Foreign Retention Member|churn score/i);
+      assert.match((await foreign.request(other)).body,/Synthetic Foreign Retention Member/);
+      assert.match((await admin.request(path+"?q=missing")).body,/No members match this view/);
+      auth.retention.mode="limited";
+      assert.match((await admin.request(path)).body,/Wait until the next minute/);
+      auth.retention.mode="settings_required";
+      assert.match((await admin.request(path)).body,/Gym timezone required/);
+    } finally {
+      auth.retention.mode="pending";
+    }
   });
 
   await t.test("protects CRM leads, validates writes and searches only the authorized gym", async () => {

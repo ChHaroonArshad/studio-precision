@@ -13,13 +13,15 @@ import pg from "pg";
 import { fakeAuth, gymA, gymB, portal } from "../tests/auth.integration.test.mjs";
 import { runCommunicationBatch } from "./lib/communication-simulator.mjs";
 import { seedNutritionFoods } from "./lib/nutrition-fixtures.mjs";
+import { seedRetentionFixtures } from "./lib/retention-fixtures.mjs";
 
 const require = createRequire(import.meta.url);
 const communications = process.argv.includes("--communications");
 const nutrition = process.argv.includes("--nutrition");
 const mediaPreview = process.argv.includes("--exercise-media-preview");
 const nativeClasses = process.argv.includes("--class-waitlist");
-const crm = process.argv.includes("--crm");
+const retention = process.argv.includes("--retention");
+const crm = process.argv.includes("--crm") || retention;
 const syntheticExerciseId = "1686c72d-aa0d-40ef-9a0a-b1fe3f59ea77";
 const bin = process.env.STUDIO_TEST_POSTGRES_BIN;
 assert.ok(bin, "Set STUDIO_TEST_POSTGRES_BIN to a local PostgreSQL 17+ bin directory.");
@@ -73,6 +75,7 @@ const rpc = {
   class_waitlist_action: ["p_gym","p_session","p_revision","p_entry","p_request","p_action"],
   crm_board: ["p_gym","p_view","p_lead","p_search","p_stage","p_offset"],
   crm_write: ["p_gym","p_lead","p_revision","p_request","p_kind","p"],
+  retention_board: ["p_gym","p_view","p_signal","p_search","p_offset"],
 };
 let fixtures;
 
@@ -174,6 +177,7 @@ try {
         assert.equal(value.status,"saved");
       }
     }
+    if (retention) await seedRetentionFixtures(db,{ gym:gymA.id, admin, trainer:auth.tenantId("trainer"), customer, plan });
     if (nutrition) await seedNutritionFoods(paymentDatabase, gymA.id, admin);
     if (nativeClasses) {
       const trainer = auth.tenantId("trainer");
@@ -263,6 +267,7 @@ export default { ...config, agentRules: false,
   if (mediaPreview) for (const role of ["admin", "trainer"]) console.log(role + " " + origin + portal(gymA, role) + "/workouts/library/" + syntheticExerciseId);
   if (nativeClasses) for (const role of ["admin", "trainer", "member"]) console.log(role + " " + origin + portal(gymA, role) + "/classes");
   if (crm) console.log("CRM " + origin + portal(gymA, "admin") + "/leads");
+  if (retention) console.log("Retention " + origin + portal(gymA, "admin") + "/retention");
   await Promise.race([once(app, "exit"), done]);
 } finally {
   if (app && app.exitCode === null && app.signalCode === null) {

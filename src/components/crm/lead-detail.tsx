@@ -1,6 +1,7 @@
 import { CalendarDays, ClipboardList, Gift, History, UserRound, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { OperationHeader, PanelHeading } from "@/components/operations/page-header";
+import { OperationPagination } from "@/components/operations/pagination";
 import { OperationReveal } from "@/components/operations/reveal";
 import { PortalShell } from "@/components/portal/portal-shell";
 import { Badge } from "@/components/ui/badge";
@@ -8,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { sessionDate, sessionTime } from "@/lib/classes/model";
 import { crmHref, crmPageSize, referralLabels, sourceLabels, stageLabels, taskLabels, trialLabels, type CrmDetail } from "@/lib/crm/model";
 import { crmInput, CrmDisclosure, CrmForm, Field } from "./form";
-import { bindCrm, CalendarDay, CrmPagination, inset, LeadFields, panel, StageBadge, StaffSelect, TaskControls } from "./shared";
+import { bindCrm, CalendarDay, inset, LeadFields, panel, StageBadge, StaffSelect, TaskControls } from "./shared";
 
 const events: Record<string, string> = {
   lead_create: "Lead added", lead_edit: "Contact and enquiry details updated", lead_stage: "Lead stage changed", lead_note: "Note recorded",
@@ -161,7 +162,7 @@ export function LeadDetail({ gym, gymName, value, page }: { gym: string; gymName
         {entry.note && <p className="mt-1.5 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{
           ["lead_stage", "trial_transition", "task_close"].includes(entry.kind) && Object.hasOwn(statusNames, entry.note) ? statusNames[entry.note] : entry.note}</p>}
       </li>)}</ol> : <p className="text-sm text-muted-foreground">No activity on this page.</p>}
-      <CrmPagination page={page} more={activity.length > crmPageSize} href={number => `${root}/${lead.id}${number > 1 ? `?page=${number}` : ""}#activity`} />
+      <OperationPagination page={page} more={activity.length > crmPageSize} href={number => `${root}/${lead.id}${number > 1 ? `?page=${number}` : ""}#activity`} />
     </section>
   </PortalShell>;
 }

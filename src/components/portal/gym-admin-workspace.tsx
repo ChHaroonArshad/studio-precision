@@ -1,6 +1,6 @@
 import "server-only";
 
-import { Apple, Bell, BriefcaseBusiness, Building2, CalendarDays, ChartNoAxesCombined, CreditCard, Dumbbell, ListChecks, ScanLine, Settings2, UserRoundCheck, UsersRound } from "lucide-react";
+import { Activity, Apple, Bell, BriefcaseBusiness, Building2, CalendarDays, ChartNoAxesCombined, CreditCard, Dumbbell, ListChecks, ScanLine, Settings2, UserRoundCheck, UsersRound } from "lucide-react";
 import { Suspense } from "react";
 
 import { OperationReveal } from "@/components/operations/reveal";
@@ -20,6 +20,7 @@ import { membershipPlansHref } from "@/lib/membership-plans/catalogue";
 import { formatMembershipDate } from "@/lib/memberships/dates";
 import { studioMotion } from "@/lib/motion";
 import { reportsHref } from "@/lib/reports/model";
+import { retentionHref } from "@/lib/retention/model";
 import { trainerRosterHref } from "@/lib/trainers/routes";
 import { workoutsHref } from "@/lib/workouts/model";
 
@@ -93,6 +94,7 @@ export function GymAdminWorkspace({ membership, supabase }: { membership: GymMem
     { title: "Attendance", description: "Check in members and review daily visits.", href: attendanceHref(gymId), icon: ScanLine },
     { title: "Members Directory", description: "Find member profiles and manage membership terms.", href: membersDirectoryHref(gymId), icon: UsersRound },
     { title: "Leads & referrals", description: "Manage enquiries, trial visits, follow-ups, and referrals.", href: crmHref(gymId), icon: BriefcaseBusiness },
+    { title: "Retention insights", description: "Review recorded engagement, upcoming renewals, and workload.", href: retentionHref(gymId), icon: Activity },
     { title: "Membership Plans", description: "Manage the plans available for new memberships.", href: membershipPlansHref(gymId), icon: ListChecks, gold: true },
     { title: "Gym Settings", description: "Manage the gym name, timezone, currency, and opening hours.", href: gymSettingsHref(gymId), icon: Settings2 },
     { title: "Trainers", description: "Review trainer access and manage member assignments.", href: trainerRosterHref(gymId), icon: UserRoundCheck },

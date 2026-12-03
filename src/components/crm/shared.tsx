@@ -1,9 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { ArrowLeft, ArrowRight, Inbox, UserRound } from "lucide-react";
-import Link from "next/link";
+import { Inbox, UserRound } from "lucide-react";
 import { saveCrm } from "@/app/(portal)/gyms/[gymId]/admin/leads/actions";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { formatMembershipDate } from "@/lib/memberships/dates";
 import { sources, sourceLabels, stageLabels, type CrmCommand, type CrmDetail, type CrmTask, type StaffChoice } from "@/lib/crm/model";
@@ -71,13 +69,4 @@ export function TaskControls({ task, lead, gym, today }: {
     {task.reminded_at ? <Badge variant="sage">Reminder recorded</Badge> : today && task.due_on <= today &&
       <CrmForm compact action={bindCrm(gym, "task_remind", lead)} label="Send in-app reminder"><input type="hidden" name="id" value={task.id} /></CrmForm>}
   </div>;
-}
-
-export function CrmPagination({ href, page, more }: { href: (page: number) => string; page: number; more: boolean }) {
-  if (!more && page <= 1) return null;
-  return <nav aria-label="Result pages" className="flex flex-wrap items-center gap-3">
-    {page > 1 && <Button asChild variant="secondary"><Link href={href(page - 1)} prefetch={false}><ArrowLeft aria-hidden="true" /> Previous</Link></Button>}
-    <span className="text-sm font-semibold tabular-nums">Page {page}</span>
-    {more && page < 1001 && <Button asChild variant="secondary"><Link href={href(page + 1)} prefetch={false}>Next <ArrowRight aria-hidden="true" /></Link></Button>}
-  </nav>;
 }

@@ -2,6 +2,7 @@ import { ArrowUpRight, BriefcaseBusiness, CalendarClock, ChartNoAxesCombined, Cl
 import Link from "next/link";
 import type { z } from "zod";
 import { OperationHeader, PanelHeading } from "@/components/operations/page-header";
+import { OperationPagination } from "@/components/operations/pagination";
 import { OperationReveal } from "@/components/operations/reveal";
 import { PortalShell } from "@/components/portal/portal-shell";
 import { Badge } from "@/components/ui/badge";
@@ -13,7 +14,7 @@ import { codesSchema, crmHref, crmPageSize, followupsSchema, pipelineSchema, pro
   referralLabels, referralStates, sourceLabels, stageLabels, stages, type CrmView } from "@/lib/crm/model";
 import { readCrm } from "@/lib/crm/read";
 import { crmInput, CrmDisclosure, CrmForm, Field } from "./form";
-import { bindCrm, CalendarDay, CrmEmpty, CrmPagination, inset, LeadFields, panel, PersonMark, StageBadge, TaskControls } from "./shared";
+import { bindCrm, CalendarDay, CrmEmpty, inset, LeadFields, panel, PersonMark, StageBadge, TaskControls } from "./shared";
 
 export const views = { pipeline: "Pipeline", followups: "Follow-ups", referrals: "Referrals", programs: "Programs", codes: "Referral codes" };
 type Filter = { view: CrmView; search: string; stage: string; page: number };
@@ -135,7 +136,7 @@ function Referrals({ root, rows }: { root: string; rows: z.infer<typeof referral
 
 async function Results({ gym, root, supabase, filter }: { gym: string; root: string; supabase: AuthenticatedUser["supabase"]; filter: Filter }) {
   function pageNav(size: number) {
-    return <CrmPagination page={filter.page} more={size > crmPageSize} href={page => viewHref(root, filter, page)} />;
+    return <OperationPagination page={filter.page} more={size > crmPageSize} href={page => viewHref(root, filter, page)} />;
   }
   const view = filter.view;
   if (view === "pipeline") {

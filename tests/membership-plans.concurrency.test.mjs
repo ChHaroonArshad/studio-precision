@@ -535,6 +535,20 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
         on (l.gym_id,l.converted_member)=(a.gym_id,a.member_id) where l.id='${lead}';`),"0");
     });
 
+    await t.test("concurrent retention reports cannot bypass the shared reporting budget", async () => {
+      const reportingAdmin = randomUUID();
+      const reportingClaim = claim.replaceAll(user,reportingAdmin);
+      await query(`insert into auth.users(id,email) values('${reportingAdmin}','reporting-race@example.test');
+        insert into public.gym_members(gym_id,user_id,role,status) values('${planFirstGym}','${reportingAdmin}','gym_admin','active');`);
+      await query(`insert into studio_private.operation_budgets(actor,operation,minute,used)
+        values('${reportingAdmin}','report',date_trunc('minute',clock_timestamp())+interval '3 minutes',29);`);
+      const call = `select public.retention_board('${planFirstGym}','people','all','',0)->>'kind';`;
+      const raced = await assertRace(call,call,undefined,{firstSetup:reportingClaim,secondSetup:reportingClaim});
+      assert.equal(raced.leader,"ready");
+      assert.equal(raced.follower,"limited");
+      assert.equal(await query(`select used from studio_private.operation_budgets where actor='${reportingAdmin}' and operation='report';`),"30");
+    });
+
     await t.test("racing provisioning and acceptance create one gym and one first Admin", async () => {
       const staff = "61900000-0000-4000-8000-000000000021";
       const recipient = "61900000-0000-4000-8000-000000000022";
