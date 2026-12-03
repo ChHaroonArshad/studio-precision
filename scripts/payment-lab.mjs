@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import pg from "pg";
 
-import { fakeAuth, gymA, portal } from "../tests/auth.integration.test.mjs";
+import { fakeAuth, gymA, gymB, portal } from "../tests/auth.integration.test.mjs";
 import { runCommunicationBatch } from "./lib/communication-simulator.mjs";
 import { seedNutritionFoods } from "./lib/nutrition-fixtures.mjs";
 
@@ -19,6 +19,7 @@ const communications = process.argv.includes("--communications");
 const nutrition = process.argv.includes("--nutrition");
 const mediaPreview = process.argv.includes("--exercise-media-preview");
 const nativeClasses = process.argv.includes("--class-waitlist");
+const crm = process.argv.includes("--crm");
 const syntheticExerciseId = "1686c72d-aa0d-40ef-9a0a-b1fe3f59ea77";
 const bin = process.env.STUDIO_TEST_POSTGRES_BIN;
 assert.ok(bin, "Set STUDIO_TEST_POSTGRES_BIN to a local PostgreSQL 17+ bin directory.");
@@ -70,6 +71,8 @@ const rpc = {
   change_class_booking: ["p_gym","p_session","p_revision","p_request","p_cancel"],
   class_waitlist_board: ["p_gym","p_sessions","p_roster"],
   class_waitlist_action: ["p_gym","p_session","p_revision","p_entry","p_request","p_action"],
+  crm_board: ["p_gym","p_view","p_lead","p_search","p_stage","p_offset"],
+  crm_write: ["p_gym","p_lead","p_revision","p_request","p_kind","p"],
 };
 let fixtures;
 
@@ -149,11 +152,27 @@ try {
       values($1,'simulator','synthetic-local-merchant','sandbox')`, [gymA.id]);
     await db.query(`create role studio_payment_lab_delivery login inherit nocreatedb nocreaterole;
       grant studio_online_ingest to studio_payment_lab_delivery with inherit true,set false;`);
-    if (communications || nutrition || mediaPreview || nativeClasses) {
+    if (communications || nutrition || mediaPreview || nativeClasses || crm) {
       const trainer = auth.tenantId("trainer");
       await db.query("insert into auth.users(id,email,email_confirmed_at) values($1,'trainer@example.test',now())", [trainer]);
       await db.query("insert into public.gym_members(gym_id,user_id,role,status) values($1,$2,'trainer','active')", [gymA.id, trainer]);
       await db.query("insert into public.trainer_assignments(gym_id,member_id,trainer_id) values($1,$2,$3)", [gymA.id, customer, trainer]);
+    }
+    if (crm) {
+      const trainer = auth.tenantId("trainer");
+      const other = auth.tenantId("other-admin");
+      await db.query(`insert into auth.users(id,email,email_confirmed_at) values($1,'other-admin@example.test',now());`, [other]);
+      await db.query(`insert into public.gyms(id,name,slug,status) values($1,$2,'crm-lab-other','active')`,[gymB.id,gymB.name]);
+      await db.query(`insert into public.gym_members(gym_id,user_id,role,status) values($1,$2,'gym_admin','active')`,[gymB.id,other]);
+      await db.query(`insert into public.gym_settings(gym_id,timezone,currency,opening_hours)
+        values($1,'UTC','USD','[null,null,null,null,null,null,null]')`,[gymB.id]);
+      await db.query(`insert into public.profiles(id,full_name) values($1,'Synthetic Admin'),($2,'Synthetic Trainer'),($3,'Synthetic Other Admin')`,[admin,trainer,other]);
+      await db.query(`insert into public.members(gym_id,member_number,full_name) values($1,'CRM-OTHER','Synthetic Other Member')`,[gymB.id]);
+      for (const [gym, user, name] of [[gymA.id,admin,"Synthetic local enquiry"],[gymB.id,other,"Synthetic foreign enquiry"]]) {
+        const value = await paymentDatabase({id:user},"crm_write",{p_gym:gym,p_kind:"lead_create",
+          p_request:randomUUID(),p:{name,source:"walk_in",note:"Synthetic CRM preview"}});
+        assert.equal(value.status,"saved");
+      }
     }
     if (nutrition) await seedNutritionFoods(paymentDatabase, gymA.id, admin);
     if (nativeClasses) {
@@ -243,6 +262,7 @@ export default { ...config, agentRules: false,
   if (nutrition) for (const role of ["trainer", "member"]) console.log(role + " " + origin + portal(gymA, role) + "/progress");
   if (mediaPreview) for (const role of ["admin", "trainer"]) console.log(role + " " + origin + portal(gymA, role) + "/workouts/library/" + syntheticExerciseId);
   if (nativeClasses) for (const role of ["admin", "trainer", "member"]) console.log(role + " " + origin + portal(gymA, role) + "/classes");
+  if (crm) console.log("CRM " + origin + portal(gymA, "admin") + "/leads");
   await Promise.race([once(app, "exit"), done]);
 } finally {
   if (app && app.exitCode === null && app.signalCode === null) {

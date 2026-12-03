@@ -1,6 +1,6 @@
 import "server-only";
 
-import { Apple, Bell, Building2, CalendarDays, ChartNoAxesCombined, CreditCard, Dumbbell, ListChecks, ScanLine, Settings2, UserRoundCheck, UsersRound } from "lucide-react";
+import { Apple, Bell, BriefcaseBusiness, Building2, CalendarDays, ChartNoAxesCombined, CreditCard, Dumbbell, ListChecks, ScanLine, Settings2, UserRoundCheck, UsersRound } from "lucide-react";
 import { Suspense } from "react";
 
 import { OperationReveal } from "@/components/operations/reveal";
@@ -13,6 +13,7 @@ import { classesHref } from "@/lib/classes/model";
 import type { GymMembership } from "@/lib/auth/gym-access";
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
 import { billingHref } from "@/lib/billing/model";
+import { crmHref } from "@/lib/crm/model";
 import { gymSettingsHref } from "@/lib/gyms/settings";
 import { membersDirectoryHref } from "@/lib/members/directory-filters";
 import { membershipPlansHref } from "@/lib/membership-plans/catalogue";
@@ -91,6 +92,7 @@ export function GymAdminWorkspace({ membership, supabase }: { membership: GymMem
   const links = [
     { title: "Attendance", description: "Check in members and review daily visits.", href: attendanceHref(gymId), icon: ScanLine },
     { title: "Members Directory", description: "Find member profiles and manage membership terms.", href: membersDirectoryHref(gymId), icon: UsersRound },
+    { title: "Leads & referrals", description: "Manage enquiries, trial visits, follow-ups, and referrals.", href: crmHref(gymId), icon: BriefcaseBusiness },
     { title: "Membership Plans", description: "Manage the plans available for new memberships.", href: membershipPlansHref(gymId), icon: ListChecks, gold: true },
     { title: "Gym Settings", description: "Manage the gym name, timezone, currency, and opening hours.", href: gymSettingsHref(gymId), icon: Settings2 },
     { title: "Trainers", description: "Review trainer access and manage member assignments.", href: trainerRosterHref(gymId), icon: UserRoundCheck },

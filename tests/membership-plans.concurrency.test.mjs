@@ -510,6 +510,31 @@ test("PostgreSQL serializes pricing, membership, attendance, training, classes, 
       assert.equal(await query(`select jsonb_agg(to_jsonb(m) order by starts_on) from (select * ${memberTerms}) m;`),history);
     });
 
+    await t.test("competing CRM conversions and referral reviews preserve one walk-in and one recognition point", async () => {
+      const gym = planFirstGym;
+      const referrer = "61920000-0000-4000-8000-000000000007";
+      const call = (kind, data, lead = null, revision = null, request = randomUUID()) =>
+        `public.crm_write('${gym}',${lead ? `'${lead}'` : "null"},${revision ?? "null"},'${request}','${kind}','${JSON.stringify(data)}')`;
+      const command = async (...args) => JSON.parse(await query(`begin; ${claim} select ${call(...args)}; commit;`));
+      const { id: program } = await command("program_create",{title:"CRM concurrency recognition"});
+      assert.match(program,/^[a-f0-9-]{36}$/);
+      assert.equal((await command("code_create",{id:program,number:"CLASS-0"})).status,"saved");
+      const code=await query(`select code from studio_private.crm_codes where (gym_id,program_id,member_id)=('${gym}','${program}','${referrer}');`);
+      const {id:lead} = await command("lead_create",{name:"Synthetic CRM concurrency enquiry",source:"referral",code,email:"crm-race@example.test"});
+      const convert = (number, req) => `select ${call("convert",{mode:"walk_in",number},lead,1,req)}->>'status';`;
+      const created = await assertRace(convert("CRM-RACE"),convert("CRM-DUPE"));
+      assert.equal(created.leader,"saved");
+      assert.equal(created.follower,"already_converted");
+      const award = `select ${call("review",{decision:"approved",note:"Synthetic check"},lead,2)}->>'status';`;
+      const reviewed = await assertRace(award,award);
+      assert.equal(reviewed.leader,"saved");
+      assert.equal(reviewed.follower,"saved");
+      assert.equal(await query(`select count(*) from public.members where gym_id='${gym}' and member_number in ('CRM-RACE','CRM-DUPE') and user_id is null;`),"1");
+      assert.equal(await query(`select count(*),sum(points) from studio_private.crm_points where (gym_id,lead_id)=('${gym}','${lead}');`),"1|1");
+      assert.equal(await query(`select count(*) from public.membership_assignments a join studio_private.crm_leads l
+        on (l.gym_id,l.converted_member)=(a.gym_id,a.member_id) where l.id='${lead}';`),"0");
+    });
+
     await t.test("racing provisioning and acceptance create one gym and one first Admin", async () => {
       const staff = "61900000-0000-4000-8000-000000000021";
       const recipient = "61900000-0000-4000-8000-000000000022";

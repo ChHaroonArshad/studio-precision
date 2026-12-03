@@ -16,7 +16,8 @@ import {
 
 const categoryLabels = { service: "Service updates", transactional: "Transactions", marketing: "Promotions" };
 const channelIcons = { in_app: Bell, email: Mail, sms: Smartphone, whatsapp: MessageSquare };
-const destinationLabels = { "": "Open workspace", "/classes": "View classes", "/workouts": "View workouts", "/billing": "View billing" };
+const destinationLabels = { "": "Open workspace", "/classes": "View classes", "/workouts": "View workouts", "/billing": "View billing",
+  "/leads?view=followups&stage=due": "Open due follow-ups" };
 const timezoneFormat = (timezone: string | null) => new Intl.DateTimeFormat("en", {
   dateStyle: "medium", timeStyle: "short", timeZone: timezone ?? "UTC",
 });
