@@ -28,7 +28,7 @@ export function RoleDashboardShell({ role, scope, preview, identity, children }:
             <div className="flex min-w-0 flex-1 items-center gap-3">
               <RoleMobileNavigation {...navigation} />
               <div className="min-w-0">
-                <span className="block truncate text-sm font-bold text-foreground">{dashboardDefinitions[role].navTitle}</span>
+                <span className="block text-sm leading-tight font-bold text-foreground [overflow-wrap:anywhere]">{dashboardDefinitions[role].navTitle}</span>
                 <span className="block truncate text-xs font-semibold text-[var(--gym-primary,var(--muted-foreground))] lg:hidden">{identity?.brand?.display_name ?? scope}</span>
               </div>
             </div>

@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { calendarDateInZone, membershipEndDate } from "../src/lib/memberships/dates.ts";
-import { fakeAuth, fixturePassword, gymA, gymB, portal, suspendedGym, tenantEmail } from "../tests/auth.integration.test.mjs";
+import { fakeAuth, fixturePassword, gymA, gymB, loopbackEnvironment, portal, suspendedGym, tenantEmail } from "../tests/auth.integration.test.mjs";
 
 const require = createRequire(import.meta.url);
 const loopback = "127.0.0.1";
@@ -58,6 +58,8 @@ function seed(auth) {
   plans.rows.push(history, { ...history, id: randomUUID(), previous_id: history.id, plan_name: "Studio monthly",
     starts_on: currentStart, ends_before: membershipEndDate(currentStart, 1), price_minor: 4900 });
   auth.attendanceState.ready = true;
+  auth.reports.useLedger = true;
+  auth.retention.mode = "ready";
   auth.attendanceRows.push({ gym_id: gymA.id, member_id: firstMember.id, attendance_date: today, checked_in_at: now, timezone });
   const coach = auth.tenantId("workout-trainer");
   auth.trainerAssignments.push({ id: randomUUID(), gym_id: gymA.id, member_id: firstMember.id, trainer_id: coach, assigned_at: now, ended_at: null });
@@ -98,6 +100,18 @@ function seed(auth) {
     classIds.push(id);
   }
   auth.classes.bookings.push({ id: randomUUID(), session: classIds[1], actor: auth.tenantId("workout-other"), request: randomUUID(), cancelled: false });
+  auth.classes.waitlist = { session: classIds[1], user: auth.tenantId("class-member"), entry: null };
+
+  for (const [gym, display_name, primary_color, accent_color] of [
+    [gymA, "Aster Studio", "#31493b", "#725729"],
+    [gymB, "Birch Studio", "#39465d", "#6a542f"],
+  ]) {
+    auth.branding.rows.set(gym.id, { revision: 1, display_name, primary_color, accent_color,
+      contact_email: null, contact_phone: null, logo: null, tagline: null });
+    auth.crm.leads.push({ id: randomUUID(), gym: gym.id, name: `${gym.name} demo enquiry`, source: "website",
+      email: null, phone: null, interests: "Small-group mobility", staff_id: null, stage: "new", revision: 1,
+      converted_member: null, created_at: now, updated_at: now, note: "Synthetic enquiry for the local walkthrough." });
+  }
 
   const term = auth.billing.term;
   Object.assign(term, { plan_name: "Studio monthly", full_name: "Alex Chen", member_number: "B-100", starts_on: currentStart,
@@ -122,10 +136,10 @@ try {
   auth = await fakeAuth();
   assert.equal(new URL(auth.origin).hostname, loopback);
   const fixture = seed(auth);
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !/^(?:NEXT_PUBLIC_|SUPABASE_|PG[A-Z]|DATABASE_URL$|NEXT_FONT_GOOGLE_MOCKED_RESPONSES$)/i.test(key)));
+  const env = loopbackEnvironment();
   Object.assign(env, { NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", APP_ORIGIN: origin,
-    NEXT_PUBLIC_SUPABASE_URL: auth.origin, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_loopback_test" });
+    NEXT_PUBLIC_SUPABASE_URL: auth.origin, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_loopback_test",
+    STUDIO_PAYMENT_SIMULATOR: "0", STUDIO_EXERCISE_MEDIA: "0" });
   await Promise.all(["src", "public", "package.json", "package-lock.json", "tsconfig.json"].map(name =>
     cp(join(root, name), join(workspace, name), { recursive: true })));
   await cp(join(root, "next.config.ts"), join(workspace, "project-next-config.ts"));

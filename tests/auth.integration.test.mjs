@@ -100,7 +100,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   const classes = { types: [], sessions: [], bookings: [], calls: 0, requiresOccurrence: false, waitlist: null };
   const billing = { entries: [], calls: 0, recognized: false, term:{id:randomUUID(),plan_name:"QA Monthly Term",starts_on:"2026-11-01",
     ends_before:"2026-12-01",price_minor:"999",currency:"USD",currency_minor_digits:2,full_name:"QA Billing Member",member_number:"B-100"} };
-  const reports = { state: "ready", calls: 0 };
+  const reports = { state: "ready", calls: 0, useLedger: false };
   const notifications = new Map();
   const crm = { leads: [], writes: 0, failure: null };
   const retention = { mode: "pending", scopes: [] };
@@ -395,16 +395,19 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       const to = body.p_to ?? today;
       const from = body.p_from ?? new Date(Date.parse(to) - 29 * 86_400_000).toISOString().slice(0, 10);
       if (to > today || from > to || Date.parse(to) - Date.parse(from) > 365 * 86_400_000) return fail(400, "22023");
+      const money = reports.useLedger ? (gym === gymA.id ? demoLedgerMoney(billing, from, to) : []) : [
+        {currency: "USD", digits: 2, gross: "333", reversed: "83", net: "250", cash: "333", bank: "0",
+          terms: 1, billed: "999", outstanding: "749", partial: 1, settled: 0, reversal_count: 1},
+      ];
       return send(200, {
         kind: "ready", timezone: "Asia/Karachi", from, to, today, grain: 1,
         membership: {active: 8, upcoming: 2, expired: 1, renewals: 3},
-        plans: [{plan_name: '=HYPERLINK("https://example.test")', members: 8}],
+        plans: [{plan_name: reports.useLedger ? "Studio monthly" : '=HYPERLINK("https://example.test")', members: 8}],
         attendance: 12, workouts: {scheduled: 8, completed: 6},
         trainers: {active: 6, coaches: 2, started: 2, ended: 1},
         classes: {sessions: 5, class_cancelled: 1, completed: 3, capacity: 24, bookings: 19,
           member_cancelled: 2, class_cancelled_seats: 1, occupied: 15},
-        money: [{currency: "USD", digits: 2, gross: "333", reversed: "83", net: "250",
-          cash: "333", bank: "0", terms: 1, billed: "999", outstanding: "749", partial: 1, settled: 0, reversal_count: 1}],
+        money,
         trend: from === to ? [{day: to, through: to, attendance: 12, completions: 6}]
           : [{day: from, through: from, attendance: 5, completions: 2}, {day: to, through: to, attendance: 7, completions: 4}],
       });
@@ -1333,7 +1336,31 @@ function assertRedirect(result, path) {
     "Expected a server-rendered redirect to " + path);
 }
 
-export { fakeAuth, fixturePassword, gymA, gymB, suspendedGym, emptyGym, portal, tenantEmail };
+function demoLedgerMoney({ term, entries, recognized }, from, to) {
+  const period = entries.filter(entry => entry.recorded_on >= from && entry.recorded_on <= to);
+  const receipts = period.filter(entry => !entry.reversal_of);
+  const reversals = period.filter(entry => entry.reversal_of);
+  const sum = rows => rows.reduce((amount, entry) => amount + BigInt(entry.amount_minor), 0n);
+  const gross = sum(receipts);
+  const reversed = sum(reversals);
+  const billed = recognized && term.starts_on <= to;
+  if (!billed && !period.length) return [];
+  const paidToDate = entries.filter(entry => entry.recorded_on <= to)
+    .reduce((amount, entry) => amount + BigInt(entry.amount_minor) * (entry.reversal_of ? -1n : 1n), 0n);
+  const price = BigInt(term.price_minor);
+  return [{ currency: term.currency, digits: term.currency_minor_digits, gross: String(gross), reversed: String(reversed),
+    net: String(gross - reversed), cash: String(sum(receipts.filter(entry => entry.method === "cash"))),
+    bank: String(sum(receipts.filter(entry => entry.method === "bank_transfer"))), reversal_count: reversals.length,
+    terms: Number(billed), billed: billed ? String(price) : "0", outstanding: billed ? String(price - paidToDate) : "0",
+    partial: Number(billed && paidToDate > 0n && paidToDate < price), settled: Number(billed && paidToDate === price) }];
+}
+
+function loopbackEnvironment() {
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+    !/^(?:NEXT_PUBLIC_|SUPABASE_|STUDIO_|PG[A-Z]|DATABASE_URL$|APP_ORIGIN$|NEXT_FONT_GOOGLE_MOCKED_RESPONSES$)/i.test(name)));
+}
+
+export { demoLedgerMoney, fakeAuth, fixturePassword, gymA, gymB, suspendedGym, emptyGym, loopbackEnvironment, portal, tenantEmail };
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) test("Studio Precision authentication and authorization through Next.js and Supabase SSR", { timeout: 900_000 }, async (t) => {
   const auth = await fakeAuth();
@@ -1373,7 +1400,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       ...config,
       agentRules: false,
       // This checkout is discarded after the run, so a disk cache cannot be reused.
-      experimental: { ...config.experimental, turbopackFileSystemCacheForDev: false, workerThreads: true },
+      experimental: { ...config.experimental, turbopackFileSystemCacheForDev: false, turbopackSourceMaps: false, workerThreads: true },
       turbopack: { ...config.turbopack, root: ${JSON.stringify(repo)} },
     };
   `);
@@ -1390,16 +1417,16 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
 
   app = spawn(process.execPath, [require.resolve("next/dist/bin/next"), "dev", "--turbopack", "--hostname", "127.0.0.1", "--port", String(port)], {
     cwd: workspace,
-    env: { ...process.env, NODE_ENV: "development", STUDIO_PAYMENT_SIMULATOR: "0", STUDIO_EXERCISE_MEDIA: "0",
+    env: { ...loopbackEnvironment(), NODE_ENV: "development", STUDIO_PAYMENT_SIMULATOR: "0", STUDIO_EXERCISE_MEDIA: "0",
       NEXT_TELEMETRY_DISABLED: "1", APP_ORIGIN: origin,
       NEXT_FONT_GOOGLE_MOCKED_RESPONSES: fonts,
       NEXT_PUBLIC_SUPABASE_URL: auth.origin, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_loopback_test" },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  app.once("exit", (code, signal) => {
-    if (!stoppingApp) t.diagnostic(`Local Next.js fixture exited before cleanup (code ${code}, signal ${signal})`);
-  });
   let appLog = "";
+  app.once("exit", (code, signal) => {
+    if (!stoppingApp) t.diagnostic(`Local Next.js fixture exited before cleanup (code ${code}, signal ${signal})\n${appLog}`);
+  });
   for (const stream of [app.stdout, app.stderr]) {
     stream.on("data", (chunk) => { appLog = (appLog + chunk.toString()).slice(-12000); });
   }

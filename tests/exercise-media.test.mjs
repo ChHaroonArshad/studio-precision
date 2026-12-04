@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import { deflateSync } from "node:zlib";
+import pg from "pg";
 import { mediaRange, readMediaBody, validateMedia, maxMediaBytes } from "../src/lib/exercise-media/validate.ts";
 
 const u32 = (n) => {
@@ -66,6 +68,36 @@ test("interprets single playback ranges without disclosing bytes outside the obj
   assert.deepEqual(mediaRange("bytes=-2", 10), { start: 8, end: 9, partial: true });
   assert.deepEqual(mediaRange(null, 10), { start: 0, end: 9, partial: false });
   for (const range of ["bytes=-0", "bytes=10-", "bytes=8-2", "bytes=0-1,9-10", "items=1-2"]) assert.equal(mediaRange(range, 10), null);
+});
+
+test("the server verifier handles an idle pool error without crashing", async t => {
+  const storage = new URL("../src/lib/exercise-media/storage.ts", import.meta.url);
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      if (specifier === "server-only" && context.parentURL === storage.href) {
+        return { url: "data:text/javascript,export%20{}", shortCircuit: true };
+      }
+      return next(specifier, context);
+    },
+  });
+  t.after(() => hooks.deregister());
+  const { confirmStoredMedia } = await import(storage.href);
+  const localEnv = { NODE_ENV: "development", STUDIO_EXERCISE_MEDIA: "1",
+    STUDIO_EXERCISE_MEDIA_DATABASE_URL: "postgresql://studio_fixture@127.0.0.1:1/media_fixture" };
+  const prior = Object.fromEntries(Object.keys(localEnv).map(name => [name, process.env[name]]));
+  Object.assign(process.env, localEnv);
+  t.after(() => {
+    for (const [name, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  const query = t.mock.method(pg.Pool.prototype, "query", async () => ({ rows: [{ verified: true }] }));
+  const bytes = pngFixture();
+  assert.equal(await confirmStoredMedia("synthetic-gym", "synthetic-asset", "synthetic-author", bytes, validateMedia("fixture.png", bytes).hash), true);
+  const verifierPool = query.mock.calls[0]?.this;
+  assert.ok(verifierPool);
+  assert.doesNotThrow(() => verifierPool.emit("error", new Error("synthetic idle disconnect")));
 });
 
 test("accepts a two-second Chrome-encoded H.264 fixture and rejects damaged MP4 containers", () => {

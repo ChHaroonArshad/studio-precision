@@ -32,3 +32,14 @@ Representative desktop and mobile captures include `gym-admin-desktop.jpg`, `gym
 2. Open a synthetic Member inbox with unread items. Mark all as read, verify the confirmation remains visible, and reload. The inbox should report that it is caught up and have no active mark-read control.
 3. At 390 CSS px, use the Member navigation drawer to open Workouts, Sessions, Billing, and Member tools. Verify focus moves to each section. Press Escape on a reopened drawer to verify trigger focus returns. Repeat with reduced motion enabled.
 4. Check visible Trainer detail links against their accessible names, and test the contrast of gold badges on a Member workout and on the platform directory.
+
+## Follow-up screenshots
+
+The follow-up captures are in `.cache/auth-integration-overnight-visual/screenshots`. The Member workspace label wraps on mobile. The demo report uses actual seeded ledger entries. The browser also captured the persisted synthetic walk-in, completed Member workout, and generic offline page.
+
+| Review | Desktop | Mobile |
+| --- | --- | --- |
+| Member workspace title, before | `member-title-before-desktop.jpg` | `member-title-before-mobile.jpg` |
+| Member workspace title, after | `member-title-after-desktop.jpg` | `member-title-after-mobile.jpg` |
+| Synthetic ledger report, before | `reports-before-desktop.jpg` | `reports-before-mobile.jpg` |
+| Synthetic ledger report, after | `reports-desktop.jpg` | `reports-mobile.jpg` |

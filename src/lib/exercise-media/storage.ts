@@ -49,6 +49,9 @@ export async function confirmStoredMedia(gym: string, asset: string, author: str
     config.target.searchParams.delete("sslmode");
     pool = new Pool({ connectionString: config.target.href, max: 2, connectionTimeoutMillis: 2000,
       statement_timeout: 4000, ssl: config.local ? false : { rejectUnauthorized: true } });
+    pool.on("error", () => {
+      // pg discards failed idle connections. Keep provider details out of logs.
+    });
   }
   const result = await pool.query("select studio_private.exercise_media_verify($1,$2,$3,$4,$5) as verified",
     [gym, asset, author, observed, buffer.length]);

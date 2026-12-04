@@ -42,3 +42,22 @@ The session marker contains a random value. Cookies and the server-side authoriz
 | Browser survey | 50 rendered views across four sizes, 10 WCAG-tagged axe scans, plus role guards, keyboard navigation, reduced motion, notification persistence, and cross-tab sign-out |
 
 See [visual evidence](phase-23-ui-review.md) and [remaining release gates](phase-23-remaining-gaps.md).
+
+## Follow-up stabilization
+
+The follow-up started from `ff4b2303a06c374a639ec9155420b0b2745d5977` on `feature/tenant-foundation`. It kept all 31 migrations, database grants and RLS policies unchanged. All exercises used loopback fixtures or disposable local PostgreSQL.
+
+| Severity | Evidence and fix |
+| --- | --- |
+| Medium | An idle PostgreSQL error was unhandled in the optional private media verifier. A synthetic `pg` pool disconnect failed on the checkpoint and passes with the listener at `src/lib/exercise-media/storage.ts:52`. `pg` discards the idle connection and the app avoids logging provider details. This checks verifier resilience. It does not exercise native Storage. |
+| Medium | The synthetic demo inherited the private media verifier configuration from the caller. `tests/auth.integration.test.mjs:1358` now strips hosted integration settings for both fixture launchers. `scripts/senior-demo.mjs:139` explicitly disables media verification and payment simulation. The regression uses placeholder settings only. |
+| Low | The senior demo reconciliation panel returned canned totals unrelated to its ledger. Its report branch now sums exact minor units by recording date at `tests/auth.integration.test.mjs:1339`. The seeded USD ledger showed 30.00 gross, 12.00 reversed, 18.00 net, and 31.00 outstanding in Chrome. The unit test includes a prior-period balance and a reversal in a subsequent period. |
+| Low | The protected Member header clipped its workspace label on mobile. The title wraps at `src/components/role-dashboard/dashboard-shell.tsx:31`. The browser checked the full label at mobile and checked reflow at all four sizes. |
+
+The integration checkout disables Turbopack source maps and keeps recent launcher output when the child exits. Release builds use the normal project configuration. `npm run test:auth` passed all 58 scenarios in one uninterrupted invocation in 7m 51s, with the original timeout. ESLint, strict TypeScript, the senior demo production build, and 33 unit and protocol tests passed. The dependency audit reported zero advisories. The credential scan reported zero candidates across tracked source, 641 reachable text blobs and 47 production client artifacts.
+
+The local database replay covered 27 pgTAP suites and 1,597 assertions on PostgreSQL 17.5. The 21 native PostgreSQL 17.12 checks covered concurrency, date handling and restore. The attendance plan probe measured approximately 7 ms planning and 12 ms execution on synthetic data. Obtain representative plans before setting production performance targets.
+
+An additional optional PostgreSQL-backed browser rehearsal for the waitlist seat offer and simulated online payment/refund flow did not pass its initial synthetic sign-in. The failure occurred before those UI actions and before any fixture record was changed. The lower-level waitlist/payment protocol tests and PostgreSQL suites passed, but that specific end-to-end rehearsal remains unverified. Do not treat the failure as evidence that the production authentication flow is broken: the test used an isolated fake Auth adapter and its account did not establish a browser session.
+
+Chrome exercised the exact senior demo's production build across 49 views at four sizes. Ten WCAG-tagged axe scans passed. The walkthrough used Gym Admin, Trainer, Member and platform operator sessions to check persistence and authorization. The PWA returned its generic offline page when an isolated proxy cut loopback transport, left CacheStorage empty, and restored authenticated access on reconnect. Native installation remains unverified.
