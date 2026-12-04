@@ -38,9 +38,10 @@ export async function communicationAction(gym: string, role: GymRole, intent: Co
   const path = gymPortalHref(p_gym, role) + "/notifications";
   try {
     if (operation.kind === "mark") {
-      const { error } = await supabase.rpc("communication_mark", { p_gym, p_role: role, p_event: operation.id });
+      const { data, error } = await supabase.rpc("communication_mark", { p_gym, p_role: role, p_event: operation.id });
       if (error) return errorMessage("Read status could not be saved. Please try again.");
       revalidatePath(path);
+      if (data !== true) return errorMessage("No notifications were updated. The inbox has been refreshed.");
       return { status: "success", message: "Read status saved." };
     }
     if (operation.kind === "consent") {

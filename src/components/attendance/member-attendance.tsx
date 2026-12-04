@@ -63,7 +63,7 @@ export async function MemberAttendance({ supabase, gymId, href, membershipPage, 
 }
 
 export function MemberAttendanceLoading() {
-  return <Card aria-busy="true" className="scroll-mt-24 space-y-3 rounded-2xl p-4 sm:p-5" id="attendance">
+  return <Card aria-busy="true" className="scroll-mt-24 space-y-3 rounded-2xl p-4 sm:p-5" id="attendance" tabIndex={-1}>
     <p className="text-sm font-semibold text-muted-foreground" role="status">Loading your attendance…</p>
     <Skeleton className="h-16 motion-reduce:animate-none" />
   </Card>;

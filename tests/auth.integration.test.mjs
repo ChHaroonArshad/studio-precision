@@ -560,8 +560,9 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
           verified: { email: true, sms: false, whatsapp: false }, items: inbox.items.slice(body.p_offset ?? 0) });
       }
       if (communicationOperation === "communication_mark") {
-        for (const item of inbox.items) if (!body.p_event || item.id === body.p_event) item.read = true;
-        return send(200, true);
+        const unread = inbox.items.filter(item => !item.read && (!body.p_event || item.id === body.p_event));
+        for (const item of unread) item.read = true;
+        return send(200, unread.length > 0);
       }
       if (communicationOperation === "communication_preference") {
         inbox.preferences = inbox.preferences.filter(item => item.channel !== body.p_channel || item.category !== body.p_category);
@@ -948,7 +949,8 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
         return send(404, { code: "PGRST205", message: "private settings schema detail" });
       }
       const current = settingsRows.get(gymId);
-      return send(200, current ? [{ ...current, gyms: { name: gymNames.get(gymId) } }] : []);
+      const gymName = gymNames.get(gymId) ?? tenantFixtures.get(auth.user.email)?.rows.find(row => row.gym_id === gymId)?.gyms.name;
+      return send(200, current ? [{ ...current, gyms: { name: gymName } }] : []);
     }
 
     if (uri.pathname === "/rest/v1/rpc/save_gym_settings" && request.method === "POST") {
@@ -1453,6 +1455,8 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     const signedIn = await submit(accountEmail, "Example-test-1234");
     assertRedirect(signedIn, "/account");
     assert.ok(signedIn.headers.getSetCookie().some((cookie) => /auth-token.*httponly.*samesite=lax/i.test(cookie)));
+    const marker = (response) => response.headers.getSetCookie().map(cookie => cookie.match(/^studio-session-change=([a-f0-9-]{36});/i)?.[1]).find(Boolean);
+    assert.ok(marker(signedIn), "Sign-in publishes an opaque browser recheck marker");
 
     const account = await visitor.request("/account");
     assert.match(account.body, /You.re signed in/);
@@ -1461,6 +1465,8 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assertRedirect(await visitor.request("/update-password"), expiredPath);
     const signedOut = await visitor.request("/account", formData(account, {}));
     assertRedirect(signedOut, "/login?status=signed-out");
+    assert.ok(marker(signedOut), "Sign-out publishes a new browser recheck marker");
+    assert.notEqual(marker(signedIn), marker(signedOut));
     assert.equal(auth.counts.logout, 1);
     assertRedirect(await visitor.request("/account"), "/login?status=session-required");
   });
@@ -1704,6 +1710,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     const memberPage = await member.request(portal(gymA, "member"));
     assertPortal(memberPage, gymA, "Member", "Welcome back, Riley");
     assert.match(memberPage.body, /Membership overview/);
+    assert.match(memberPage.body, /Member tools/);
     assert.doesNotMatch(memberPage.body, /Fitness progress|Recent notifications|Data pending/);
     assert.doesNotMatch(memberPage.body, /Monthly studio and group training plan|Preview data/);
     assertDenied(await member.request(portal(gymA, "trainer")), gymA);
@@ -1748,6 +1755,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match(overview.body, /Assigned members/);
     assert.match(overview.body.replaceAll("<!-- -->", ""), /1 active assignment/);
     assert.ok(overview.body.includes(`href="${details}"`));
+    assert.match(overview.body, /aria-label="View details for Member 01"/);
     assert.match((await a.request(trainerPath + "?q=DIR-01")).body, /Member 01/);
     assert.match((await a.request(trainerPath + "?q=NoSuchMember")).body, /No matching assigned members/);
     assert.match((await a.request(details)).body, /Assigned to you/);
@@ -2047,8 +2055,14 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     const inbox = await member.request(memberPath);
     assert.match(inbox.body, /Online payment verified/);
     assert.match(inbox.body, /1 unread/);
-    await member.request(memberPath, formData(inbox, {}, "Mark all as read"));
-    assert.match((await member.request(memberPath)).body, /caught up/);
+    const mark = formData(inbox, {}, "Mark all as read");
+    assert.match((await member.request(memberPath, mark)).body, /Read status saved/);
+    const caughtUp = await member.request(memberPath);
+    assert.match(caughtUp.body, /caught up/);
+    assert.doesNotMatch(caughtUp.body, /<button\b[^>]*>Mark (?:all )?as read<\/button>/);
+    const retry = await member.request(memberPath, mark);
+    assert.match(retry.body, /No notifications were updated/);
+    assert.doesNotMatch(retry.body, /Read status saved/);
     const preferencesPath = memberPath + "?view=preferences";
     const preferences = await member.request(preferencesPath);
     assert.match(preferences.body, /Verification required/);

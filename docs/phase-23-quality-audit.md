@@ -1,0 +1,44 @@
+# Phase 23 product quality audit
+
+This audit covers the public entry and recovery flows, Gym Admin operations, Trainer assignments and coaching tools, Member self-service, and the MFA-gated platform workspace. Browser and integration exercises use two synthetic gyms and isolated identities. PostgreSQL security tests and concurrency tests exercise the migrations separately.
+
+## Confirmed findings
+
+One Medium and seven Low findings were confirmed, including a local demo fixture issue. The checks found no confirmed Critical or High issues within the exercised scope.
+
+| Severity | Finding and impact | Correction and regression coverage |
+| --- | --- | --- |
+| Medium | After signing out in a second Chrome tab, the first tab still showed private Member records when refocused. This was reproduced against the original checkpoint. | `src/components/pwa/browser-lifecycle.tsx:31` conceals the private page and reloads through the server on a browser session change. `src/lib/supabase/server.ts:10` issues an opaque marker on sign-out and account transitions. `tests/auth.integration.test.mjs` checks marker rotation. The two-tab Chrome check exercises actual sign-out and refocus. |
+| Low | Marking already-read notifications could return success without changing a row. The RPC returns `false` when the operation updates nothing. | `src/app/(portal)/gyms/[gymId]/[portal]/notifications/actions.ts:44` refreshes the inbox and reports the no-op. The integration fixture returns the database-equivalent result and tests a repeated submission at `tests/auth.integration.test.mjs:2060`. `supabase/tests/database/communications.test.sql` confirms that the database reports the no-op. |
+| Low | Marking the last unread notification removed the action form along with its success announcement. | `src/components/communications/form.tsx:8` and `src/components/communications/workspace.tsx:51` keep the feedback mounted and remove the unavailable submit control. The Chrome test submits the live form and checks both the success message and the persisted caught-up state. |
+| Low | Live Member navigation could scroll to a destination while leaving keyboard focus in the drawer. Nutrition, progress, and notifications were grouped under Billing. | `src/components/role-dashboard/role-dashboard.tsx:182` and `src/components/role-dashboard/navigation.tsx:43` introduce a Member tools destination. Live and fallback targets are focusable. The browser test checks focus after selecting Workouts, Sessions, Billing, and Member tools. |
+| Low | The Trainer search prompt clipped in a narrow viewport. | `src/components/trainers/trainer-pages.tsx:193` shortens the hint and gives the search field its own row on the narrowest screens. The visual review compares the rendered controls. |
+| Low | A Trainer detail link's name differed from the visible label. Speech control users may have been unable to activate the link by its displayed text. | `src/components/trainers/trainer-pages.tsx:87` starts the accessible name with “View details” and keeps member context. The integration and accessibility checks assert the corrected name. |
+| Low | Small gold status badges on Member workouts and platform pages measured 4.44:1 contrast against the soft gold surface. | `src/app/globals.css:26` darkens the shared gold text token to bring contrast to 5.31:1. Chrome accessibility checks cover both affected views. |
+| Low | The local demo's seeded Gym Settings response omitted the joined gym name. The page displayed its data error state until the synthetic gym was renamed. | The fixture at `tests/auth.integration.test.mjs:952` supplies the authorized gym's seeded name until the first rename. This returns the same joined data shape as the database. The targeted Chrome test opens and saves the populated synthetic form. |
+
+The session marker contains a random value. Cookies and the server-side authorization checks remain authoritative. This browser measure addresses stale content in the same cookie context. It cannot recall content already read or downloaded on another device.
+
+## Coverage and limits
+
+- Reviewed entry, login, recovery, workspace selection, protected role entry, and platform MFA, provisioning, invitations, suspension, and audit history. Role changes, anonymous identities, revoked memberships, and cross-gym scope are covered by the integration and database suites.
+- Reviewed Gym Admin membership, attendance, trainers, workouts, scheduling and waitlists, billing and reporting, communication, nutrition, CRM, retention insights, and branding. Trainer and Member data stays scoped to the existing assignment and identity boundaries.
+- The PostgreSQL suites exercise row and column restrictions, definer boundaries, immutable history, scoped reads, and denials. Concurrency checks cover competing membership, training, attendance, booking, payment, and provisioning operations. Protocol and unit tests exercise payment integrity, input validation, privacy, and the service worker's network-only behavior.
+- Reviewed server actions, RPC result handling, mock and simulator entry points, tenant-scoped indexes, pagination, and private response caching. The retention query aggregates scoped activity over a bounded window. Measure representative query plans and latency on staging with populated tenants before launch.
+- Chrome reported 651,207 to 845,779 decoded script bytes on initial navigation across the surveyed views. These are local decoded resource measurements. Capture transfer sizes and load times on representative staging devices and networks before setting budgets.
+
+## Automated results
+
+| Check | Result |
+| --- | --- |
+| ESLint and strict TypeScript | Passed |
+| Production build | Compiled and served from an isolated loopback workspace with local font assets and synthetic Auth and Data API responses |
+| Full Next.js integration | One uninterrupted run passed all 58 scenarios. A later run after the browser fixes passed 54 scenarios before the loopback server stopped responding. The four interrupted scenarios and the affected workflows were rerun separately on the final source. |
+| PostgreSQL 17.5 and pgTAP | 1,597 assertions across 27 suites passed |
+| Native PostgreSQL 17.12 concurrency and date checks | 21 passed |
+| Unit and protocol | 30 passed |
+| npm audit | Zero reported advisories |
+| Credential scan | Zero candidates across tracked source, 620 reachable text blobs, and 47 production client artifacts |
+| Browser survey | 50 rendered views across four sizes, 10 WCAG-tagged axe scans, plus role guards, keyboard navigation, reduced motion, notification persistence, and cross-tab sign-out |
+
+See [visual evidence](phase-23-ui-review.md) and [remaining release gates](phase-23-remaining-gaps.md).

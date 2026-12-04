@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { recoveryExpiredPath } from "@/lib/auth/recovery-url";
 import { readVerifiedSession } from "@/lib/auth/session";
+import { changedBrowserSession } from "@/lib/supabase/server";
 import { createCookieSupabaseClient } from "@/lib/supabase/session-client";
 
 function recoveryRedirect(location: string) {
@@ -35,6 +36,7 @@ export async function GET(request: NextRequest) {
     });
     const { data, error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error && data.session && (await readVerifiedSession(supabase)).kind === "recovery") {
+      response.cookies.set(changedBrowserSession());
       return response;
     }
   } catch {

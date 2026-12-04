@@ -46,7 +46,9 @@ async function PortalContent({ params, searchParams }: PortalProps) {
     const href = gymPortalHref(gymId, "member");
     return <RoleDashboard firstName={firstName} role="member" scope={identity?.brand?.display_name ?? gymName} identity={identity}
       liveMembership={{ data, href, page }}
-      liveWorkouts={<Suspense fallback={<Skeleton className="h-32 w-full rounded-2xl motion-reduce:animate-none" aria-label="Loading assigned workouts" />}>
+      liveWorkouts={<Suspense fallback={<div id="workouts" className="scroll-mt-24" tabIndex={-1} role="status" aria-busy="true">
+        <Skeleton className="h-32 w-full rounded-2xl motion-reduce:animate-none" aria-label="Loading assigned workouts" />
+      </div>}>
         <MemberWorkoutOverview gymId={gymId} supabase={access.supabase} />
       </Suspense>}
       liveAttendance={<Suspense fallback={<MemberAttendanceLoading />}>

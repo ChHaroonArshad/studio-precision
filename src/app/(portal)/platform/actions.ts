@@ -8,7 +8,7 @@ import { requireAuthenticatedUser } from "@/lib/auth/require-user";
 import { readVerifiedSession } from "@/lib/auth/session";
 import { readPlatformAccess, requirePlatformPermission } from "@/lib/platform/access";
 import { acceptFields, issueFields, provisionFields, statusFields, type PlatformFormState } from "@/lib/platform/model";
-import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { createServerSupabaseClient, signalBrowserSessionChange } from "@/lib/supabase/server";
 
 const denied = { status: "error", message: "This action requires current platform permission and a verified security code." } as const;
 const unavailable = { status: "error", message: "We couldn’t verify the operation. Reload before trying again." } as const;
@@ -122,6 +122,7 @@ export async function verifyInvitationEmail(invitation: string, _state: Platform
   } catch {
     return failed;
   }
+  await signalBrowserSessionChange();
   redirect("/platform/join/" + input.data.invitation);
 }
 

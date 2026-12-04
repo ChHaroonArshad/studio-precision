@@ -1,9 +1,19 @@
 import "server-only";
 
+import { randomUUID } from "node:crypto";
 import { cookies } from "next/headers";
+import { browserSessionCookie } from "@/lib/auth/browser-session";
 
 import { getSupabasePublicConfig } from "./env";
 import { createCookieSupabaseClient, getSessionCookieName, sessionCookieOptions } from "./session-client";
+
+export function changedBrowserSession() {
+  return { name: browserSessionCookie, value: randomUUID(), ...sessionCookieOptions, httpOnly: false };
+}
+
+export async function signalBrowserSessionChange() {
+  (await cookies()).set(changedBrowserSession());
+}
 
 export async function createServerSupabaseClient({ writable = false } = {}) {
   const cookieStore = await cookies();
@@ -30,4 +40,5 @@ export async function clearServerAuthCookies() {
       cookieStore.set(name, "", { ...sessionCookieOptions, maxAge: 0 });
     }
   }
+  cookieStore.set(changedBrowserSession());
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { CreditCard, Menu, X } from "lucide-react";
+import { CreditCard, LayoutGrid, Menu, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
@@ -40,7 +40,7 @@ function SidebarContent({ role, scope, preview, identity, onNavigate, onPreviewN
   const panels=liveMember?memberWorkspacePanels():definition.panels;
   const items = [dashboardOverview, ...panels.flatMap((panel) => panel.navLabel
     ? [{ id: panel.id, title: panel.navLabel, icon: panel.icon }] : [])];
-  if(liveMember) items.push({id:"payments",title:"Billing",icon:CreditCard});
+  if(liveMember) items.push({id:"payments",title:"Billing",icon:CreditCard},{id:"member-tools",title:"Member tools",icon:LayoutGrid});
   const hash = useSyncExternalStore(subscribeToSection, () => window.location.hash.slice(1), () => "");
   const current = items.some((item) => item.id === hash) ? hash : dashboardOverview.id;
 

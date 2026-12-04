@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { validateEmail, validateNewPassword, validatePassword, type AuthFormState } from "@/lib/auth/form-state";
 import { getRecoveryRedirectUrl } from "@/lib/auth/recovery-url";
 import { readVerifiedSession } from "@/lib/auth/session";
-import { clearServerAuthCookies, createServerSupabaseClient } from "@/lib/supabase/server";
+import { clearServerAuthCookies, createServerSupabaseClient, signalBrowserSessionChange } from "@/lib/supabase/server";
 
 const authUnavailable = "Authentication is temporarily unavailable. Please try again shortly.";
 const recoveryRequested = "If an account exists for that address and can receive email, look for a reset link. Open it in this browser.";
@@ -35,6 +35,7 @@ export async function signIn(_state: AuthFormState, form: FormData): Promise<Aut
     return { status: "error", message: authUnavailable };
   }
 
+  await signalBrowserSessionChange();
   redirect("/account");
 }
 

@@ -85,6 +85,7 @@ select ok(not public.communication_mark(pg_temp.cid(10),'member',current_setting
 select is(pg_temp.c_actor(3),pg_temp.cid(3),'original recipient active');
 select is(public.communication_inbox(pg_temp.cid(10),'member',0)->>'unread','1','recipient sees one unread update');
 select ok(public.communication_mark(pg_temp.cid(10),'member',current_setting('test.communication_event')::uuid),'recipient can mark the event');
+select ok(not public.communication_mark(pg_temp.cid(10),'member',current_setting('test.communication_event')::uuid),'retry reports that the existing read status did not change');
 select is(public.communication_inbox(pg_temp.cid(10),'member',0)->>'unread','0','read count follows stored state');
 reset role;
 

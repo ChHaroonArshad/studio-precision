@@ -48,7 +48,7 @@ function Inbox({ gym, role, href, inbox }: Scope & { href: string; inbox: InboxD
   return <div className="space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <PanelHeading title="Inbox" detail={inbox.unread ? `${inbox.unread} unread` : "You're caught up."} icon={<Bell aria-hidden="true" />} />
-      {inbox.unread > 0 ? <CommunicationForm label="Mark all as read" action={communicationAction.bind(null, gym, role, { kind: "mark", id: null })} /> : null}
+      <CommunicationForm label="Mark all as read" canSubmit={inbox.unread > 0} action={communicationAction.bind(null, gym, role, { kind: "mark", id: null })} />
     </div>
     {!dates.size ? <Card className={panelClass}><p className="text-sm text-muted-foreground">No notifications on this page.</p></Card> : null}
     {[...dates].map(([day, items]) => <section className="space-y-2" key={day}>
@@ -71,7 +71,7 @@ function Inbox({ gym, role, href, inbox }: Scope & { href: string; inbox: InboxD
                 <Button asChild variant="ghost"><Link prefetch={false} href={href + template.destination}>
                   {destinationLabels[template.destination]} <ArrowUpRight aria-hidden="true" />
                 </Link></Button>
-                {!item.read ? <CommunicationForm label="Mark as read" action={communicationAction.bind(null, gym, role, { kind: "mark", id: item.id })} /> : null}
+                <CommunicationForm label="Mark as read" canSubmit={!item.read} action={communicationAction.bind(null, gym, role, { kind: "mark", id: item.id })} />
               </div>
             </Card>
           </OperationReveal>

@@ -14,7 +14,7 @@ export async function MemberWorkoutOverview({ gymId,supabase }: { gymId: string;
   const detail = result.kind === "ready"
     ? result.rows.length ? "Open a session to see your prescription and record sets." : "New assignments from your trainer will appear here."
     : result.kind === "pending" ? "Workouts will appear after database activation." : "Workout information is temporarily unavailable.";
-  return <section id="workouts" aria-labelledby="member-workouts-title" className="scroll-mt-24">
+  return <section id="workouts" aria-labelledby="member-workouts-title" className="scroll-mt-24" tabIndex={-1}>
     <Card className="space-y-3 rounded-2xl p-4 sm:p-5">
       <PanelHeading id="member-workouts-title" title="Assigned workouts" detail={detail} icon={<Dumbbell aria-hidden="true" />} />
       {result.kind === "ready" && result.rows.length ? <ul className="grid gap-2 sm:grid-cols-2">

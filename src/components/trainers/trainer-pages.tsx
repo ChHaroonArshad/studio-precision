@@ -84,7 +84,7 @@ function AssignmentCards({ rows, gymId, admin }: { rows: TrainerAssignmentRow[];
             <div className="mt-3 flex flex-wrap items-end justify-between gap-3 border-t border-border pt-3">
               <p className="text-xs leading-relaxed text-muted-foreground">{row.ended_at ? "Ended" : "Assigned"}<br /><AssignmentDate value={row.ended_at ?? row.assigned_at} /></p>
               <Button asChild size="sm" variant="secondary"><Link href={admin ? memberProfileHref(gymId, row.member_id) + "#primary-trainer-panel" : trainerMemberHref(gymId, row.member_id)}
-                aria-label={(admin ? "Manage trainer for " : "View training details for ") + row.full_name} prefetch={false}>
+                aria-label={(admin ? "Manage trainer for " : "View details for ") + row.full_name} prefetch={false}>
                 {admin ? "Manage trainer" : "View details"}<ArrowUpRight aria-hidden="true" />
               </Link></Button>
             </div>
@@ -187,10 +187,10 @@ export async function TrainerWorkspace({ membership, supabase, firstName, search
               </div>
             </div>
             <form action={base} method="get" role="search" className="flex w-full min-w-0 flex-wrap items-end gap-2 sm:w-auto">
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 max-[360px]:basis-full">
                 <label htmlFor="trainer-member-search" className="mb-1.5 block text-sm font-bold text-foreground">Search assigned members</label>
                 <input className="h-11 w-full rounded-lg border border-border-strong bg-surface-raised px-3 text-base text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage-deep sm:w-56 sm:text-sm"
-                  key={search} id="trainer-member-search" name="q" type="search" placeholder="Name or member number" maxLength={200} defaultValue={search} />
+                  key={search} id="trainer-member-search" name="q" type="search" placeholder="Name or number" maxLength={200} defaultValue={search} />
               </div>
               <Button className="min-h-11" type="submit" variant="secondary"><Search aria-hidden="true" />Search</Button>
               {search ? <Button className="min-h-11" asChild variant="ghost"><Link href={base} prefetch={false}>Clear</Link></Button> : null}
