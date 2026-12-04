@@ -14,6 +14,17 @@ The isolated local demo can exercise the four role workspaces, with external pay
 | Product policy and acceptance | Confirm retention and privacy rules for health/progress, CRM, invitation and audit records. Confirm billing obligations and reversal rules, class lifecycle decisions, operator recovery and MFA ownership, and accessibility acceptance on the supported devices. |
 | Operational performance | Measure query plans, latency and working-set size for populated tenants. Verify alerts and the release recovery process in staging before customer onboarding. |
 
+## Final local browser rehearsal (2026-12-04)
+
+- The first synthetic account-switch failure was caused by the browser harness deleting cookies while still on a protected page. The app's `BrowserLifecycle` session-marker guard correctly reloaded that page and the server redirected it to `/login?status=session-required`; the harness expected the exact bare `/login` URL. The corrected harness uses the application's Sign out action between synthetic accounts. No authentication or authorization control was bypassed.
+- The local PostgreSQL 17.12 waitlist flow joined at position 1, filled-seat cancellation promoted the waiter, and acceptance persisted. A read-only query showed the accepted waitlist row, its active booking, and the prior booking marked cancelled. The Member page showed the accepted booking after a fresh navigation. The disposable cluster and its synthetic records were removed.
+- The online checkout UI created a local simulated attempt and showed “No entry posted”. The simulator callback did not complete: Next's development compiler ran out of disk space (`os error 112`) compiling the callback route, and the UI reported a timeout. Settlement, receipt, refund and duplicate callback were therefore not verified in this browser rehearsal. Payment protocol and PostgreSQL tests at the trusted checkpoint had passed; this browser run does not supersede them.
+- The local drive reached zero free bytes. The specific disposable browser-lab directory was removed and its listeners stopped. A native PostgreSQL restore test left `%TEMP%\studio-plans-race-i7Cq9z`; its server is stopped, but Windows denied access when cleanup was attempted, including with elevated execution. This temporary test directory remains an environment cleanup issue. Historical `.cache` runs were left untouched.
+- Native PWA installation remains unverified. Earlier Chrome and Edge sessions reported a valid manifest and no installability errors, but their isolated sessions did not expose an install command. Offline fallback and reconnect behavior did pass separately.
+- Native Supabase Storage remains unverified because no isolated Storage runtime was available. No cloud storage was used.
+
+The senior demo remains suitable only for its documented supervised synthetic walkthrough, with payment simulation and media verification disabled. Production remains **NO-GO** pending service, recovery, storage, payment-provider, and client-acceptance evidence.
+
 ## Priorities after the audit
 
 1. Prove isolated Storage, managed Auth and SMTP, operator recovery, and staging restore using synthetic data. Record concrete evidence for release approval.

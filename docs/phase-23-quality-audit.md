@@ -61,3 +61,23 @@ The local database replay covered 27 pgTAP suites and 1,597 assertions on Postgr
 An additional optional PostgreSQL-backed browser rehearsal for the waitlist seat offer and simulated online payment/refund flow did not pass its initial synthetic sign-in. The failure occurred before those UI actions and before any fixture record was changed. The lower-level waitlist/payment protocol tests and PostgreSQL suites passed, but that specific end-to-end rehearsal remains unverified. Do not treat the failure as evidence that the production authentication flow is broken: the test used an isolated fake Auth adapter and its account did not establish a browser session.
 
 Chrome exercised the exact senior demo's production build across 49 views at four sizes. Ten WCAG-tagged axe scans passed. The walkthrough used Gym Admin, Trainer, Member and platform operator sessions to check persistence and authorization. The PWA returned its generic offline page when an isolated proxy cut loopback transport, left CacheStorage empty, and restored authenticated access on reconnect. Native installation remains unverified.
+
+## Final browser rehearsal sign-off (2026-12-04)
+
+Starting checkpoint: `3d89f825d2b2b985b35692f3e70f45fe581de763`. Application source and migrations were not changed.
+
+The prior sign-in failure was test setup. The Chrome script cleared cookies while the page was private. `BrowserLifecycle` observed its session marker disappear and reloaded the protected route, which correctly redirected to `/login?status=session-required`; the harness incorrectly required `/login` without a query. Switching synthetic identities through the app's Sign out action fixed the test setup without bypassing the guard.
+
+On a fresh disposable PostgreSQL 17.12 database, Chrome joined a full class waitlist, observed position 1, and verified that cancellation promoted the waiter. A read-only database query then confirmed the accepted waitlist record, its active booking, and the original booking's cancellation timestamp. A new page load showed the accepted member booking. These synthetic records were in the temporary local cluster, which was stopped and removed.
+
+The online simulator page created an initiated synthetic checkout and showed that no ledger entry had been posted. Its callback returned a timeout while Next failed to compile the callback route with `os error 112` (disk full). Settlement, receipt, refund, and duplicate callback browser checks remain unverified. The simulator never contacted a payment provider. The local drive reached zero free space during this rehearsal.
+
+The current source checks run after this rehearsal were ESLint and strict TypeScript, both passed. The 33 unit/protocol tests and 21 native PostgreSQL checks passed at the starting checkpoint. A fresh combined unit/native run passed 19 PostgreSQL concurrency subcases, but the separate archive-restore subcase failed and the runner reached its 180-second limit; the run was interrupted after the timeout. It did not produce a passing aggregate result. The established 59-test integration run and 1,597 pgTAP assertions remain the last complete passing runs because application source has not changed.
+
+One test-created PostgreSQL directory remains at `%TEMP%\studio-plans-race-i7Cq9z`; no PostgreSQL process is running, but Windows denied cleanup even with elevated execution. The rehearsal's own browser/PostgreSQL lab directory and listeners are gone. Earlier project runs were not removed.
+
+**Local engineering verification: CONDITIONAL.** The committed checkpoint's full suite remains green, but the final payment browser flow and new restore rerun did not complete in this low-disk environment.
+
+**Supervised synthetic senior demo: GO, scoped.** Use only the previously verified walkthrough. Keep payment simulation and native media verification disabled. Do not present the unfinished payment simulator browser flow as demonstrated.
+
+**Production launch: NO-GO.** Native PWA installation, native Supabase Storage, managed recovery, provider sandbox, and client acceptance remain open release gates.
