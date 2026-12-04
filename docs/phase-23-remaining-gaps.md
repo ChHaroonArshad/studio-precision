@@ -22,6 +22,7 @@ The isolated local demo can exercise the four role workspaces, with external pay
 - The local drive reached zero free bytes. The specific disposable browser-lab directory was removed and its listeners stopped. A native PostgreSQL restore test left `%TEMP%\studio-plans-race-i7Cq9z`; its server is stopped, but Windows denied access when cleanup was attempted, including with elevated execution. This temporary test directory remains an environment cleanup issue. Historical `.cache` runs were left untouched.
 - Native PWA installation remains unverified. Earlier Chrome and Edge sessions reported a valid manifest and no installability errors, but their isolated sessions did not expose an install command. Offline fallback and reconnect behavior did pass separately.
 - Native Supabase Storage remains unverified because no isolated Storage runtime was available. No cloud storage was used.
+- Archive restore is **UNVERIFIED** in the final local rehearsal. The restore subcase failed and the combined native test run timed out; do not treat earlier PostgreSQL security/concurrency success as restore evidence.
 
 The senior demo remains suitable only for its documented supervised synthetic walkthrough, with payment simulation and media verification disabled. Production remains **NO-GO** pending service, recovery, storage, payment-provider, and client-acceptance evidence.
 
