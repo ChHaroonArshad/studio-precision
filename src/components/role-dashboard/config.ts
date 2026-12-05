@@ -104,5 +104,5 @@ export const dashboardDefinitions: Record<DashboardRole, DashboardDefinition> = 
 export const dashboardOverview = { id: "overview", title: "Overview", icon: LayoutDashboard };
 
 export function memberWorkspacePanels() {
-  return dashboardDefinitions.member.panels.filter(({id})=>id!=="progress"&&id!=="notifications");
+  return dashboardDefinitions.member.panels.filter(({id})=>id!=="progress");
 }

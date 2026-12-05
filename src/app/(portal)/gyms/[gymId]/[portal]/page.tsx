@@ -11,6 +11,7 @@ import { RoleDashboard } from "@/components/role-dashboard/role-dashboard";
 import { TrainerWorkspace } from "@/components/trainers/trainer-pages";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MemberWorkoutOverview } from "@/components/workouts/member-overview";
+import { MemberNotificationPreview } from "@/components/communications/member-notification-preview";
 import { gymPortalHref, roleForPortal } from "@/config/portals";
 import { attendancePage } from "@/lib/attendance/filters";
 import { requireGymRole } from "@/lib/auth/gym-access";
@@ -53,7 +54,8 @@ async function PortalContent({ params, searchParams }: PortalProps) {
       </Suspense>}
       liveAttendance={<Suspense fallback={<MemberAttendanceLoading />}>
         <MemberAttendance gymId={gymId} href={href} membershipPage={page} page={attendancePage(query.attendancePage)} supabase={access.supabase} />
-      </Suspense>} />;
+      </Suspense>}
+      liveNotifications={<MemberNotificationPreview gymId={gymId} href={href} supabase={access.supabase} />} />;
   }
 
   if (role === "trainer") {

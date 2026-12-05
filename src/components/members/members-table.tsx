@@ -2,6 +2,7 @@ import { ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 
 import { memberInitials, MemberStatus } from "@/components/members/member-identity";
+import { MotionSurface } from "@/components/ui/motion-surface";
 import type { DirectoryMember } from "@/lib/members/directory";
 import { memberProfileHref, type DirectoryFilters } from "@/lib/members/directory-filters";
 
@@ -57,7 +58,9 @@ export function MembersTable({ gymId, members, filters }: {
         </>;
         const card = "motion-control flex min-h-16 min-w-0 items-center gap-2.5 rounded-xl border border-border bg-surface-raised p-3 shadow-soft transition-colors hover:border-sage active:bg-sage-soft";
         return <li className="min-w-0" key={member.id ?? member.member_number}>
-          {member.id ? <Link className={card} href={memberProfileHref(gymId, member.id, filters)} prefetch={false}>{contents}</Link> : <div className={card}>{contents}</div>}
+          <MotionSurface className="rounded-xl" press>
+            {member.id ? <Link className={card} href={memberProfileHref(gymId, member.id, filters)} prefetch={false}>{contents}</Link> : <div className={card}>{contents}</div>}
+          </MotionSurface>
         </li>;
       })}
     </ul>

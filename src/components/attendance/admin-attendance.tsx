@@ -4,6 +4,7 @@ import Link from "next/link";
 
 import { memberInitials } from "@/components/members/member-identity";
 import { PanelHeading } from "@/components/operations/page-header";
+import { OperationReveal } from "@/components/operations/reveal";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -40,10 +41,12 @@ export function CheckInDesk({ action, candidates, filters, gymId }: {
         Member lookup could not be completed. Try the search again.
       </p> : candidates.members.length ? (
         <ul aria-label="Members available for check-in" className="divide-y divide-border rounded-xl border border-border bg-surface-raised">
-          {candidates.members.map((member) => (
-            <li className="space-y-2.5 p-3.5" key={member.id}>
+          {candidates.members.map((member, index) => (
+            <li className="p-2 sm:p-2.5" key={member.id}>
+              <OperationReveal className="space-y-2.5 rounded-lg p-1.5" delay={Math.min(index, 4) * 0.055}>
               <MemberName name={member.full_name} number={member.member_number} />
               <CheckInForm action={action} member={member.id} name={member.full_name} permalink={attendanceHref(gymId, filters)} />
+              </OperationReveal>
             </li>
           ))}
         </ul>
@@ -123,13 +126,15 @@ export function AttendanceLog({ filters, gymId, log, today }: {
       </div>
       {log.rows.length ? (
         <ul aria-label="Recorded check-ins" className="divide-y divide-border border-y border-border bg-surface-raised">
-          {log.rows.map((row) => (
-            <li className="grid min-w-0 gap-2 px-4 py-3.5 sm:px-5 min-[640px]:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] min-[640px]:items-center" key={row.member_id + row.attendance_date}>
-              <MemberName name={row.member.full_name} number={row.member.member_number} />
-              <p className="flex flex-wrap gap-x-2 gap-y-1 pl-[2.875rem] text-xs text-muted-foreground min-[640px]:justify-end min-[640px]:pl-0">
-                {recent ? <AttendanceDate date={row.attendance_date} /> : null}
-                <span className="font-bold text-sage-deep"><CheckInTime timestamp={row.checked_in_at} timezone={row.timezone} /></span>
-              </p>
+          {log.rows.map((row, index) => (
+            <li className="min-w-0 px-4 py-3.5 sm:px-5" key={row.member_id + row.attendance_date}>
+              <OperationReveal className="grid min-w-0 gap-2 min-[640px]:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] min-[640px]:items-center" delay={Math.min(index, 4) * 0.055}>
+                <MemberName name={row.member.full_name} number={row.member.member_number} />
+                <p className="flex flex-wrap gap-x-2 gap-y-1 pl-[2.875rem] text-xs text-muted-foreground min-[640px]:justify-end min-[640px]:pl-0">
+                  {recent ? <AttendanceDate date={row.attendance_date} /> : null}
+                  <span className="font-bold text-sage-deep"><CheckInTime timestamp={row.checked_in_at} timezone={row.timezone} /></span>
+                </p>
+              </OperationReveal>
             </li>
           ))}
         </ul>

@@ -7,7 +7,9 @@ import { authInputClassName, FormField } from "@/components/auth/form-field";
 import { OperationNotice, OperationSubmit } from "@/components/operations/form-feedback";
 import { OperationReveal } from "@/components/operations/reveal";
 import { Button } from "@/components/ui/button";
+import { motion, useReducedMotion } from "motion/react";
 import { maxPlanPriceMinor, planDurations, formatPlanPrice, type PlanStatus } from "@/lib/membership-plans/catalogue";
+import { studioEase, studioMotion } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
 type CatalogueAction<State> = (previous: State, data: FormData) => Promise<State>;
@@ -132,12 +134,17 @@ export function PlanStatusForm({ action, name, status, permalink }: {
   action: CatalogueAction<PlanStatusState>; name: string; status: PlanStatus; permalink: string;
 }) {
   const [state, dispatch, pending] = useActionState(action, { status: "idle" }, permalink);
+  const reduced = useReducedMotion();
   const actionLabel = status === "active" ? "Deactivate" : "Reactivate";
   return (
     <form action={dispatch} aria-busy={pending} className="space-y-2">
+      {/* // MOTION: Add brief hover and press feedback to plan status controls without shifting surrounding content. */}
+      <motion.span className="inline-flex" transition={{ duration: studioMotion.fast, ease: studioEase }}
+        whileHover={reduced || pending ? undefined : { y: -1 }} whileTap={reduced || pending ? undefined : { scale: 0.98 }}>
       <Button aria-label={actionLabel + " " + name} className="min-h-10" disabled={pending} type="submit" variant={status === "active" ? "secondary" : "primary"}>
         {pending ? "Updating…" : actionLabel}
       </Button>
+      </motion.span>
       {!pending && state.status !== "idle" ? (
         <OperationNotice tone={state.status === "error" ? "error" : "success"}>{state.message}</OperationNotice>
       ) : null}

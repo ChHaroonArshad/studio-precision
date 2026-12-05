@@ -15,6 +15,7 @@ type MotionSurfaceProps = {
 export function MotionSurface({ children, className, press = false }: MotionSurfaceProps) {
   const prefersReducedMotion = useReducedMotion();
 
+  // MOTION: Give interactive operational cards a quiet lift and tactile press response; reduced-motion preference disables both.
   return (
     <motion.div
       className={cn("motion-surface h-full rounded-lg", className)}

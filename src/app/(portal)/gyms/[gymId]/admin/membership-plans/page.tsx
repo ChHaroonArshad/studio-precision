@@ -12,6 +12,7 @@ import { PortalShell } from "@/components/portal/portal-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { MotionSurface } from "@/components/ui/motion-surface";
 import { Skeleton } from "@/components/ui/skeleton";
 import { gymPortalHref } from "@/config/portals";
 import { requireGymRole } from "@/lib/auth/gym-access";
@@ -68,6 +69,7 @@ async function Catalogue({ params, searchParams }: PageProps) {
                 {catalogue.plans.map((plan, index) => (
                   <li key={plan.id}>
                     <OperationReveal className="h-full" delay={Math.min(index, 4) * 0.055}>
+                    <MotionSurface className="h-full rounded-2xl" press>
                     <Card className="motion-control flex h-full min-w-0 flex-col overflow-hidden rounded-2xl transition-[border-color,box-shadow] hover:border-sage/35 hover:shadow-lifted focus-within:border-sage/45">
                       <div className={plan.status === "active" ? "border-b border-sage/15 bg-[#eaf0e7] px-4 py-4 sm:px-5" : "border-b border-border bg-[#f0ebe0] px-4 py-4 sm:px-5"}>
                         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -86,6 +88,7 @@ async function Catalogue({ params, searchParams }: PageProps) {
                           name={plan.name} permalink={currentHref} status={plan.status} />
                       </div>
                     </Card>
+                    </MotionSurface>
                     </OperationReveal>
                   </li>
                 ))}

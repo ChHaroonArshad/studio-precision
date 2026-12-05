@@ -1,4 +1,4 @@
-import { Apple, ArrowDownRight, Bell, ChartLine, CreditCard, LockKeyhole } from "lucide-react";
+import { Apple, ArrowDownRight, ChartLine, CreditCard, LockKeyhole } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -22,7 +22,7 @@ import { RoleDashboardShell } from "./dashboard-shell";
 type DashboardProps =
   | { role: "trainer"; scope: string; firstName?: string; preview?: never; liveMembership?: never; liveAttendance?: never; liveWorkouts?: never }
   | { role: DashboardRole; scope: string; firstName?: string; preview: DashboardPreview; liveMembership?: never; liveAttendance?: never; liveWorkouts?: never }
-  | { role: "member"; scope: string; identity?: WorkspaceBrand; firstName?: string; preview?: never; liveMembership: { data: MemberDashboardData; href: string; page: number }; liveAttendance: ReactNode; liveWorkouts: ReactNode };
+  | { role: "member"; scope: string; identity?: WorkspaceBrand; firstName?: string; preview?: never; liveMembership: { data: MemberDashboardData; href: string; page: number }; liveAttendance: ReactNode; liveWorkouts: ReactNode; liveNotifications: ReactNode };
 
 const heroSurfaces: Record<DashboardRole, string> = {
   trainer: "bg-[#293b32]",
@@ -176,7 +176,6 @@ function MemberTools({ href }: { href: string }) {
   const tools = [
     { path: "nutrition", label: "Nutrition", detail: "Review meal plans and log your own diary.", icon: Apple },
     { path: "progress", label: "My progress", detail: "Track measurements, goals, and training activity.", icon: ChartLine },
-    { path: "notifications", label: "Notifications", detail: "Review your inbox and communication preferences.", icon: Bell },
   ];
   return <section aria-labelledby="member-tools-title" className="mt-5 scroll-mt-24" id="member-tools" tabIndex={-1}>
     <h2 className="mb-3 text-lg font-extrabold tracking-tight" id="member-tools-title">Member tools</h2>
@@ -209,7 +208,7 @@ export function RoleDashboard(props: DashboardProps) {
           {liveAttendance ? <Reveal className="min-w-0 xl:col-span-2" delay={0.06}>{liveAttendance}</Reveal> : null}
         {panels.map((panel: SectionDefinition, index) => (
           <Reveal className={cn("min-w-0", panel.wide ? "xl:col-span-3" : "xl:col-span-2")} delay={Math.min(index, 3) * 0.035} key={panel.id}>
-            {liveWorkouts && panel.id === "workouts" ? liveWorkouts : liveMembership && panel.id === "sessions" ?
+            {liveWorkouts && panel.id === "workouts" ? liveWorkouts : liveMembership && panel.id === "notifications" ? props.liveNotifications : liveMembership && panel.id === "sessions" ?
               <section id="sessions" aria-labelledby="classes-title" className="scroll-mt-24" tabIndex={-1}><Card className="space-y-3 rounded-2xl p-4 sm:p-5">
                 <h2 id="classes-title" className="text-lg font-extrabold tracking-tight">Classes &amp; bookings</h2>
                 <p className="text-sm text-muted-foreground">Find a class or review your reservations.</p>

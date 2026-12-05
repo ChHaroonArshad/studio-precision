@@ -1,20 +1,21 @@
 import type { Metadata, Viewport } from "next";
-import { Instrument_Serif, Manrope } from "next/font/google";
+import localFont from "next/font/local";
 import { BrowserLifecycle } from "@/components/pwa/browser-lifecycle";
 import "./globals.css";
 
-const manrope = Manrope({
+const manrope = localFont({
+  src: "../assets/fonts/Manrope-variable.ttf",
   variable: "--font-studio-sans",
-  subsets: ["latin"],
-  weight: "variable",
+  weight: "200 800",
   display: "swap",
 });
 
-const instrumentSerif = Instrument_Serif({
+const instrumentSerif = localFont({
+  src: [
+    { path: "../assets/fonts/InstrumentSerif-Regular.ttf", weight: "400", style: "normal" },
+    { path: "../assets/fonts/InstrumentSerif-Italic.ttf", weight: "400", style: "italic" },
+  ],
   variable: "--font-studio-display",
-  subsets: ["latin"],
-  weight: "400",
-  style: ["normal", "italic"],
   display: "swap",
 });
 

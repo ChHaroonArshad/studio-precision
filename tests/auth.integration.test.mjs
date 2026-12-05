@@ -1738,7 +1738,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assertPortal(memberPage, gymA, "Member", "Welcome back, Riley");
     assert.match(memberPage.body, /Membership overview/);
     assert.match(memberPage.body, /Member tools/);
-    assert.doesNotMatch(memberPage.body, /Fitness progress|Recent notifications|Data pending/);
+    assert.doesNotMatch(memberPage.body, /Fitness progress|Data pending/);
     assert.doesNotMatch(memberPage.body, /Monthly studio and group training plan|Preview data/);
     assertDenied(await member.request(portal(gymA, "trainer")), gymA);
     assertDenied(await member.request(portal(gymB, "member")), gymB);
@@ -2082,6 +2082,10 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     const inbox = await member.request(memberPath);
     assert.match(inbox.body, /Online payment verified/);
     assert.match(inbox.body, /1 unread/);
+    const dashboard = await member.request(portal(gymA, "member"));
+    assert.match(dashboard.body, /Recent notifications/);
+    assert.match(dashboard.body, /Online payment verified/);
+    assert.match(dashboard.body, /Open notification inbox/);
     const mark = formData(inbox, {}, "Mark all as read");
     assert.match((await member.request(memberPath, mark)).body, /Read status saved/);
     const caughtUp = await member.request(memberPath);

@@ -12,10 +12,10 @@ export function OperationReveal({ children, className, delay = 0 }: {
 }) {
   const reduced = useReducedMotion();
 
-  // MOTION: Stagger visible sections without hiding server-rendered content. Skip movement when reduced motion is preferred.
+  // MOTION: Use a coordinated fade/lift/settle for sections and list items; content stays visible, and reduced-motion users get no movement.
   return <motion.div className={className} data-motion="operational-reveal" initial={false}
     transition={{ duration: studioMotion.reveal, delay, ease: studioEase }} viewport={{ once: true, amount: 0.08 }}
-    whileInView={reduced ? undefined : { opacity: [0.72, 1], y: [12, 0] }}>
+    whileInView={reduced ? undefined : { opacity: [0.68, 1], y: [16, 0], scale: [0.985, 1] }}>
     {children}
   </motion.div>;
 }
