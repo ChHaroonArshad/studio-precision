@@ -54,6 +54,17 @@ export function readRecentTrainerTemplates(supabase:Supabase,gymId:string,userId
     .order("updated_at",{ascending:false}).order("id").limit(3));
 }
 
+export function readTrainerTemplateActivity(supabase: Supabase, gymId: string, trainerId: string) {
+  const row = z.object({
+    id: z.uuid(), title: z.string(), assigned_at: z.iso.datetime({ offset: true }),
+    ended_at: z.iso.datetime({ offset: true }).nullable(), completed_at: z.iso.datetime({ offset: true }).nullable(),
+  });
+  return readRows(row, supabase.from("workout_assignments")
+    .select("id,title,assigned_at,ended_at,completed_at,workout_templates!inner()")
+    .eq("gym_id", gymId).eq("workout_templates.author_id", trainerId)
+    .order("assigned_at", { ascending: false }).order("id").limit(5));
+}
+
 export async function readTemplate(supabase:Supabase,gymId:string,id:string) {
   const load=(fields:string)=>readRows(templateRow,supabase.from("workout_templates").select(fields).eq("gym_id",gymId).eq("id",id).limit(1));
   const result=await load(templateFields+planningFields);

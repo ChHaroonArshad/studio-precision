@@ -18,7 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { gymPortalHref } from "@/config/portals";
 import { readMembersDirectory } from "@/lib/members/directory";
 import {
-  hasAdvancedDirectoryFilters, membersDirectoryHref,
+  hasAdvancedDirectoryFilters, memberIntakeHref, membersDirectoryHref,
   membersPageSize,
   parseDirectoryFilters,
   type DirectorySearchParams,
@@ -56,6 +56,7 @@ async function DirectoryContent({ params, searchParams }: Props) {
   const gym = result.membership;
   const directoryHref = membersDirectoryHref(gym.gymId, filters);
   const addHref = directoryHref + (directoryHref.includes("?") ? "&" : "?") + "add=1";
+  const intakeHref = memberIntakeHref(gym.gymId, filters);
   const adding = query.add === "1";
   const filtered = Boolean(filters.search || filters.status !== "all" || hasAdvancedDirectoryFilters(filters));
   const pageStart = (filters.page - 1) * membersPageSize + 1;
@@ -65,7 +66,7 @@ async function DirectoryContent({ params, searchParams }: Props) {
     <PortalShell gymId={gym.gymId} backHref={gymPortalHref(gym.gymId, "gym_admin")} backLabel="Gym Admin" operational>
       <OperationHeader compact={adding} gym={gym.gymName} title="Members directory" emblem={<UsersRound />}
         detail="Find member records and manage walk-ins."
-        actions={!adding ? <Button asChild size="lg" variant="secondary"><Link href={addHref + "#add-member"} prefetch={false}><Plus aria-hidden="true" />Add member</Link></Button> : undefined} />
+        actions={!adding ? <Button asChild size="lg" variant="secondary"><Link href={intakeHref} prefetch={false}><Plus aria-hidden="true" />Add member</Link></Button> : undefined} />
         {adding ? (
           <OperationReveal className="mt-5" delay={0.055}>
           <Card className="scroll-mt-4 rounded-2xl border-gold/40 p-4 sm:p-6" id="add-member" tabIndex={-1}>
@@ -116,7 +117,7 @@ async function DirectoryContent({ params, searchParams }: Props) {
                   <Button asChild variant="secondary">
                     <Link href={firstPage} prefetch={false}>Go to first page</Link>
                   </Button>
-                ) : !adding && !filtered ? <Button asChild><Link href={addHref + "#add-member"} prefetch={false}>Add member</Link></Button> : undefined}
+                ) : !adding && !filtered ? <Button asChild><Link href={intakeHref} prefetch={false}>Add member</Link></Button> : undefined}
                 className="rounded-xl bg-background/35"
                 description={filters.page > 1 ? "Return to the first page to see the current results."
                   : filtered ? "Try a different search or filter." : "Members will appear here as they’re added to this gym."}

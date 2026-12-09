@@ -861,15 +861,22 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
         if (!admin && (!trainer || input.p_trainer && input.p_trainer !== auth.user.id)) return fail(403,"42501");
         const dashboard = trainer && input.p_view === "day" && input.p_anchor === null;
         if (dashboard) trainerBriefReads.push({kind:"staff_class_calendar",gymId:gym,actorId:auth.user.id});
-        const anchor=input.p_anchor??(dashboard?calendarDateInZone("Asia/Karachi"):"2026-12-01");
+        const month = input.p_view === "month";
+        const anchor=input.p_anchor??(dashboard||month?calendarDateInZone("Asia/Karachi"):"2026-12-01");
+        const first = month ? anchor.slice(0, 7) + "-01" : anchor;
+        const monthEnd = new Date(first + "T00:00:00Z");
+        monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1);
+        const until = month ? monthEnd.toISOString().slice(0, 10) : "2029-12-01";
         const instructor=tenantFixtures.get(tenantEmail("class-trainer")).id;
         const trainerId=trainer?auth.user.id:input.p_trainer;
-        const invalid_trainer=Boolean(admin&&trainerId&&trainerId!==instructor);
+        const knownTrainers = [instructor, ...["trainer-assignment-a","trainer-assignment-b","trainer-assignment-revoked"].map(name=>tenantFixtures.get(tenantEmail(name)).id)];
+        const invalid_trainer=Boolean(admin&&trainerId&&!knownTrainers.includes(trainerId));
         const sessions=invalid_trainer?[]:classes.sessions
           .filter(row=>row.gym_id===gym&&(!trainerId||row.trainer===trainerId)
             && (!dashboard || calendarDateInZone("Asia/Karachi",new Date(row.starts_at)) === anchor))
-          .map(row=>({...row,day:row.starts_at.slice(0,10)}));
-        return send(200,{timezone:"Asia/Karachi",anchor,first:anchor,until:"2029-12-01",invalid_trainer,sessions,
+          .map(row=>({...row,day:calendarDateInZone("Asia/Karachi",new Date(row.starts_at))}))
+          .filter(row=>!month || row.day>=first && row.day<until);
+        return send(200,{timezone:"Asia/Karachi",anchor,first,until,invalid_trainer,sessions,
           trainers:admin?[{id:instructor,name:"QA Class Trainer"}]:[]});
       }
       if (classOperation === "class_board") {
@@ -941,6 +948,11 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       if (workouts.pending) return fail(404,"PGRST205");
       const params = uri.searchParams;
       const gym = params.get("gym_id")?.slice(3);
+      const workload = relation === "workout_assignments" && params.get("select") === "id,title,assigned_at,ended_at,completed_at,workout_templates!inner()";
+      const author = params.get("workout_templates.author_id");
+      if (workload && (!managesGym(auth,gym) || !author || params.get("order") !== "assigned_at.desc,id.asc" || params.get("limit") !== "5")) {
+        return fail(403,"42501");
+      }
       const filters = ["gym_id","id","member_id","workout_id","template_id","author_id"].filter(key => params.has(key));
       const recentTemplates = relation === "workout_templates" && params.get("select") === "id,name,updated_at";
       if (recentTemplates) {
@@ -949,6 +961,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
         trainerBriefReads.push({kind:"workout_templates",gymId:gym,actorId:auth.user.id});
       }
       const rows = workouts[relation].filter(row => filters.every(key => params.get(key) === `eq.${row[key]}`)
+        && (!workload || workouts.workout_templates.some(template => template.gym_id === gym && template.id === row.template_id && author === `eq.${template.author_id}`))
         && (!recentTemplates || row.updated_at)
         && ["completed_at","ended_at"].every(key => params.get(key) !== "is.null" || row[key] === null)
         && (relation === "workout_assignments" ? canReadWorkout(auth,row) : relation === "workout_set_logs"
@@ -1592,6 +1605,9 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       const gymId = params.get("gym_id")?.split("eq.")[1];
       if (!managesGym(auth, gymId)) return fail(403, "42501");
       const projection = params.get("select");
+      if (projection === "id" && [...params.keys()].sort().join(",") === "gym_id,member_number,select") {
+        return send(200, directoryRows.filter(row => row.gym_id === gymId && params.get("member_number") === "eq." + row.member_number).map(({ id }) => ({ id })));
+      }
       if (auth.user.email === tenantEmail("profile-read-pending") && projection?.startsWith("id,")) {
         return send(403, { code: "42501", message: "private fixture profile read privilege" });
       }
@@ -2284,6 +2300,59 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.ok(auth.trainerAssignments.every(row => row.ended_at));
     assert.match((await b.request(trainerPath)).body, /No assigned members yet/);
     assert.match((await admin.request(`${trainers(gymA)}/${bId}?history=1`)).body, /Member 01/);
+  });
+
+  await scenario("shows trainer workload for the selected gym and local month without member details", async () => {
+    const admin = await signInTenant("trainer-assignment-admin");
+    const staff = await signInTenant("trainer-assignment-a");
+    const trainer = auth.tenantId("trainer-assignment-a");
+    const other = auth.tenantId("trainer-assignment-b");
+    const path = trainers(gymA) + "/" + trainer;
+    const day = calendarDateInZone("Asia/Karachi");
+    const localStart = new Date(day + "T01:00:00+05:00");
+    const workoutStart = auth.workouts.workout_assignments.length;
+    const templateStart = auth.workouts.workout_templates.length;
+    const classStart = auth.classes.sessions.length;
+    const seedSession = (gym_id, trainer, title, at, cancelled = false) => ({
+      id:randomUUID(), gym_id, trainer, title, instructor:"Fixture Coach", starts_at:at.toISOString(),
+      ends_at:new Date(at.getTime()+45*60000).toISOString(), cancelled_at:cancelled ? at.toISOString() : null,
+    });
+    try {
+      auth.classes.sessions.push(
+        seedSession(gymA.id,trainer,"Local midnight circuit",localStart),
+        seedSession(gymA.id,trainer,"Cancelled workload class",localStart,true),
+        seedSession(gymA.id,other,"Other trainer workload class",localStart),
+        seedSession(gymB.id,trainer,"Foreign workload class",localStart),
+        seedSession(gymA.id,trainer,"Earlier month circuit",new Date("2025-03-01T01:00:00+05:00")),
+      );
+      for (const [gym_id, author_id, title] of [
+        [gymA.id,trainer,"Verified template activity"], [gymA.id,other,"Other template activity"], [gymB.id,trainer,"Foreign template activity"],
+      ]) {
+        const template_id = randomUUID();
+        auth.workouts.workout_templates.push({ id:template_id, gym_id, author_id });
+        auth.workouts.workout_assignments.push({ id:randomUUID(), gym_id, template_id, member_id:foreignMember.id, title,
+          assigned_at:localStart.toISOString(), ended_at:null, completed_at:null });
+      }
+      const view = await admin.request(path);
+      assert.match(view.body.replaceAll("<!-- -->",""), /Today <span[^>]*>· 1/);
+      assert.match(view.body, /Local midnight circuit/);
+      assert.match(view.body, /Verified template activity/);
+      assert.doesNotMatch(view.body, /Cancelled workload class|Other trainer workload class|Foreign workload class|Other template activity|Foreign template activity|Other gym fixture/);
+      assert.match((await admin.request(path+"?month=2025-03")).body, /Earlier month circuit/);
+      assert.doesNotMatch((await admin.request(path+"?month=2025-03")).body, /Local midnight circuit/);
+      const otherView = await admin.request(trainers(gymA)+"/"+other);
+      assert.match(otherView.body, /Other template activity/);
+      assert.doesNotMatch(otherView.body, /Verified template activity|Foreign template activity/);
+      assertDenied(await staff.request(path), gymA);
+      assertDenied(await admin.request(trainers(gymB)+"/"+trainer), gymB);
+      const revoked = await admin.request(trainers(gymA)+"/"+auth.tenantId("trainer-assignment-revoked"));
+      assert.match(revoked.body, /Trainer access is revoked/);
+      assert.match(revoked.body, /There are no recorded assignments from this trainer/);
+    } finally {
+      auth.workouts.workout_assignments.splice(workoutStart);
+      auth.workouts.workout_templates.splice(templateStart);
+      auth.classes.sessions.splice(classStart);
+    }
   });
 
   await scenario("protects trainer routes and assignment actions against forged scope and stale access", async () => {
@@ -3286,7 +3355,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.ok(first.body.includes("Members directory"));
     assert.ok(first.body.includes('for="member-search"') && first.body.includes('for="member-status"'));
     assert.ok(first.body.includes('role="region"') && first.body.includes('aria-label="Members table"'));
-    assert.ok(first.body.includes('href="' + directory(gymA) + '?add=1#add-member"'));
+    assert.ok(first.body.includes('href="' + directory(gymA) + '/new"'));
     assert.equal((first.body.match(/scope="row"/g) ?? []).length, 20);
     assert.ok(first.body.includes('href="' + directory(gymA) + '?page=2"'));
     assert.ok(!first.body.includes("Other gym fixture"));
@@ -3393,12 +3462,49 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal(auth.counts.memberInserts, before);
   });
 
+  await scenario("completes dedicated member intake with preserved filters and authorized next steps", async () => {
+    const admin = await signInTenant("directory-admin");
+    const trainer = await signInTenant("trainer-assignment-a");
+    const path = directory(gymA) + "/new?q=Taylor&status=archived&page=2";
+    const name = "Batch Nine Walk In";
+    const number = "QA-B9-INTAKE";
+    const before = auth.counts.memberInserts;
+    const original = await admin.request(path);
+    assert.match(original.body, /Both fields are required/);
+    assertDenied(await trainer.request(path), gymA);
+    assertDenied(await admin.request(directory(gymB)+"/new"), gymB);
+    assertRedirect(await browser(origin).request(path), "/login?status=session-required");
+    const invalid = await admin.request(path, formData(original, { fullName:" ", memberNumber:number }));
+    assert.match(invalid.body, /aria-invalid="true"/);
+    assert.match(invalid.body, /value="QA-B9-INTAKE"/);
+    assert.equal(auth.counts.memberInserts, before);
+    const fields = { fullName:"  Batch Nine Walk In  ", memberNumber:number };
+    const saved = await admin.request(path, formData(original, fields));
+    assert.match(saved.body, /Member added/);
+    assert.match(saved.body, /Open member profile/);
+    assert.match(saved.body, /Assign membership/);
+    assert.match(saved.body, /Create another member/);
+    const records = auth.directoryRows.filter(row=>row.gym_id===gymA.id&&row.member_number===number);
+    assert.equal(records.length, 1);
+    const [record] = records;
+    assert.equal(record.full_name, name);
+    assert.equal(record.user_id ?? null, null);
+    assert.equal(record.status, "active");
+    const hasNextSteps = decodeAttribute(saved.body);
+    assert.ok(hasNextSteps.includes(profile(gymA, record)+"?q=Taylor&status=archived&page=2"));
+    assert.ok(hasNextSteps.includes("membership=manage#membership-editor"));
+    assert.ok(hasNextSteps.includes(directory(gymA)+"?q=Taylor&status=archived&page=2"));
+    assert.match((await admin.request(path, formData(original, fields))).body, /This member number already exists in this gym/);
+    assert.equal(auth.directoryRows.filter(row=>row.gym_id===gymA.id&&row.member_number===number).length, 1);
+    auth.directoryRows.splice(auth.directoryRows.indexOf(record),1);
+  });
+
   await scenario("creates a normalized walk-in, refreshes the directory, and rejects duplicates without changing existing rows", async () => {
     const admin = await signInTenant("directory-admin");
     const path = directory(gymA);
     const filters = "?q=existing&status=archived&page=2";
     const filtered = await admin.request(path + filters);
-    assert.ok(decodeAttribute(filtered.body).includes('href="' + path + filters + '&add=1#add-member"'));
+    assert.ok(decodeAttribute(filtered.body).includes('href="' + path + '/new' + filters + '"'));
     const addPath = path + filters + "&add=1";
     const page = await admin.request(addPath);
     assert.ok(decodeAttribute(page.body).includes('href="' + path + filters + '">Cancel'));

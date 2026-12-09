@@ -21,6 +21,7 @@ import { readTrainerAssignments, readTrainerRoster, type TrainerAssignmentRow } 
 import { trainerDetailsHref, trainerLabel, trainerListingHref, trainerMemberHref, trainerPageSize, trainerRosterHref } from "@/lib/trainers/routes";
 import { workoutsHref } from "@/lib/workouts/model";
 import { TrainerBrief } from "./trainer-brief";
+import { TrainerWorkload } from "./trainer-workload";
 
 type GymContext = { membership: GymMembership; supabase: AuthenticatedUser["supabase"] };
 const timestamp = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
@@ -125,36 +126,38 @@ export async function TrainerRoster({ membership, supabase, page }: GymContext &
   </PortalShell>;
 }
 
-export async function AdminTrainerDetails({ membership, supabase, trainerId, history, page }: GymContext & { trainerId: string; history: boolean; page: number }) {
+export async function AdminTrainerDetails({ membership, supabase, trainerId, history, page, month }: GymContext & { trainerId: string; history: boolean; page: number; month?: string }) {
   const { gymId, gymName } = membership;
   const base = trainerDetailsHref(gymId, trainerId);
-  const [roster, assignments] = await Promise.all([
-    readTrainerRoster(supabase, gymId, { trainerId, limit: 1 }), readTrainerAssignments(supabase, gymId, { trainerId, history, page }),
-  ]);
+  const roster = await readTrainerRoster(supabase, gymId, { trainerId, limit: 1 });
   const trainer = roster.kind === "ready" ? roster.rows[0] : undefined;
+  const assignments = trainer ? await readTrainerAssignments(supabase, gymId, { trainerId, history, page }) : null;
   return <PortalShell backHref={trainerRosterHref(gymId)} backLabel="Back to Trainers" operational gymId={gymId}>
     <OperationHeader gym={gymName} title={trainer ? trainerLabel(trainer.trainer_name, trainer.trainer_id) : "Trainer assignments"} emblem={<UserRoundCheck />}
       detail={trainer ? <span className="flex flex-wrap items-center gap-2.5"><TrainerStatus status={trainer.trainer_status} />
         <span className="tabular-nums">{number.format(trainer.member_count)} assigned {trainer.member_count === 1 ? "member" : "members"}</span></span> : "Review the trainer’s current and ended assignments."} />
     {roster.kind !== "ready" ? <ReadFailure kind={roster.kind} retry={base} /> : !trainer ? <TrainerNotice title="Trainer not found" message="Return to the trainer roster to choose a trainer from this gym." /> : (
-      <section aria-labelledby="trainer-members-heading" className="mt-6">
+      <>
+      <TrainerWorkload gymId={gymId} trainer={trainer} supabase={supabase} month={month} base={trainerListingHref(base, { history, page })} />
+      <section aria-labelledby="trainer-members-heading" className="mt-6" id="trainer-members">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <PanelHeading id="trainer-members-heading" title={history ? "Assignment history" : "Current assignments"} icon={<ClipboardList aria-hidden="true" />} />
           <div className="flex flex-wrap gap-2">
-            <Button asChild variant="secondary"><Link href={trainerListingHref(base, { history: !history })} prefetch={false}>{history ? "Current assignments" : "View history"}</Link></Button>
-            {trainer.trainer_status === "active" ? <Button asChild><Link href={membersDirectoryHref(gymId)} prefetch={false}>Find a member <ArrowUpRight aria-hidden="true" /></Link></Button> : null}
+            <Button asChild variant="secondary"><Link href={trainerListingHref(base, { history: !history, month }) + "#trainer-members"} prefetch={false}>{history ? "Current assignments" : "View history"}</Link></Button>
+            {trainer.trainer_status === "active" ? <Button asChild><Link href={membersDirectoryHref(gymId, { search:"", status:"active", trainer:trainerId, page:1 })} prefetch={false}>Open assigned members <ArrowUpRight aria-hidden="true" /></Link></Button> : null}
           </div>
         </div>
         {!history && trainer.trainer_status === "revoked" ? <p className="mb-4 rounded-xl border border-gold/40 bg-gold-soft/60 p-3 text-sm text-foreground">Revocation ends current assignments. You can review those assignments in history.</p> : null}
-        {assignments.kind !== "ready" ? <ReadFailure kind={assignments.kind} retry={trainerListingHref(base, { history, page })} /> : (
+        {assignments && (assignments.kind !== "ready" ? <ReadFailure kind={assignments.kind} retry={trainerListingHref(base, { history, page, month })} /> : (
           <>
             {assignments.rows.length ? <AssignmentCards rows={assignments.rows} gymId={gymId} admin /> :
               <TrainerNotice title={history ? "No ended assignments" : "No current assignments"}
                 message={page > 1 ? "Go back to review earlier results." : history ? "Ended and replaced assignments appear here." : "Choose a primary trainer from an active member’s profile."} />}
-            <ListNavigation page={page} hasNext={assignments.rows.length > trainerPageSize} href={next => trainerListingHref(base, { history, page: next })} />
+            <ListNavigation page={page} hasNext={assignments.rows.length > trainerPageSize} href={next => trainerListingHref(base, { history, page: next, month }) + "#trainer-members"} />
           </>
-        )}
+        ))}
       </section>
+      </>
     )}
   </PortalShell>;
 }

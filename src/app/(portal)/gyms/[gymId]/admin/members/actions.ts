@@ -8,7 +8,7 @@ import { membersDirectoryHref } from "@/lib/members/directory-filters";
 import { memberNameSchema, memberNumberSchema, readMemberText } from "@/lib/members/validation";
 
 type MemberFields = { fullName: string; memberNumber: string };
-type CreatedMember = { full_name: string; member_number: string };
+type CreatedMember = { full_name: string; member_number: string; id?: string };
 type FormErrorDetails = { message?: string; errors?: Partial<MemberFields>; values?: MemberFields };
 
 export type AddMemberState =
@@ -28,6 +28,14 @@ function formError(details: FormErrorDetails): AddMemberState {
 }
 
 export async function addMember(gymId: string, _previous: AddMemberState, formData: FormData): Promise<AddMemberState> {
+  return saveMember(gymId, formData, false);
+}
+
+export async function intakeMember(gymId: string, _previous: AddMemberState, formData: FormData): Promise<AddMemberState> {
+  return saveMember(gymId, formData, true);
+}
+
+async function saveMember(gymId: string, formData: FormData, resolveProfile: boolean): Promise<AddMemberState> {
   if (typeof gymId !== "string") return formError({ message: "Gym Admin access is required to add members." });
   const access = await requireGymRole(gymId, "gym_admin");
   if (access.kind !== "authorized") {
@@ -54,7 +62,7 @@ export async function addMember(gymId: string, _previous: AddMemberState, formDa
   const { membership, supabase } = access;
   const values = parsed.data;
   const saveError = { values, message: "We couldn’t confirm the save. Check the directory before trying again." };
-  const member = { full_name: values.fullName, member_number: values.memberNumber };
+  const member: CreatedMember = { full_name: values.fullName, member_number: values.memberNumber };
   try {
     // PostgREST includes the protected primary key in a mutation's RETURNING clause when a row is requested.
     const { error, status } = await supabase.from("members").insert({
@@ -74,5 +82,16 @@ export async function addMember(gymId: string, _previous: AddMemberState, formDa
   }
 
   revalidatePath(membersDirectoryHref(membership.gymId));
+  if (resolveProfile) {
+    // The insert has committed. A failed read should leave the successful save visible.
+    try {
+      const { data, error } = await supabase.from("members").select("id")
+        .eq("gym_id", membership.gymId).eq("member_number", member.member_number).maybeSingle();
+      const found = z.uuid().safeParse(data?.id);
+      if (!error && found.success) member.id = found.data;
+    } catch {
+      // The directory remains a safe recovery path for locating the saved record.
+    }
+  }
   return { status: "success", member };
 }

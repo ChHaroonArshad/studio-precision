@@ -63,6 +63,10 @@ export function membersDirectoryHref(gymId: string, filters?: DirectoryFilters) 
   return withDirectoryFilters("/gyms/" + gymId + "/admin/members", filters);
 }
 
+export function memberIntakeHref(gymId: string, filters?: DirectoryFilters) {
+  return withDirectoryFilters(membersDirectoryHref(gymId) + "/new", filters);
+}
+
 export function memberProfileHref(gymId: string, memberId: string, filters?: DirectoryFilters) {
   return withDirectoryFilters(membersDirectoryHref(gymId) + "/" + memberId, filters);
 }

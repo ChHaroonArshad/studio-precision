@@ -88,9 +88,11 @@ const scenarios = events.filter(({ event }) => event === "scenario_finish");
 const slowest = events.find(({ event }) => event === "suite_diagnostics")?.slowest ?? [];
 const parentAborted = events.some(({ event }) => event === "parent_abort");
 const ready = events.some(({ event }) => event === "fixture_ready");
+const expectedScenarios = 64;
 const passed = ready && !spawnFailed && !stopReason && !egressDenied && !parentAborted && exitCode === 0 &&
-  totals.tests === 63 && totals.pass === 63 && totals.fail === 0 && totals.cancelled === 0 && totals.skipped === 0 &&
-  scenarios.length === 62 && scenarios.every(({ outcome }) => outcome === "pass");
+  totals.tests === expectedScenarios + 1 && totals.pass === expectedScenarios + 1 &&
+  totals.fail === 0 && totals.cancelled === 0 && totals.skipped === 0 &&
+  scenarios.length === expectedScenarios && scenarios.every(({ outcome }) => outcome === "pass");
 const summary = { revision, node: process.version, limits, minimum, totals, exitCode, spawnFailed, egressDenied, registryBlocked, stopReason,
   parentAborted, ready, scenariosCompleted: scenarios.length, slowest, passed };
 writeFileSync(join(evidence, "summary.json"), JSON.stringify(summary, null, 2) + "\n", { flag: "wx" });

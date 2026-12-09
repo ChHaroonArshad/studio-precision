@@ -11,16 +11,17 @@ import { PanelHeading } from "@/components/operations/page-header";
 import { OperationReveal } from "@/components/operations/reveal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { membersDirectoryHref } from "@/lib/members/directory-filters";
+import { memberProfileHref, membersDirectoryHref, type DirectoryFilters } from "@/lib/members/directory-filters";
 
 type AddMemberFormProps = {
   action: (previous: AddMemberState, formData: FormData) => Promise<AddMemberState>;
   directoryHref: string;
   gymId: string;
   permalink: string;
+  intakeFilters?: DirectoryFilters;
 };
 
-export function AddMemberForm({ action, directoryHref, gymId, permalink }: AddMemberFormProps) {
+export function AddMemberForm({ action, directoryHref, gymId, permalink, intakeFilters }: AddMemberFormProps) {
   const [state, formAction, pending] = useActionState(action, { status: "idle" }, permalink);
   const [fullName, setFullName] = useState(state.status === "error" ? state.values?.fullName ?? "" : "");
   const [memberNumber, setMemberNumber] = useState(state.status === "error" ? state.values?.memberNumber ?? "" : "");
@@ -49,6 +50,7 @@ export function AddMemberForm({ action, directoryHref, gymId, permalink }: AddMe
   if (state.status === "success") {
     const { member } = state;
     const findHref = membersDirectoryHref(gymId, { search: member.member_number, status: "active", page: 1 });
+    const profileHref = member.id ? memberProfileHref(gymId, member.id, intakeFilters) : undefined;
     return (
       <OperationReveal>
       <section aria-labelledby="member-added-title" className="space-y-4">
@@ -63,8 +65,10 @@ export function AddMemberForm({ action, directoryHref, gymId, permalink }: AddMe
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button asChild><Link href={findHref} prefetch={false}>Find in directory</Link></Button>
-          <Button asChild variant="secondary"><Link href={directoryHref} prefetch={false}>Done</Link></Button>
+          <Button asChild><Link href={profileHref ?? findHref} prefetch={false}>{profileHref ? "Open member profile" : "Find in directory"}</Link></Button>
+          {profileHref ? <Button asChild variant="secondary"><Link href={profileHref + (profileHref.includes("?") ? "&" : "?") + "membership=manage#membership-editor"} prefetch={false}>Assign membership</Link></Button> : null}
+          <Button asChild variant="secondary"><Link href={directoryHref} prefetch={false}>{intakeFilters ? "Return to directory" : "Done"}</Link></Button>
+          {intakeFilters ? <Button asChild variant="secondary"><a href={permalink}>Create another member</a></Button> : null}
         </div>
       </section>
       </OperationReveal>
@@ -74,7 +78,7 @@ export function AddMemberForm({ action, directoryHref, gymId, permalink }: AddMe
   const result = state.status === "error" && !pending ? state : undefined;
   return (
     <form action={formAction} aria-busy={pending} className="space-y-5" onSubmit={handleSubmit} ref={form}>
-      <PanelHeading title="Add member" detail="Add a walk-in member to this gym." icon={<UserRoundPlus aria-hidden="true" />} />
+      <PanelHeading title={intakeFilters ? "Member record" : "Add member"} detail={intakeFilters ? "Both fields are required." : "Add a walk-in member to this gym."} icon={<UserRoundPlus aria-hidden="true" />} />
       {result?.message ? (
         <OperationNotice data-form-error tone="error" tabIndex={-1}>
           {result.message}

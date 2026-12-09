@@ -7,11 +7,11 @@ import { z } from "zod";
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
 import { AdminTrainerDetails, TrainerPageLoading } from "@/components/trainers/trainer-pages";
 import { requireGymRole } from "@/lib/auth/gym-access";
-import { trainerPage } from "@/lib/trainers/routes";
+import { trainerPage, trainerWorkloadMonth } from "@/lib/trainers/routes";
 
 export const metadata: Metadata = { title: "Trainer assignments", robots: { index: false } };
 
-type Props = { params: Promise<{ gymId: string; trainerId: string }>; searchParams: Promise<{ page?: string | string[]; history?: string | string[] }> };
+type Props = { params: Promise<{ gymId: string; trainerId: string }>; searchParams: Promise<{ page?: string | string[]; history?: string | string[]; month?: string | string[] }> };
 
 async function DetailContent({ params, searchParams }: Props) {
   await connection();
@@ -21,7 +21,7 @@ async function DetailContent({ params, searchParams }: Props) {
   if (!z.uuid().safeParse(trainerId).success) notFound();
   const query = await searchParams;
   return <AdminTrainerDetails membership={access.membership} supabase={access.supabase} page={trainerPage(query.page)}
-    trainerId={trainerId} history={query.history === "1"} />;
+    trainerId={trainerId} history={query.history === "1"} month={trainerWorkloadMonth(query.month)} />;
 }
 
 export default function TrainerDetailsPage(props: Props) {

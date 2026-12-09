@@ -12,6 +12,6 @@ npm.cmd run lint
 npm.cmd run typecheck
 ```
 
-The [Integration regression workflow](.github/workflows/integration-regression.yml) runs manually on a standard Windows runner. Its 62 integration scenarios and parent test use synthetic loopback services. The workflow needs no deployed database, credentials, email service, or payment provider. On a suitable Windows development machine, run the same resource-guarded suite with `node scripts/integration-regression.mjs`.
+The [Integration regression workflow](.github/workflows/integration-regression.yml) runs manually on a standard Windows runner. Its 64 integration scenarios and parent test use synthetic loopback services. The workflow needs no deployed database, credentials, email service, or payment provider. On a suitable Windows development machine, run the same resource-guarded suite with `node scripts/integration-regression.mjs`.
 
 The [Studio Floor asset record](docs/assets/studio-floor.md) describes the illustration and its usage rights.
