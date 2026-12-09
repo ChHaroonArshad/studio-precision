@@ -3,6 +3,7 @@ import { ArrowRight, Bell } from "lucide-react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { Card } from "@/components/ui/card";
+import { announcementBoard } from "@/lib/communications/announcements";
 import { communicationTemplates, inboxResponse } from "@/lib/communications/model";
 
 export async function MemberNotificationPreview({ gymId, href, supabase }: {
@@ -10,12 +11,12 @@ export async function MemberNotificationPreview({ gymId, href, supabase }: {
   href: string;
   supabase: SupabaseClient;
 }) {
-  const { data, error } = await supabase.rpc("communication_inbox", {
-    p_gym: gymId,
-    p_role: "member",
-    p_offset: 0,
-  });
+  const [{ data,error }, announcement] = await Promise.all([
+    supabase.rpc("communication_inbox",{ p_gym:gymId,p_role:"member",p_offset:0 }),
+    supabase.rpc("announcement_board",{ p_gym:gymId,p_role:"member",p_search:"",p_status:"published",p_page:1 }),
+  ]);
   const parsed = !error && inboxResponse.safeParse(data);
+  const notices = announcement.error ? undefined : announcementBoard.safeParse(announcement.data).data?.items;
 
   return (
     <section id="notifications" aria-labelledby="member-notifications-heading" className="scroll-mt-24" tabIndex={-1}>
@@ -32,6 +33,14 @@ export async function MemberNotificationPreview({ gymId, href, supabase }: {
               {parsed.data.unread} unread
             </span>
           ) : null}
+        </div>
+        <div className="rounded-lg border border-border bg-surface px-3 py-2.5">
+          <h3 className="text-sm font-bold">Latest announcements</h3>
+          {!notices ? <p className="mt-1 text-sm text-muted-foreground">Announcements are temporarily unavailable.</p> :
+            notices.length ? <ul className="mt-1 divide-y divide-border">
+              {notices.slice(0,2).map(item=><li key={item.id} className="py-1.5 text-sm font-semibold [overflow-wrap:anywhere]">{item.title}</li>)}
+            </ul> : <p className="mt-1 text-sm text-muted-foreground">No current announcements.</p>}
+          <Link href={href+"/announcements"} prefetch={false} className="inline-flex min-h-9 items-center rounded-sm text-sm font-bold text-sage-deep underline underline-offset-4 focus-visible:outline-2">View announcements</Link>
         </div>
         {error || !parsed || !parsed.success ? (
           <p role="status" className="text-sm text-muted-foreground">Notifications are temporarily unavailable.</p>

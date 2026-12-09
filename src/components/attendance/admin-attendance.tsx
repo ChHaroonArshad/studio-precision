@@ -1,4 +1,4 @@
-import { CalendarDays, ChevronLeft, ChevronRight, ScanLine, Search, UsersRound } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Download, ScanLine, Search, UsersRound } from "lucide-react";
 import Form from "next/form";
 import Link from "next/link";
 
@@ -9,7 +9,7 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { attendanceHref, type AttendanceFilters } from "@/lib/attendance/filters";
+import { attendanceExportHref, attendanceHref, type AttendanceFilters } from "@/lib/attendance/filters";
 import type { findAttendanceCandidates, readAdminAttendance } from "@/lib/attendance/read";
 import { memberSearchLimit } from "@/lib/members/directory-filters";
 import { cn } from "@/lib/utils";
@@ -122,7 +122,12 @@ export function AttendanceLog({ filters, gymId, log, today }: {
           <CalendarDays aria-hidden="true" className="size-4 shrink-0" />
           {log.date ? <AttendanceDate date={log.date} /> : "All dates"}
         </p>
-        <Badge className="type-number rounded-full" variant="sage">{log.count} {log.count === 1 ? "check-in" : "check-ins"}</Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge className="type-number rounded-full" variant="sage">{log.count} {log.count === 1 ? "check-in" : "check-ins"}</Badge>
+          {log.count > 0 && <Button asChild size="sm" variant="secondary">
+            <a href={attendanceExportHref(gymId, log.date, filters.search)}><Download aria-hidden="true" />Export CSV</a>
+          </Button>}
+        </div>
       </div>
       {log.rows.length ? (
         <ul aria-label="Recorded check-ins" className="divide-y divide-border border-y border-border bg-surface-raised">

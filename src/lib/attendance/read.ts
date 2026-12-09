@@ -51,17 +51,20 @@ export async function findAttendanceCandidates(supabase: Supabase, gymId: string
   }
 }
 
+function adminAttendanceQuery(supabase: Supabase, gymId: string, date: string | null, search: string) {
+  let log = supabase.from("attendance")
+    .select(visitFields + ",member_id,member:members!attendance_member_fk!inner(full_name,member_number)", { count: "exact" })
+    .eq("gym_id", gymId);
+  if (date) log = log.eq("attendance_date", date);
+  if (search) log = log.or(memberSearchOrFilter(search), { referencedTable: "member" });
+  return log.order("attendance_date", { ascending: false }).order("checked_in_at", { ascending: false }).order("member_id");
+}
+
 export async function readAdminAttendance(supabase: Supabase, gymId: string, today: string, filters: AttendanceFilters) {
   const date = filters.date === "recent" ? null : filters.date || today;
   const start = (filters.page - 1) * attendancePageSize;
   try {
-    let log = supabase.from("attendance")
-      .select(visitFields + ",member_id,member:members!attendance_member_fk!inner(full_name,member_number)", { count: "exact" })
-      .eq("gym_id", gymId);
-    if (date) log = log.eq("attendance_date", date);
-    if (filters.search) log = log.or(memberSearchOrFilter(filters.search), { referencedTable: "member" });
-    const selection = log.order("attendance_date", { ascending: false }).order("checked_in_at", { ascending: false })
-      .order("member_id").range(start, start + attendancePageSize - 1);
+    const selection = adminAttendanceQuery(supabase, gymId, date, filters.search).range(start, start + attendancePageSize - 1);
     const todayCount = date === today && !filters.search ? null : supabase.from("attendance")
       .select("attendance_date", { count: "exact", head: true }).eq("gym_id", gymId).eq("attendance_date", today);
     const [page, daily] = await Promise.all([selection, todayCount]);
@@ -76,13 +79,47 @@ export async function readAdminAttendance(supabase: Supabase, gymId: string, tod
   }
 }
 
-export async function readMemberAttendance(supabase: Supabase, gymId: string, page: number) {
+export const attendanceExportLimit = 500;
+
+export async function readAttendanceExport(supabase: Supabase, gymId: string, date: string | null, search: string) {
   try {
-    // RLS resolves the signed-in account's active customer link. No member ID is taken from the URL.
+    const { data, error, count } = await adminAttendanceQuery(supabase, gymId, date, search).range(0, attendanceExportLimit - 1);
+    if (error || count === null) return unavailable;
+    if (count > attendanceExportLimit) return { kind: "too-large" } as const;
+    const parsed = z.array(logSchema).safeParse(data);
+    if (!parsed.success || parsed.data.length !== count) return unavailable;
+    return { kind: "ready", rows: parsed.data } as const;
+  } catch {
+    return unavailable;
+  }
+}
+
+export async function readMemberAttendance(supabase: Supabase, gymId: string, page: number, dates?: { from: string; to: string }) {
+  // RLS resolves the signed-in account's active customer link. No member ID is taken from the URL.
+  return readScopedVisits(supabase, gymId, page, dates);
+}
+
+export async function readMemberAttendanceCount(supabase: Supabase, gymId: string, dates: { from: string; to: string }) {
+  try {
+    const { count,error }=await supabase.from("attendance").select("attendance_date",{count:"exact",head:true})
+      .eq("gym_id",gymId).gte("attendance_date",dates.from).lte("attendance_date",dates.to);
+    return error ? undefined : z.number().int().nonnegative().safeParse(count).data;
+  } catch {
+    return undefined;
+  }
+}
+
+export function readAdminMemberAttendance(supabase: Supabase, gymId: string, memberId: string, page: number, dates?: { from: string; to: string }) {
+  return readScopedVisits(supabase, gymId, page, dates, memberId);
+}
+
+async function readScopedVisits(supabase: Supabase, gymId: string, page: number, dates?: { from: string; to: string }, memberId?: string) {
+  try {
     const start = (page - 1) * attendancePageSize;
-    const { data, error, count } = await supabase.from("attendance").select(visitFields, { count: "exact" })
-      .eq("gym_id", gymId).order("attendance_date", { ascending: false })
-      .range(start, start + attendancePageSize - 1);
+    let query = supabase.from("attendance").select(visitFields, { count: "exact" }).eq("gym_id", gymId);
+    if (memberId) query = query.eq("member_id", memberId);
+    if (dates) query = query.gte("attendance_date", dates.from).lte("attendance_date", dates.to);
+    const { data, error, count } = await query.order("attendance_date", { ascending: false }).range(start, start + attendancePageSize - 1);
     if (error) return readFailure(error.code);
     const total = z.number().int().nonnegative().parse(count);
     return { kind: "ready", rows: z.array(visitSchema).parse(data), count: total, hasNext: start + attendancePageSize < total } as const;

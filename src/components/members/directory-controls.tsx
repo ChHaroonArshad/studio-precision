@@ -3,17 +3,18 @@ import Form from "next/form";
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
-import { memberSearchLimit, membersDirectoryHref, type DirectoryFilters } from "@/lib/members/directory-filters";
+import { hasAdvancedDirectoryFilters, memberSearchLimit, membersDirectoryHref, type DirectoryFilters } from "@/lib/members/directory-filters";
+import type { DirectoryOptions } from "@/lib/members/directory";
 
 const controlClass = "motion-control h-11 w-full min-w-0 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-foreground shadow-sm transition-[border-color,box-shadow] placeholder:text-muted-foreground hover:border-sage focus-visible:border-sage-deep focus-visible:ring-2 focus-visible:ring-sage/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage-deep";
 
-export function DirectoryFiltersForm({ gymId, filters }: { gymId: string; filters: DirectoryFilters }) {
-  const filtered = filters.search || filters.status !== "all";
+export function DirectoryFiltersForm({ gymId, filters, options }: { gymId: string; filters: DirectoryFilters; options?: DirectoryOptions }) {
+  const filtered = filters.search || filters.status !== "all" || filters.sort || hasAdvancedDirectoryFilters(filters) || filters.invalid;
   return (
     <Form
       action={membersDirectoryHref(gymId)}
-      className="grid gap-x-4 gap-y-3 min-[480px]:grid-cols-[minmax(0,1fr)_minmax(8rem,0.45fr)] lg:grid-cols-[minmax(0,1.3fr)_minmax(8rem,0.55fr)_auto] lg:items-end"
-      key={JSON.stringify([filters.search, filters.status])}
+      className="grid items-end gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.3fr)_minmax(8rem,0.55fr)_minmax(9rem,0.55fr)_auto]"
+      key={JSON.stringify(filters)}
       prefetch={false}
       role="search"
     >
@@ -40,7 +41,15 @@ export function DirectoryFiltersForm({ gymId, filters }: { gymId: string; filter
           <option value="archived">Archived</option>
         </select>
       </div>
-      <div className="flex flex-wrap items-center gap-2 min-[480px]:col-span-2 lg:col-span-1">
+      <div>
+        <label className="mb-1.5 block text-sm font-semibold text-foreground" htmlFor="member-sort">Sort by</label>
+        <select className={controlClass} defaultValue={filters.sort ?? "name"} id="member-sort" name="sort">
+          <option value="name">Name A–Z</option>
+          <option value="name-desc">Name Z–A</option>
+          <option value="number">Member number</option>
+        </select>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
         <Button className="min-h-11 border-sage/35 hover:border-sage hover:bg-sage-soft/70" size="lg" type="submit" variant="secondary"><ListFilter aria-hidden="true" />Apply filters</Button>
         {filtered ? (
           <Button asChild size="lg" variant="ghost">
@@ -48,6 +57,25 @@ export function DirectoryFiltersForm({ gymId, filters }: { gymId: string; filter
           </Button>
         ) : null}
       </div>
+      {options && <details className="min-w-0 rounded-xl border border-border p-3 sm:col-span-full" open={hasAdvancedDirectoryFilters(filters) || undefined}>
+        <summary className="cursor-pointer rounded-sm text-sm font-bold text-sage-deep focus-visible:outline-2">Membership, trainer and join dates</summary>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <label className="grid min-w-0 gap-1.5 text-sm font-semibold">Membership plan<select name="plan" defaultValue={filters.plan ?? ""} className={controlClass}>
+            <option value="">All plans</option>{options.plans.map(plan => <option key={plan.id} value={plan.id}>{plan.name}</option>)}
+          </select></label>
+          <label className="grid min-w-0 gap-1.5 text-sm font-semibold">Assigned trainer<select name="trainer" defaultValue={filters.trainer ?? ""} className={controlClass}>
+            <option value="">All trainers</option>{options.trainers.map(trainer => <option key={trainer.id} value={trainer.id}>{trainer.name}</option>)}
+          </select></label>
+          <label className="grid min-w-0 gap-1.5 text-sm font-semibold">Membership status<select name="membership" defaultValue={filters.membership ?? "all"} className={controlClass}>
+            <option value="all">Any membership status</option><option value="current">Current</option>
+            <option value="upcoming">Upcoming</option><option value="expired">Expired</option><option value="none">No terms</option>
+          </select></label>
+          <label className="grid min-w-0 gap-1.5 text-sm font-semibold">Joined from<input type="date" name="joinedFrom" defaultValue={filters.joinedFrom} className={controlClass} /></label>
+          <label className="grid min-w-0 gap-1.5 text-sm font-semibold">Joined through<input type="date" name="joinedTo" defaultValue={filters.joinedTo} className={controlClass} /></label>
+        </div>
+        <p className="mt-3 text-xs text-muted-foreground">Filters use the gym’s calendar and the member’s current, next upcoming, or most recent expired term.</p>
+        <Button size="sm" className="mt-2" type="submit" variant="secondary">Apply advanced filters</Button>
+      </details>}
     </Form>
   );
 }

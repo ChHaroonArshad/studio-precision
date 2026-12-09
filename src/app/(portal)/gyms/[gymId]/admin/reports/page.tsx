@@ -4,10 +4,13 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
 
+import { LedgerFilters } from "@/components/billing/ledger-filters";
+import { PrintReceiptButton } from "@/components/billing/print-receipt-button";
 import { OperationHeader,PanelHeading } from "@/components/operations/page-header";
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
 import { PortalShell } from "@/components/portal/portal-shell";
 import { ReportReconciliation } from "@/components/reports/reconciliation";
+import { AttendanceFrequency } from "@/components/reports/attendance-frequency";
 import { ReportOverview } from "@/components/reports/report-overview";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -15,7 +18,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { gymPortalHref } from "@/config/portals";
 import { readAttendanceClock } from "@/lib/attendance/read";
 import { requireGymRole } from "@/lib/auth/gym-access";
-import { parseReportRange,reportsHref,type ReportQuery,type ReportRange } from "@/lib/reports/model";
+import { defaultLedgerFilters,parseLedgerFilters,type LedgerFilters as LedgerSelection } from "@/lib/billing/model";
+import { attendanceFrequencyPage,parseReportRange,parseReportSelection,reportsHref,type GymReport,type ReportQuery,type ReportRange } from "@/lib/reports/model";
 import { readGymReport } from "@/lib/reports/read";
 
 export const metadata:Metadata={title:"Reports & reconciliation",robots:{index:false}};
@@ -27,21 +31,31 @@ function defaultFrom(to:string) {
   return new Date(Math.max(Date.parse("0001-01-01"),Date.parse(to)-29*86_400_000)).toISOString().slice(0,10);
 }
 
-function Filters({gymId,range,today,ledger,search}:{gymId:string;range:ReportRange;today?:string;ledger:boolean;search:string}) {
+function Filters({gymId,range,today,view,search,plan,plans,ledgerFilters}:{
+  gymId:string;range:ReportRange;today?:string;view?:"ledger"|"attendance";search:string;plan?:string;
+  plans?:GymReport["plan_options"];ledgerFilters:LedgerSelection;
+}) {
   const base=reportsHref(gymId);
-  const view=ledger?"ledger":undefined;
+  const hrefParams={view,plan,...(view==="ledger"?{q:search,...ledgerFilters}:{})};
   return <Card className="min-w-0 space-y-3 rounded-2xl p-4 sm:p-5">
     <PanelHeading title="Reporting period" icon={<CalendarDays aria-hidden="true" />} />
     <form action={base} method="get" className="flex min-w-0 flex-wrap items-end gap-3">
-      {ledger?<input name="view" value="ledger" type="hidden" />:null}
+      {view?<input name="view" value={view} type="hidden" />:null}
+      {plans?<label className="grid min-w-0 max-w-full gap-1.5 text-sm font-bold">Membership plan
+        <select className={input+" max-w-full"} name="plan" defaultValue={plan??""}>
+          <option value="">All plans</option>
+          {plans.map(option=><option key={option.id} value={option.id}>{option.name}</option>)}
+        </select>
+      </label>:plan?<input name="plan" value={plan} type="hidden" />:null}
       <label className="grid min-w-0 gap-1.5 text-sm font-bold">From<input type="date" name="from" className={input} defaultValue={range.from??""} max={today} /></label>
       <label className="grid min-w-0 gap-1.5 text-sm font-bold">Through<input type="date" name="to" className={input} defaultValue={range.to??""} max={today} /></label>
-      {ledger?<label className="grid min-w-0 basis-full gap-1.5 text-sm font-bold sm:basis-52 sm:flex-1">Find a member
+      {view==="ledger"?<label className="grid min-w-0 basis-full gap-1.5 text-sm font-bold sm:basis-52 sm:flex-1">Find a member
         <input type="search" name="q" className={input} defaultValue={search} maxLength={120} placeholder="Name or member number" />
       </label>:null}
+      {view==="ledger"?<LedgerFilters filters={ledgerFilters} />:null}
       <Button type="submit">Apply filters</Button>
-      <Button asChild variant="secondary"><Link prefetch={false} href={reportsHref(gymId,{view})}>Last 30 days</Link></Button>
-      {today?<Button asChild variant="ghost"><Link prefetch={false} href={reportsHref(gymId,{view,from:today.slice(0,7)+"-01",to:today})}>Month to date</Link></Button>:null}
+      <Button asChild variant="secondary"><Link prefetch={false} href={reportsHref(gymId,hrefParams)}>Last 30 days</Link></Button>
+      {today?<Button asChild variant="ghost"><Link prefetch={false} href={reportsHref(gymId,{...hrefParams,from:today.slice(0,7)+"-01",to:today})}>Month to date</Link></Button>:null}
     </form>
   </Card>;
 }
@@ -52,11 +66,15 @@ async function Content({params,searchParams}:Props) {
   const access=await requireGymRole(gymId,"gym_admin");
   if(access.kind!=="authorized") return <PortalAccessMessage unavailable={access.kind==="unavailable"} />;
   const {gymId:gym,gymName}=access.membership;
-  const requested=parseReportRange(query.from,query.to);
-  const ledger=query.view==="ledger";
+  const view=query.view==="ledger"||query.view==="attendance"?query.view:undefined;
+  const ledger=view==="ledger";
+  const requested=parseReportSelection(query.from,query.to,ledger?undefined:query.plan);
+  const plan=requested?.plan;
+  const ledgerFilters=ledger?parseLedgerFilters(query):defaultLedgerFilters;
+  const frequencyPage=attendanceFrequencyPage(query.page);
   const search=ledger&&typeof query.q==="string"?query.q.trim().slice(0,120):"";
-  const report=!ledger&&requested?await readGymReport(access.supabase,gym,requested):null;
-  const clock=ledger&&requested?await readAttendanceClock(access.supabase,gym):null;
+  const report=!view&&requested?await readGymReport(access.supabase,gym,requested):null;
+  const clock=view&&requested?await readAttendanceClock(access.supabase,gym):null;
   const today=report?.kind==="ready"?report.today:clock?.kind==="ready"?clock.today:undefined;
   const to=report?.kind==="ready"?report.to:requested?.to??today;
   const from=report?.kind==="ready"?report.from:requested?.from??(to&&defaultFrom(to));
@@ -67,16 +85,31 @@ async function Content({params,searchParams}:Props) {
   return <PortalShell gymId={gym} backHref={gymPortalHref(gym,"gym_admin")} backLabel="Gym Admin" operational>
     <OperationHeader gym={gymName} title="Reports & reconciliation" emblem={<ChartNoAxesCombined />}
       detail="Review gym activity, membership trends, and recorded collections by reporting period."
-      actions={report?.kind==="ready"?<Button asChild variant="secondary"><a href={reportsHref(gym,{from,to},true)}><Download aria-hidden="true" />Export summary CSV</a></Button>:null} />
+      actions={report?.kind==="ready"?<>
+        <Button asChild variant="secondary"><a href={reportsHref(gym,{from,to,plan},true)}><Download aria-hidden="true" />Export summary CSV</a></Button>
+        <PrintReceiptButton />
+      </>:null} />
     <div className="mt-5 space-y-5">
       <nav aria-label="Report views" className="flex flex-wrap gap-2">
-        <Button variant={ledger?"secondary":"primary"} asChild><Link prefetch={false} aria-current={ledger?undefined:"page"} href={reportsHref(gym,{from,to})}>Overview</Link></Button>
+        <Button variant={view?"secondary":"primary"} asChild><Link prefetch={false} aria-current={view?undefined:"page"} href={reportsHref(gym,{from,to,plan})}>Overview</Link></Button>
+        <Button variant={view==="attendance"?"primary":"secondary"} asChild><Link prefetch={false} aria-current={view==="attendance"?"page":undefined} href={reportsHref(gym,{view:"attendance",from,to,plan})}>Attendance frequency</Link></Button>
         <Button variant={ledger?"primary":"secondary"} asChild><Link prefetch={false} aria-current={ledger?"page":undefined} href={reportsHref(gym,{view:"ledger",from,to})}>Payment reconciliation</Link></Button>
       </nav>
-      <Filters gymId={gym} range={{from,to}} today={today} ledger={ledger} search={search} />
-      {invalid?<p role="alert" className="rounded-xl border border-border bg-surface-raised p-4 text-sm font-semibold text-danger">Choose a period of up to 366 days ending on or before today in the gym timezone.</p>:
-        report?.kind==="ready"?<ReportOverview report={report} />:
-        ledger&&clock?.kind==="ready"&&from&&to?<ReportReconciliation supabase={access.supabase} gymId={gym} from={from} to={to} search={search} page={ledgerPage(query.page)} />:
+      <Filters gymId={gym} range={{from,to}} today={today} view={view} search={search} plan={plan}
+        plans={report?.kind==="ready"?report.plan_options:undefined} ledgerFilters={ledgerFilters??defaultLedgerFilters} />
+      {invalid||!ledgerFilters?<p role="alert" className="rounded-xl border border-border bg-surface-raised p-4 text-sm font-semibold text-danger">
+        {!ledgerFilters?"Choose supported payment filters.":"Choose a period of up to 366 days ending on or before today in the gym timezone and an available plan."}</p>:
+        report?.kind==="plan_unavailable"?<p role="status" className="rounded-xl border border-border bg-surface-raised p-4 text-sm">
+          This plan is unavailable for the selected gym. <Link prefetch={false} className="underline" href={reportsHref(gym,{from,to})}>Clear plan filter</Link>
+        </p>:
+        report?.kind==="ready"?<section data-print-document aria-label="Report summary">
+          <div className="mb-4 hidden print:block"><h2 className="text-xl font-extrabold">{gymName} · Report summary</h2>
+            <p>{report.from} through {report.to} · {report.timezone}</p></div>
+          <ReportOverview report={report} />
+        </section>:
+        ledger&&clock?.kind==="ready"&&from&&to?<ReportReconciliation supabase={access.supabase} gymId={gym} from={from} to={to}
+          search={search} page={ledgerPage(query.page)} filters={ledgerFilters} />:
+        view==="attendance"&&clock?.kind==="ready"&&from&&to?<AttendanceFrequency client={access.supabase} gymId={gym} from={from} to={to} plan={plan??null} page={frequencyPage} />:
         <p role="status" className="rounded-xl border border-border bg-surface-raised p-4 text-sm font-semibold text-muted-foreground">{detail}</p>}
     </div>
   </PortalShell>;

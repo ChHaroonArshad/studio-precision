@@ -7,17 +7,27 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
-import { memberAttendanceHref } from "@/lib/attendance/filters";
-import { readMemberAttendance } from "@/lib/attendance/read";
+import { memberAttendanceHref, parsePersonalAttendanceDates } from "@/lib/attendance/filters";
+import { readMemberAttendance, readMemberAttendanceCount } from "@/lib/attendance/read";
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
 
 import { AttendanceDate, CheckInTime } from "./visit-time";
 
-export async function MemberAttendance({ supabase, gymId, href, membershipPage, page }: {
+export async function MemberAttendance({ supabase, gymId, href, membershipPage, page, standalone, dates, month }: {
   supabase: AuthenticatedUser["supabase"]; gymId: string; href: string; membershipPage: number; page: number;
+  standalone?: boolean; dates?: { from: string; to: string; month?: string }; month?: string;
 }) {
-  const data = await readMemberAttendance(supabase, gymId, page);
+  const period = month ? parsePersonalAttendanceDates({month}) : undefined;
+  const [data,monthlyCount] = await Promise.all([
+    readMemberAttendance(supabase, gymId, page, dates), period ? readMemberAttendanceCount(supabase,gymId,period) : undefined,
+  ]);
   function pageHref(number: number) {
+    if (standalone) {
+      const query = new URLSearchParams({ page: String(number) });
+      if (dates?.month) query.set("month", dates.month);
+      else if (dates) { query.set("from", dates.from); query.set("to", dates.to); }
+      return href+"?"+query;
+    }
     return memberAttendanceHref(href, membershipPage, number);
   }
   return (
@@ -25,8 +35,13 @@ export async function MemberAttendance({ supabase, gymId, href, membershipPage, 
       <section aria-labelledby="member-attendance-heading" className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <PanelHeading icon={<ScanLine aria-hidden="true" />} id="member-attendance-heading" title="Attendance summary" />
-          {data.kind === "ready" ? <Badge className="type-number rounded-full" variant="sage">{data.count} total {data.count === 1 ? "check-in" : "check-ins"}</Badge> : null}
+          <div className="flex flex-wrap items-center gap-2">
+            {data.kind === "ready" ? <Badge className="type-number rounded-full" variant="sage">{data.count} {dates ? "matching" : "total"} {data.count === 1 ? "check-in" : "check-ins"}</Badge> : null}
+            {!standalone && <Button asChild variant="secondary" size="sm"><Link href={href+"/attendance"} prefetch={false}>Filter attendance</Link></Button>}
+          </div>
         </div>
+        {month ? <p className="text-sm text-muted-foreground">{monthlyCount === undefined ? "This month’s visit count is unavailable."
+          : <><strong className="tabular-nums text-foreground">{monthlyCount}</strong> {monthlyCount===1?"visit":"visits"} this gym-local month</>}</p> : null}
         {data.kind !== "ready" ? (
           <div className="space-y-3">
             <p className="rounded-lg border border-border bg-background px-3.5 py-3 text-sm text-muted-foreground" role="status">
@@ -46,8 +61,8 @@ export async function MemberAttendance({ supabase, gymId, href, membershipPage, 
                 </li>
               ))}
             </ol> : <EmptyState className="rounded-xl px-4 py-5" icon={<ScanLine aria-hidden="true" className="size-4" />}
-              title={page > 1 ? "No check-ins on this page" : "No attendance recorded"}
-              description={page > 1 ? "Return to the first page to see your check-ins." : "Your visits will appear here after gym staff check you in."} />}
+              title={page > 1 ? "No check-ins on this page" : dates ? "No visits in this period" : "No attendance recorded"}
+              description={page > 1 ? "Return to the first page to see your check-ins." : dates ? "Choose a different period to review your check-ins." : "Your visits will appear here after gym staff check you in."} />}
             {page > 1 || data.hasNext ? <nav aria-label="Personal attendance pages" className="flex flex-wrap items-center gap-2">
               {page > 1 ? <Button asChild variant="secondary"><Link href={pageHref(data.rows.length ? page - 1 : 1)} prefetch={false}>
                 {data.rows.length ? "Newer check-ins" : "First page"}

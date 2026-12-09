@@ -58,15 +58,18 @@ select ok(not has_table_privilege('authenticated','studio_private.platform_audit
 
 set local role anon;
 select throws_ok($$select public.platform_access()$$,'42501',null,'unauthenticated Data API cannot call platform functions');
+select throws_ok($$select public.platform_gym_detail(pg_temp.platform_id(21))$$,'42501',null,'anonymous request cannot read platform gym detail');
 set local role authenticated;
 select is(pg_temp.platform_session(3),pg_temp.platform_id(3),'tenant Admin signed subject fixture');
 select is(public.platform_access()->>'kind','denied','tenant Admin cannot promote themselves via metadata');
 select throws_ok($$select public.platform_dashboard('',1)$$,'42501',null,'tenant Admin cannot read platform metrics');
+select throws_ok($$select public.platform_gym_detail(pg_temp.platform_id(21))$$,'42501',null,'tenant Admin cannot see their own gym via platform privileges');
 select throws_ok($$insert into studio_private.platform_operators values(pg_temp.platform_id(3),array['overview'],null)$$,'42501',null,'direct grant denied');
 select throws_ok($$select studio_private.platform_operator_maintenance(pg_temp.platform_id(3),'bootstrap',array['overview'],'OPS-1204')$$,
   '42501',null,'trusted runbook cannot be invoked by tenant');
 select is(pg_temp.platform_session(1,'aal1'),pg_temp.platform_id(1),'operator signed subject fixture');
 select is(public.platform_access()->>'kind','step_up','aal1 shows step-up without exposing capabilities');
+select throws_ok($$select public.platform_gym_detail(pg_temp.platform_id(21))$$,'42501',null,'gym detail requires fresh MFA');
 select throws_ok($$select pg_temp.prepare_platform_gym(11,'named-studio')$$,'42501',null,'MFA enforced at the database boundary');
 select is(pg_temp.platform_session(1,'aal2',true),pg_temp.platform_id(1),'anonymous Auth has a subject');
 select is(public.platform_access()->>'kind','denied','permanent identity policy denies anonymous Auth');
@@ -76,6 +79,8 @@ select is(pg_temp.platform_session(1,'aal2',false,false,1),pg_temp.platform_id(1
 select is(public.platform_access()->>'kind','step_up','MFA completed before bootstrap cannot open the platform');
 select is(pg_temp.platform_session(1),pg_temp.platform_id(1),'verified staff subject');
 select is(public.platform_access()->>'kind','ready','verified operator has platform access');
+select is(public.platform_gym_detail(pg_temp.platform_id(21))->>'name','Other tenant','authorized platform operator can read gym metadata');
+select is(public.platform_gym_detail(pg_temp.platform_id(22)),null::jsonb,'unknown gym has no platform detail');
 select is(public.platform_provision(pg_temp.platform_id(99),'Broken','broken','UTC','ZZZ','invitee@example.test','active'),
   'invalid','invalid tenant setting rolls back the whole transaction');
 select is(pg_temp.prepare_platform_gym(11,'named-studio'),'created','gym, settings, invitation and events prepared');
@@ -101,6 +106,14 @@ select is(public.platform_accept((select invitation from platform_fixture),'Diff
 select ok(studio_private.has_active_gym_access((select gym from platform_fixture),'gym_admin'),'first Admin portal becomes available');
 select ok(not studio_private.has_active_gym_access(pg_temp.platform_id(21),'gym_admin'),'new Admin has no access to another tenant');
 select is(pg_temp.platform_session(1),pg_temp.platform_id(1),'platform operator returns');
+select is(public.platform_gym_detail((select gym from platform_fixture))->>'initial_admin_email','invitee@example.test',
+  'provision permission sees the accepted invitation email');
+do $$ begin perform pg_temp.platform_session(5); end $$;
+select is(public.platform_gym_detail((select gym from platform_fixture))->>'initial_admin_email',null::text,
+  'audit-only operator does not see accepted invitation contact');
+select ok(jsonb_array_length(public.platform_gym_detail((select gym from platform_fixture))->'activity') > 0,
+  'audit permission sees gym-scoped activity');
+do $$ begin perform pg_temp.platform_session(1); end $$;
 select ok(not studio_private.has_active_gym_access((select gym from platform_fixture),'gym_admin'),'platform permission gives no customer portal access');
 select is(public.platform_gym_status((select gym from platform_fixture),(select revision - interval '1 day' from platform_fixture),'suspended','policy_review'),
   'conflict','old gym revision cannot suspend');

@@ -8,8 +8,9 @@ import { OperationReveal } from "@/components/operations/reveal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { platformFieldClass, type PlatformDashboard, type PlatformGym, type PlatformPermission } from "@/lib/platform/model";
+import { platformFieldClass, type PlatformDashboard, type PlatformDirectory, type PlatformGym, type PlatformPermission } from "@/lib/platform/model";
 import { CancelInvitationForm, InvitationForm, ProvisionForm, StatusForm } from "./forms";
+import { PlatformPeriod } from "./period";
 
 const formatCount = new Intl.NumberFormat("en");
 const formatTime = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
@@ -31,12 +32,15 @@ function GymRow({ gym, permissions }: { gym: PlatformGym; permissions: PlatformP
   return <li className="grid min-w-0 gap-3.5 rounded-xl border border-border bg-surface-raised p-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
     <div className="min-w-0 self-start">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="text-base font-extrabold tracking-tight [overflow-wrap:anywhere]">{gym.name}</h3>
+        <h3 className="text-base font-extrabold tracking-tight [overflow-wrap:anywhere]">
+          <Link href={`/platform/gyms/${gym.id}`} prefetch={false} className={summaryClass}>{gym.name}</Link>
+        </h3>
         <Badge className="rounded-full" variant={onboarding || gym.status === "suspended" ? "gold" : "sage"}>
           {onboarding ? "Awaiting first Admin" : titleCase(gym.status)}
         </Badge>
       </div>
       <p className="mt-1 text-xs font-semibold text-muted-foreground [overflow-wrap:anywhere]">{gym.slug}</p>
+      {gym.created_at?<p className="mt-1 text-xs text-muted-foreground">Registered {time(gym.created_at)}</p>:null}
       <p className="mt-3 flex items-center gap-2 text-sm font-semibold"><UsersRound aria-hidden="true" className="size-4 text-sage-deep" />
         {formatCount.format(gym.memberships)} active membership {gym.memberships === 1 ? "record" : "records"}
       </p>
@@ -69,15 +73,19 @@ function GymRow({ gym, permissions }: { gym: PlatformGym; permissions: PlatformP
   </li>;
 }
 
-function href(search: string, page: number) {
+function href(search: string, page: number,filters:PlatformDirectory) {
   const params = new URLSearchParams();
   if (search) params.set("q", search);
   if (page > 1) params.set("page", String(page));
+  if (filters.status!=="all") params.set("status",filters.status);
+  if (filters.sort!=="name") params.set("sort",filters.sort);
+  if (filters.from) params.set("from",filters.from);
+  if (filters.to) params.set("to",filters.to);
   return "/platform" + (params.size ? "?" + params.toString() : "");
 }
 
-export function PlatformWorkspace({ data, permissions, search, page }: {
-  data: PlatformDashboard; permissions: PlatformPermission[]; search: string; page: number;
+export function PlatformWorkspace({ data, permissions, search, page,filters }: {
+  data: PlatformDashboard; permissions: PlatformPermission[]; search: string; page: number; filters:PlatformDirectory;
 }) {
   const { stats } = data;
   const indicators = [
@@ -92,7 +100,12 @@ export function PlatformWorkspace({ data, permissions, search, page }: {
     {/* // MOTION: The shared header reveals the protected workspace without hiding server-rendered content. */}
     <OperationHeader gym="Platform administration" title="Platform workspace" emblem={<ShieldCheck />}
       detail="Oversee gyms, guide their first administrators through onboarding, and review platform activity."
-      actions={permissions.includes("provision") ? <Button asChild variant="secondary"><a href="#provision"><CirclePlus aria-hidden="true" />Prepare a gym</a></Button> : undefined} />
+      actions={<>
+        {permissions.includes("identity_directory") && <Button asChild variant="secondary">
+          <Link href="/platform/users" prefetch={false}><UsersRound aria-hidden="true" />User directory</Link>
+        </Button>}
+        {permissions.includes("provision") && <Button asChild variant="secondary"><a href="#provision"><CirclePlus aria-hidden="true" />Prepare a gym</a></Button>}
+      </>} />
     {/* // MOTION: The summary cards use the shared enter-view reveal and honor reduced motion. */}
     <OperationReveal className="mt-5">
       <dl className="grid min-w-0 grid-cols-2 gap-2.5 md:grid-cols-3 lg:grid-cols-6">
@@ -103,21 +116,42 @@ export function PlatformWorkspace({ data, permissions, search, page }: {
         </Card>)}
       </dl>
     </OperationReveal>
+    {data.period?<PlatformPeriod period={data.period} />:null}
     <div className="mt-5 grid min-w-0 content-start gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
       <Card aria-labelledby="platform-directory" className="min-w-0 space-y-4 rounded-2xl p-4 sm:p-5">
-        <PanelHeading id="platform-directory" title="Gym directory" icon={<Building2 aria-hidden="true" />} detail="Review onboarding and access for each gym." />
+        <PanelHeading id="platform-directory" title="Gym directory" icon={<Building2 aria-hidden="true" />}
+          detail="Creation dates filter the directory and set the overview period in UTC." />
         <form action="/platform" method="get" className="flex flex-wrap items-end gap-2">
           <label className="grid min-w-0 flex-1 basis-44 gap-1.5 text-sm font-bold">Find a gym
             <input type="search" name="q" className={platformFieldClass} defaultValue={search} maxLength={80} placeholder="Name or identifier" />
           </label>
-          <Button type="submit" variant="secondary"><Search aria-hidden="true" />Search</Button>
+          <label className="grid min-w-0 gap-1.5 text-sm font-bold">Gym status
+            <select name="status" className={platformFieldClass} defaultValue={filters.status}>
+              <option value="all">All statuses</option><option value="active">Active</option>
+              <option value="suspended">Suspended</option><option value="onboarding">Onboarding</option>
+            </select>
+          </label>
+          <label className="grid min-w-0 gap-1.5 text-sm font-bold">Created from
+            <input name="from" type="date" className={platformFieldClass} defaultValue={filters.from} max={data.period?.today} />
+          </label>
+          <label className="grid min-w-0 gap-1.5 text-sm font-bold">Created through
+            <input name="to" type="date" className={platformFieldClass} defaultValue={filters.to} max={data.period?.today} />
+          </label>
+          <label className="grid min-w-0 gap-1.5 text-sm font-bold">Sort by
+            <select name="sort" className={platformFieldClass} defaultValue={filters.sort}>
+              <option value="name">Gym name</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option>
+            </select>
+          </label>
+          <Button type="submit" variant="secondary"><Search aria-hidden="true" />Apply filters</Button>
+          {search||filters.from||filters.to||filters.status!=="all"||filters.sort!=="name"?
+            <Button asChild variant="ghost"><Link href="/platform" prefetch={false}>Clear</Link></Button>:null}
         </form>
         {data.gyms.length ? <ul className="grid min-w-0 gap-2.5">{data.gyms.slice(0,12).map(gym => <GymRow key={gym.id} gym={gym} permissions={permissions} />)}</ul>
-          : <p role="status" className="rounded-lg bg-background/75 p-4 text-sm text-muted-foreground">{search ? "No gyms match this search." : "No gyms are available on this page."}</p>}
+          : <p role="status" className="rounded-lg bg-background/75 p-4 text-sm text-muted-foreground">No gyms match these filters on this page.</p>}
         {page > 1 || data.gyms.length > 12 ? <nav className="flex flex-wrap items-center gap-2" aria-label="Gym directory pages">
-          {page > 1 ? <Button asChild variant="secondary"><Link prefetch={false} href={href(search, page - 1)}>Previous</Link></Button> : null}
+          {page > 1 ? <Button asChild variant="secondary"><Link prefetch={false} href={href(search, page - 1,filters)}>Previous</Link></Button> : null}
           <span className="text-sm font-bold">Page {page}</span>
-          {page < 101 && data.gyms.length > 12 ? <Button asChild variant="secondary"><Link prefetch={false} href={href(search, page + 1)}>Next</Link></Button> : null}
+          {page < 101 && data.gyms.length > 12 ? <Button asChild variant="secondary"><Link prefetch={false} href={href(search, page + 1,filters)}>Next</Link></Button> : null}
         </nav> : null}
       </Card>
       <div className="grid min-w-0 content-start gap-5">

@@ -7,7 +7,7 @@ import { requireGymRole } from "@/lib/auth/gym-access";
 import { membershipPlansHref, parsePlanPrice, planCurrencyForeignKey, type PlanStatus } from "@/lib/membership-plans/catalogue";
 import { readPlanCurrency } from "@/lib/membership-plans/read";
 
-const creationFields = ["name", "description", "duration", "customMonths", "price", "reviewedCurrency", "status"] as const;
+const creationFields = ["name", "description", "benefits", "duration", "customMonths", "price", "reviewedCurrency", "status"] as const;
 const createFields = new Set<string>(creationFields);
 const statusSchema = z.enum(["active", "inactive"]);
 const creationSchema = z.object({
@@ -15,6 +15,9 @@ const creationSchema = z.object({
     .refine((name) => Array.from(name).length <= 100, "Use 100 characters or fewer.")
     .refine((name) => !/\p{Cc}/u.test(name), "Remove control characters from the plan name."),
   description: z.string().trim().refine((description) => Array.from(description).length <= 1000, "Use 1,000 characters or fewer."),
+  benefits: z.string().transform((value) => value.split(/\r?\n/).map((line)=>line.trim()).filter(Boolean))
+    .refine((items) => items.length<=8 && items.every((item) => Array.from(item).length<=160 && !/\p{Cc}/u.test(item)),
+      "Enter up to eight benefits, with no more than 160 characters per line."),
   duration: z.enum(["1", "3", "12", "custom"], { error: "Choose a duration." }),
   customMonths: z.string(),
   status: z.enum(["active", "inactive"], { error: "Choose a status." }),
@@ -52,6 +55,7 @@ export async function createMembershipPlan(gymId: string, _previous: CreatePlanS
   const values: CreatePlanValues = {
     name: entries.get("name") ?? "",
     description: entries.get("description") ?? "",
+    benefits: entries.get("benefits") ?? "",
     duration: entries.get("duration") ?? "",
     customMonths: entries.get("customMonths") ?? "",
     price: entries.get("price") ?? "",
@@ -90,6 +94,7 @@ export async function createMembershipPlan(gymId: string, _previous: CreatePlanS
       gym_id: membership.gymId,
       name: input.name,
       description: input.description || null,
+      ...(input.benefits.length ? { benefits: input.benefits } : {}),
       duration_months: Number(input.duration === "custom" ? custom : input.duration),
       price_minor: price,
       currency: currency.code,
@@ -102,6 +107,9 @@ export async function createMembershipPlan(gymId: string, _previous: CreatePlanS
     });
     if (error?.code === "23503" && error.message.includes(planCurrencyForeignKey)) {
       return fail("The gym’s currency changed. Review the price in the current currency and submit again.");
+    }
+    if (error?.code === "PGRST204" && input.benefits.length) {
+      return fail("Saving plan benefits is awaiting database activation.", { values });
     }
     if (error?.code === "42501") {
       return fail("Plan creation is unavailable. Your gym access, currency, or database permissions may have changed.", { values });

@@ -4,11 +4,14 @@ import type { ReactNode } from "react";
 import { PanelHeading } from "@/components/operations/page-header";
 import { OperationReveal } from "@/components/operations/reveal";
 import { Card } from "@/components/ui/card";
+import { paymentMethodName } from "@/lib/billing/model";
 import { formatMembershipDate } from "@/lib/memberships/dates";
 import { formatReportMoney,type GymReport } from "@/lib/reports/model";
 
 const whole = new Intl.NumberFormat("en");
 const number = (value: number) => whole.format(value);
+const zeroAmount = BigInt(0);
+const barPrecision = BigInt(1000);
 
 function Metric({label,value,note}:{label:string;value:string;note?:string}) {
   return <div className="min-w-0 rounded-xl border border-border bg-surface-raised p-3.5 sm:p-4">
@@ -25,15 +28,15 @@ function Panel({id,title,detail,icon,children}:{id?:string;title:string;detail?:
   </Card>;
 }
 
-function Trend({report,title,field}:{report:GymReport;title:string;field:"attendance"|"completions"}) {
-  const total = report.trend.reduce((sum,row) => sum + row[field],0);
-  const max = Math.max(1,...report.trend.map(row => row[field]));
+function Trend({report,title,field}:{report:GymReport;title:string;field:"attendance"|"completions"|"registrations"}) {
+  const total = report.trend.reduce((sum,row) => sum + (row[field]??0),0);
+  const max = Math.max(1,...report.trend.map(row => row[field]??0));
   return <Panel title={title} detail={report.grain===1?"Daily totals":"Totals by reporting week"} icon={<Activity aria-hidden="true" />}>
     <p className="text-2xl font-extrabold tabular-nums">{number(total)}</p>
     {total>0?<figure>
       <div aria-hidden="true" className="flex h-24 items-end gap-[2px] border-b border-border px-0.5 sm:h-28 sm:gap-1">
         {report.trend.map(row => <span key={row.day} className={field==="attendance"?"min-w-0 flex-1 rounded-t-sm bg-sage-deep":"min-w-0 flex-1 rounded-t-sm bg-gold-deep"}
-          title={formatMembershipDate(row.day)+": "+number(row[field])} style={{height:`${Math.max(row[field] ? 5 : 0,100*row[field]/max)}%`}} />)}
+          title={formatMembershipDate(row.day)+": "+number(row[field]??0)} style={{height:`${Math.max(row[field] ? 5 : 0,100*(row[field]??0)/max)}%`}} />)}
       </div>
       <figcaption className="mt-2 flex flex-wrap justify-between gap-1 text-xs font-semibold text-muted-foreground">
         <time dateTime={report.from}>{formatMembershipDate(report.from)}</time>
@@ -46,10 +49,66 @@ function Trend({report,title,field}:{report:GymReport;title:string;field:"attend
         <thead><tr className="border-b border-border"><th scope="col" className="py-2">Period</th><th scope="col" className="py-2 text-right">Total</th></tr></thead>
         <tbody>{report.trend.map(row => <tr className="border-b border-border/70" key={row.day}>
           <th scope="row" className="py-1.5 font-medium">{formatMembershipDate(row.day)}{row.through!==row.day?" – "+formatMembershipDate(row.through):""}</th>
-          <td className="text-right font-semibold">{number(row[field])}</td></tr>)}</tbody>
+          <td className="text-right font-semibold">{number(row[field]??0)}</td></tr>)}</tbody>
       </table>
     </details>
   </Panel>;
+}
+
+function MonthlyCollections({rows}:{rows:NonNullable<GymReport["monthly"]>}) {
+  if (!rows.length) return null;
+  const monthlyDate=new Intl.DateTimeFormat("en",{month:"long",year:"numeric",timeZone:"UTC"});
+  const maxByCurrency=new Map<string,bigint>();
+  for (const row of rows) {
+    const key=row.currency+":"+row.digits;
+    const magnitude=BigInt(row.net.replace(/^-/,""));
+    if(magnitude>(maxByCurrency.get(key)??zeroAmount)) maxByCurrency.set(key,magnitude);
+  }
+  return <Panel title="Monthly collections" detail="Net payments after reversals. Bar lengths are scaled separately for each currency."
+    icon={<CalendarDays aria-hidden="true" />}>
+    <ul className="divide-y divide-border">
+      {rows.map(row=>{
+        const key=row.currency+":"+row.digits;
+        const magnitude=BigInt(row.net.replace(/^-/,""));
+        const max = maxByCurrency.get(key);
+        const ratio = max ? Number(magnitude * barPrecision / max) / 10 : 0;
+        return <li key={row.month+":"+key} className="space-y-1.5 py-2 text-sm">
+          <div className="flex flex-wrap justify-between gap-1">
+            <time dateTime={row.month}>{monthlyDate.format(new Date(row.month))}</time>
+            <span className="font-bold tabular-nums">{formatReportMoney(row.net,row.currency,row.digits)}</span>
+          </div>
+          <div className="h-2 rounded-full bg-surface-muted" aria-hidden="true">
+            <div className={row.net.startsWith("-")?"h-2 rounded-full bg-gold-deep":"h-2 rounded-full bg-sage-deep"} style={{width:ratio+"%"}} />
+          </div>
+        </li>;
+      })}
+    </ul>
+  </Panel>;
+}
+
+export function PeriodHighlights({report}:{report:GymReport}) {
+  return <div className="min-w-0 space-y-4">
+    <Panel title="Collections and membership activity" detail="Collections use the selected dates. Billed and outstanding totals are snapshots at period close."
+      icon={<CircleDollarSign aria-hidden="true" />}>
+      <dl className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+        {report.registrations!=null?<Metric label="New registrations" value={number(report.registrations)} />:null}
+        {report.sold!==undefined?<Metric label="Membership sales" value={number(report.sold)} note="Obligations recognized in the period" />:null}
+        <Metric label="Renewal terms started" value={number(report.membership.renewals)} />
+      </dl>
+      {report.money.length ? report.money.map(entry=>{
+        const amount=(value:string)=>formatReportMoney(value,entry.currency,entry.digits);
+        return <dl key={entry.currency+":"+entry.digits} className="grid grid-cols-2 gap-2.5 lg:grid-cols-3">
+          <Metric label="Net collections" value={amount(entry.net)} /><Metric label="Billed through period close" value={amount(entry.billed)} />
+          <Metric label="Outstanding through period close" value={amount(entry.outstanding)} />
+        </dl>;
+      }) : <p className="text-sm text-muted-foreground">No collections or recognized obligations in this scope.</p>}
+    </Panel>
+    <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+      <Trend report={report} title="Attendance trend" field="attendance" />
+      {report.registrations!=null?<Trend report={report} title="Member growth" field="registrations" />:null}
+    </div>
+    <MonthlyCollections rows={report.monthly??[]} />
+  </div>;
 }
 
 export function ReportOverview({report}:{report:GymReport}) {
@@ -62,6 +121,8 @@ export function ReportOverview({report}:{report:GymReport}) {
         <dl className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           <Metric label="Active" value={number(membership.active)} /><Metric label="Expired" value={number(membership.expired)} />
           <Metric label="Upcoming" value={number(membership.upcoming)} /><Metric label="Renewals started in period" value={number(membership.renewals)} />
+          {report.sold!==undefined?<Metric label="Membership sales" value={number(report.sold)} note="Obligations recognized in the period" />:null}
+          {report.registrations!=null?<Metric label="New registrations" value={number(report.registrations)} />:null}
         </dl>
         {report.plans.length?<table className="w-full table-fixed text-left text-sm">
           <caption className="border-b border-border py-2 text-left font-extrabold">Active members by plan</caption>
@@ -76,10 +137,11 @@ export function ReportOverview({report}:{report:GymReport}) {
 
     <div className="grid min-w-0 gap-4 lg:grid-cols-2">
       <Trend report={report} title="Attendance trend" field="attendance" />
-      <Trend report={report} title="Workout completions" field="completions" />
+      {report.registrations!=null?<Trend report={report} title="Member growth" field="registrations" />:null}
+      {!report.plan?<Trend report={report} title="Workout completions" field="completions" />:null}
     </div>
 
-    <div className="grid min-w-0 gap-4 xl:grid-cols-2">
+    {!report.plan?<div className="grid min-w-0 gap-4 xl:grid-cols-2">
       <Panel title="Training activity" detail="Assignments in effect at period close and workouts scheduled or completed during the period." icon={<Dumbbell aria-hidden="true" />}>
         <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
           <Metric label="Primary assignments" value={number(trainers.active)} /><Metric label="Assigned Trainers" value={number(trainers.coaches)} />
@@ -95,7 +157,7 @@ export function ReportOverview({report}:{report:GymReport}) {
           <Metric label="Capacity utilization" value={utilization} note={`${number(classes.occupied)} held seats of ${number(classes.capacity)}`} />
         </dl>
       </Panel>
-    </div>
+    </div>:null}
 
     <OperationReveal delay={0.04}>
       <Panel id="finance-report" title="Collections and obligations" detail="Collections are ledger entries recorded during the period. Balances include terms begun by period close." icon={<CircleDollarSign aria-hidden="true" />}>
@@ -118,5 +180,14 @@ export function ReportOverview({report}:{report:GymReport}) {
         {!report.money.length?<p className="text-sm text-muted-foreground">No payment entries or membership obligations to report.</p>:null}
       </Panel>
     </OperationReveal>
+    {!!report.methods?.length&&<Panel title="Collections by payment method" detail="Net reflects the original payments and linked reversals recorded in the selected period."
+      icon={<CircleDollarSign aria-hidden="true" />}>
+      <ul className="divide-y divide-border">{report.methods.map(row=><li key={row.currency+row.digits+row.method}
+        className="flex flex-wrap items-center justify-between gap-1 py-2 text-sm">
+        <span>{paymentMethodName(row.method)}</span>
+        <span className="font-bold tabular-nums">{formatReportMoney(row.net,row.currency,row.digits)}</span>
+      </li>)}</ul>
+    </Panel>}
+    <MonthlyCollections rows={report.monthly??[]} />
   </div>;
 }

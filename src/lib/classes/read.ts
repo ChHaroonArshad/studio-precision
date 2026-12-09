@@ -4,7 +4,7 @@ import type { z } from "zod";
 
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
 
-import { classBoard,classRoster,classPageSize,waitlistBoard,type ClassView } from "./model";
+import { classBoard,classCalendar,classRoster,classPageSize,waitlistBoard,type calendarView,type ClassView } from "./model";
 
 type Supabase = AuthenticatedUser["supabase"];
 type Result<T> = { kind:"ready"; data:T } | { kind:"pending"|"unavailable"|"denied" };
@@ -27,6 +27,12 @@ export function readClassBoard(client:Supabase,gymId:string,view:ClassView,page:
 
 export function readClassRoster(client:Supabase,gymId:string,sessionId:string) {
   return read(client,"class_roster",{p_gym:gymId,p_session:sessionId},classRoster);
+}
+
+export function readStaffClassCalendar(
+  client:Supabase,gymId:string,view:z.infer<typeof calendarView>,anchor:string|null,trainer:string|null,
+) {
+  return read(client,"staff_class_calendar",{p_gym:gymId,p_view:view,p_anchor:anchor,p_trainer:trainer},classCalendar,false);
 }
 
 export function readWaitlist(client:Supabase,gymId:string,sessionIds:string[], roster=false) {

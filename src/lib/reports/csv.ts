@@ -21,14 +21,28 @@ export function buildReportCsv(report: GymReport) {
     for (const [key,value] of Object.entries(values)) rows.push([section,key,report.from,report.to,"","",value]);
   }
   counts("Membership",report.membership);
+  if(report.sold!==undefined) counts("Membership",{recognized_sales:report.sold});
+  if(report.registrations!=null) counts("Member registrations",{registered:report.registrations});
+  if(report.plan) rows.push(["Scope","Plan",report.from,report.to,"","",report.plan_options?.find(plan=>plan.id===report.plan)?.name??report.plan]);
   counts("Attendance",{visits:report.attendance});
-  counts("Workout",report.workouts);
-  counts("Trainer assignments",report.trainers);
-  counts("Classes",report.classes);
+  if(!report.plan) {
+    counts("Workout",report.workouts);
+    counts("Trainer assignments",report.trainers);
+    counts("Classes",report.classes);
+  }
   for (const plan of report.plans) rows.push(["Active plan",plan.plan_name,report.from,report.to,"","",plan.members]);
   for (const day of report.trend) {
-    rows.push(["Attendance trend","visits",day.day,day.through,"","",day.attendance],
-      ["Workout trend","completed",day.day,day.through,"","",day.completions]);
+    rows.push(["Attendance trend","visits",day.day,day.through,"","",day.attendance]);
+    if(!report.plan) rows.push(["Workout trend","completed",day.day,day.through,"","",day.completions]);
+    if(report.registrations!=null&&day.registrations!==undefined) rows.push(["Registration trend","registered",day.day,day.through,"","",day.registrations]);
+  }
+  for (const method of report.methods??[]) {
+    for(const key of ["gross","reversed","net"] as const) {
+      rows.push(["Collections by method (minor units)",method.method+"_"+key,report.from,report.to,method.currency,method.digits,BigInt(method[key])]);
+    }
+  }
+  for (const month of report.monthly??[]) {
+    rows.push(["Monthly collections (minor units)","net",month.month,"",month.currency,month.digits,BigInt(month.net)]);
   }
   for (const entry of report.money) {
     const amounts = {gross:entry.gross,reversed:entry.reversed,net:entry.net,cash:entry.cash,bank_transfer:entry.bank,
@@ -41,5 +55,13 @@ export function buildReportCsv(report: GymReport) {
       rows.push(["Finance counts",key,report.from,report.to,entry.currency,"",value]);
     }
   }
-  return "\ufeff" + rows.map(row => row.map(encodeCsvCell).join(",")).join("\r\n") + "\r\n";
+  return csv(rows);
+}
+
+export function buildFrequencyCsv(rows:readonly {full_name:string;member_number:string;visits:number}[]) {
+  return csv([["Member","Member number","Visits"],...rows.map(row=>[row.full_name,row.member_number,row.visits])]);
+}
+
+function csv(rows:Cell[][]) {
+  return "\ufeff"+rows.map(row=>row.map(encodeCsvCell).join(",")).join("\r\n")+"\r\n";
 }

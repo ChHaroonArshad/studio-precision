@@ -83,9 +83,20 @@ export async function WorkoutDetail({ membership,supabase,workoutId }: { members
   const logs = workout ? await readWorkoutSets(supabase,gymId,workout.id) : null;
   return <PortalShell gymId={gymId} backHref={workoutsHref(gymId,role,{view:"assignments",member:role === "trainer" ? workout?.member_id : undefined})} backLabel="Back to workouts" operational>
     <OperationHeader gym={gymName} title={workout?.title ?? "Workout details"} emblem={<Dumbbell />}
-      detail={workout ? <span className="flex flex-wrap items-center gap-2"><WorkoutStatus workout={workout} /><time dateTime={workout.scheduled_on}>Scheduled {formatMembershipDate(workout.scheduled_on)}</time></span> : undefined} />
+      detail={workout ? <span className="flex flex-wrap items-center gap-2"><WorkoutStatus workout={workout} />
+        <time dateTime={workout.scheduled_on}>Starts {formatMembershipDate(workout.scheduled_on)}</time>
+        {workout.ends_on?<time dateTime={workout.ends_on}>Target end {formatMembershipDate(workout.ends_on)}</time>:null}
+      </span> : undefined} />
     <div className="mt-5 space-y-4">
       {result.kind !== "ready" ? <WorkoutReadFailure kind={result.kind} /> : !workout ? <WorkoutNotice title="Workout not available" description="Open a workout from your authorized workout list." /> : <>
+        {workout.training_goal||workout.plan_weeks||workout.schedule_notes?<Card className="space-y-2 rounded-2xl p-4 sm:p-5">
+          <PanelHeading title="Training plan" icon={<Dumbbell aria-hidden="true" />} />
+          <dl className="grid gap-3 text-sm sm:grid-cols-3">
+            {workout.training_goal?<div><dt className="font-bold">Goal</dt><dd className="[overflow-wrap:anywhere]">{workout.training_goal}</dd></div>:null}
+            {workout.plan_weeks?<div><dt className="font-bold">Planned duration</dt><dd>{workout.plan_weeks} {workout.plan_weeks===1?"week":"weeks"}</dd></div>:null}
+            {workout.schedule_notes?<div><dt className="font-bold">Schedule</dt><dd className="[overflow-wrap:anywhere]">{workout.schedule_notes}</dd></div>:null}
+          </dl>
+        </Card>:null}
         {workout.notes ? <Card className="space-y-2 rounded-2xl p-4 sm:p-5"><PanelHeading title="Trainer notes" icon={<Dumbbell aria-hidden="true" />} /><p className="text-sm whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{workout.notes}</p></Card> : null}
         {logs?.kind === "ready" ? <WorkoutProgress workout={workout} logs={logs.rows} gymId={gymId} role={role} /> : logs ? <WorkoutReadFailure kind={logs.kind} /> : null}
         <section aria-labelledby="workout-prescription">

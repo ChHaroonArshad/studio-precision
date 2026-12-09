@@ -70,7 +70,7 @@ export default function LandingPage() {
 
           <div className="relative min-w-0 rounded-[1.3rem] border border-[#cdbc9e] bg-[#eee6d9] p-2.5 shadow-[0_20px_55px_#33291817] sm:p-3.5">
             <div className="relative aspect-[1.20] overflow-hidden rounded-[0.8rem] bg-[#e4d7c6] sm:aspect-[1.48] lg:aspect-[1.16]">
-              <Image src="/images/studio-floor.webp" alt="Sunlit studio with a training bench, free weights, and a cable station" fill preload unoptimized
+              <Image src="/images/studio-floor.webp" alt="Illustration of a sunlit strength studio with a training bench, free weights, and a cable station" fill preload unoptimized
                 className="object-cover object-[76%_center] sm:object-[74%_center]" />
             </div>
           </div>

@@ -232,3 +232,18 @@ a {
     transition-duration: 0.01ms !important;
   }
 }
+@media print {
+  body:has([data-print-document]) {
+    background: white;
+  }
+
+  body:has([data-print-document]) :not([data-print-document], [data-print-document] *, :has([data-print-document])) {
+    display: none !important;
+  }
+
+  [data-print-document] {
+    color: black;
+    background: white;
+    box-shadow: none;
+  }
+}

@@ -1,8 +1,9 @@
 import { z } from "zod";
 
 import { gymSettingsSchema } from "@/lib/gyms/settings";
+import { parseReportRange } from "@/lib/reports/model";
 
-export const platformPermission = z.enum(["overview", "provision", "gym_status", "audit"]);
+export const platformPermission = z.enum(["overview", "provision", "gym_status", "audit", "identity_directory"]);
 export const platformAccessSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("ready"), permissions: z.array(platformPermission) }),
   z.object({ kind: z.literal("step_up") }),
@@ -19,6 +20,7 @@ const invitation = z.object({ id, email: staffEmail, expires_at: instant, state:
 export const dashboardSchema = z.object({
   gyms: z.array(z.object({
     id, name: z.string(), slug: z.string(), status: gymState, updated_at: instant,
+    created_at:instant.optional(),
     onboarding: z.enum(["established", "awaiting_admin", "complete"]), memberships: count, invitation: invitation.nullable(),
   })).max(13),
   stats: z.object({ total: count, active: count, suspended: count, onboarding: count, memberships: count, pending: count }),
@@ -26,12 +28,44 @@ export const dashboardSchema = z.object({
     id, actor_id: id.nullable(), gym_id: id.nullable(), target_id: id.nullable(), action: z.string(),
     reason_code: z.string().nullable(), occurred_at: instant,
   })).max(20),
+  period:z.object({
+    from:z.iso.date(),to:z.iso.date(),today:z.iso.date(),registrations:count,active_at_close:count.nullable(),alerts:count.nullable(),
+    trend:z.array(z.object({day:z.iso.date(),registrations:count,active:count.nullable()})).min(1).max(366),
+    recent:z.array(z.object({id,name:z.string(),created_at:instant})).max(5),
+  }).optional(),
 });
 
 export type PlatformDashboard = z.infer<typeof dashboardSchema>;
 export type PlatformPermission = z.infer<typeof platformPermission>;
 export type PlatformGym = PlatformDashboard["gyms"][number];
+const platformDirectory=z.object({
+  status:z.enum(["all","active","suspended","onboarding"]),
+  sort:z.enum(["name","newest","oldest"]),
+});
+export type PlatformDirectory=z.infer<typeof platformDirectory>&{from?:string;to?:string};
+export function parsePlatformDirectory(query:Record<string,unknown>):PlatformDirectory|null {
+  const dates=parseReportRange(query.from,query.to);
+  const filters=platformDirectory.safeParse({status:query.status??"all",sort:query.sort??"name"});
+  return dates&&filters.success?{...dates,...filters.data}:null;
+}
+export const platformGymDetailSchema = dashboardSchema.shape.gyms.element
+  .omit({ invitation: true })
+  .extend({
+    created_at: instant,
+    initial_admin_email: staffEmail.nullable(),
+    activity: dashboardSchema.shape.activity.element.omit({ actor_id: true, gym_id: true, target_id: true }).array().max(20).nullable(),
+  });
 export const platformFieldClass = "min-h-11 w-full min-w-0 rounded-lg border border-border-strong bg-surface-raised px-3 py-2 text-base text-foreground transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage-deep aria-invalid:border-danger sm:text-sm motion-reduce:transition-none";
+export const platformAccountStatus = z.enum(["active", "unverified", "suspended"]);
+export const platformTenantRole = z.enum(["gym_admin", "trainer", "member"]);
+export const platformUsersSchema = z.array(z.object({
+  id, full_name: z.string().nullable(), email: z.string().nullable(), email_verified: z.boolean(),
+  status: platformAccountStatus, membership_count: count,
+  memberships: z.array(z.object({
+    gym_id: id, gym_name: z.string(), role: platformTenantRole,
+    status: z.enum(["active", "revoked"]), gym_status: gymState,
+  })).max(12),
+})).max(21);
 
 export const provisionFields = gymSettingsSchema.pick({ displayName: true, timezone: true, currency: true }).extend({
   request: id, slug: z.string().trim().max(80).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "Use lowercase letters, numbers and single hyphens."),

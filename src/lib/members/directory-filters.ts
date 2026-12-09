@@ -1,3 +1,5 @@
+import { isCalendarDate } from "@/lib/memberships/dates";
+
 export const membersPageSize = 20;
 export const memberSearchLimit = 200;
 
@@ -5,18 +7,42 @@ export type MemberStatus = "active" | "archived";
 export type DirectoryFilters = {
   search: string;
   status: MemberStatus | "all";
+  sort?: "name-desc" | "number";
+  plan?: string;
+  trainer?: string;
+  membership?: "current" | "upcoming" | "expired" | "none";
+  joinedFrom?: string;
+  joinedTo?: string;
+  invalid?: boolean;
   page: number;
 };
 
 export type DirectorySearchParams = Record<string, string | string[] | undefined>;
 
-export function parseDirectoryFilters({ q, status, page }: DirectorySearchParams): DirectoryFilters {
+const identifier = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+export function parseDirectoryFilters({ q, status, sort, page, plan, trainer, membership, joinedFrom, joinedTo }: DirectorySearchParams): DirectoryFilters {
   const parsedPage = typeof page === "string" && /^[1-9]\d*$/.test(page) ? Number(page) : 1;
+  const checked = (value: string | string[] | undefined, test: (value: string) => boolean) =>
+    typeof value === "string" && test(value) ? value : undefined;
+  const from = checked(joinedFrom, isCalendarDate);
+  const to = checked(joinedTo, isCalendarDate);
+  const planID = checked(plan, value => identifier.test(value))?.toLowerCase();
+  const trainerID = checked(trainer, value => identifier.test(value))?.toLowerCase();
+  const term = membership === "current" || membership === "upcoming" || membership === "expired" || membership === "none" ? membership : undefined;
+  const invalid = Boolean((joinedFrom && !from) || (joinedTo && !to) || (from && to && from > to)
+    || (plan && !planID) || (trainer && !trainerID) || (membership && !term && membership !== "all"));
   return {
     search: typeof q === "string" ? Array.from(q.replaceAll("\0", "").trim()).slice(0, memberSearchLimit).join("") : "",
     status: status === "active" || status === "archived" ? status : "all",
-    page: Number.isSafeInteger(parsedPage * membersPageSize) ? parsedPage : 1,
+    sort: sort === "name-desc" || sort === "number" ? sort : undefined,
+    plan: planID, trainer: trainerID, membership: term, joinedFrom: from, joinedTo: to, invalid,
+    page: parsedPage <= 10000 ? parsedPage : 1,
   };
+}
+
+export function hasAdvancedDirectoryFilters(filters: DirectoryFilters) {
+  return Boolean(filters.plan || filters.trainer || filters.membership || filters.joinedFrom || filters.joinedTo);
 }
 
 function withDirectoryFilters(path: string, filters?: DirectoryFilters) {
@@ -25,6 +51,10 @@ function withDirectoryFilters(path: string, filters?: DirectoryFilters) {
   const params = new URLSearchParams();
   if (filters.search) params.set("q", filters.search);
   if (filters.status !== "all") params.set("status", filters.status);
+  if (filters.sort) params.set("sort", filters.sort);
+  for (const key of ["plan", "trainer", "membership", "joinedFrom", "joinedTo"] as const) {
+    if (filters[key]) params.set(key, filters[key]);
+  }
   if (filters.page > 1) params.set("page", String(filters.page));
   return params.size ? path + "?" + params.toString() : path;
 }

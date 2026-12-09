@@ -12,6 +12,7 @@ import { TrainerWorkspace } from "@/components/trainers/trainer-pages";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MemberWorkoutOverview } from "@/components/workouts/member-overview";
 import { MemberNotificationPreview } from "@/components/communications/member-notification-preview";
+import { MemberBalanceSummary, MemberScheduleSummary, MemberSummaryLoading } from "@/components/role-dashboard/member-summary";
 import { gymPortalHref, roleForPortal } from "@/config/portals";
 import { attendancePage } from "@/lib/attendance/filters";
 import { requireGymRole } from "@/lib/auth/gym-access";
@@ -24,7 +25,8 @@ export const metadata: Metadata = { title: "Studio workspace", robots: { index: 
 
 type PortalProps = {
   params: Promise<{ gymId: string; portal: string }>;
-  searchParams: Promise<{ membershipPage?: string | string[]; attendancePage?: string | string[]; q?: string | string[]; page?: string | string[] }>;
+  searchParams: Promise<{ membershipPage?: string | string[]; attendancePage?: string | string[]; q?: string | string[]; page?: string | string[];
+    from?:string|string[];to?:string|string[] }>;
 };
 
 async function PortalContent({ params, searchParams }: PortalProps) {
@@ -53,18 +55,22 @@ async function PortalContent({ params, searchParams }: PortalProps) {
         <MemberWorkoutOverview gymId={gymId} supabase={access.supabase} />
       </Suspense>}
       liveAttendance={<Suspense fallback={<MemberAttendanceLoading />}>
-        <MemberAttendance gymId={gymId} href={href} membershipPage={page} page={attendancePage(query.attendancePage)} supabase={access.supabase} />
+        <MemberAttendance gymId={gymId} href={href} membershipPage={page} page={attendancePage(query.attendancePage)}
+          month={data.kind==="ready"?data.today?.slice(0,7):undefined} supabase={access.supabase} />
       </Suspense>}
-      liveNotifications={<MemberNotificationPreview gymId={gymId} href={href} supabase={access.supabase} />} />;
+      liveSchedule={<Suspense fallback={<MemberSummaryLoading id="sessions" label="training and bookings" />}><MemberScheduleSummary gymId={gymId} href={href} supabase={access.supabase} /></Suspense>}
+      liveBalance={<Suspense fallback={<MemberSummaryLoading id="payments" label="billing" />}><MemberBalanceSummary gymId={gymId} href={href} supabase={access.supabase} /></Suspense>}
+      liveNotifications={<Suspense fallback={<MemberSummaryLoading id="notifications" label="notifications" />}><MemberNotificationPreview gymId={gymId} href={href} supabase={access.supabase} /></Suspense>} />;
   }
 
   if (role === "trainer") {
     const query = await searchParams;
-    return <TrainerWorkspace membership={access.membership} supabase={access.supabase} firstName={access.firstName}
+    return <TrainerWorkspace membership={access.membership} supabase={access.supabase} firstName={access.firstName} userId={access.userId}
       search={trainerSearch(query.q)} page={trainerPage(query.page)} />;
   }
 
-  return <GymAdminWorkspace membership={access.membership} supabase={access.supabase} />;
+  const period=await searchParams;
+  return <GymAdminWorkspace membership={access.membership} supabase={access.supabase} from={period.from} to={period.to} />;
 }
 
 export default function GymPortalPage(props: PortalProps) {

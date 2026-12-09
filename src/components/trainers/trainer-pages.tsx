@@ -20,6 +20,7 @@ import { studioMotion } from "@/lib/motion";
 import { readTrainerAssignments, readTrainerRoster, type TrainerAssignmentRow } from "@/lib/trainers/read";
 import { trainerDetailsHref, trainerLabel, trainerListingHref, trainerMemberHref, trainerPageSize, trainerRosterHref } from "@/lib/trainers/routes";
 import { workoutsHref } from "@/lib/workouts/model";
+import { TrainerBrief } from "./trainer-brief";
 
 type GymContext = { membership: GymMembership; supabase: AuthenticatedUser["supabase"] };
 const timestamp = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
@@ -158,7 +159,7 @@ export async function AdminTrainerDetails({ membership, supabase, trainerId, his
   </PortalShell>;
 }
 
-export async function TrainerWorkspace({ membership, supabase, firstName, search, page }: GymContext & { firstName?: string; search: string; page: number }) {
+export async function TrainerWorkspace({ membership, supabase, firstName, search, page, userId }: GymContext & { firstName?: string; search: string; page: number; userId: string }) {
   const { gymId, gymName } = membership;
   const base = gymPortalHref(gymId, "trainer");
   const [result, summary] = await Promise.all([
@@ -175,8 +176,9 @@ export async function TrainerWorkspace({ membership, supabase, firstName, search
         <Button variant="secondary" asChild><Link href={gymPortalHref(gymId, "trainer") + "/notifications"} prefetch={false}>Notifications</Link></Button>
         <Button variant="secondary" asChild><Link href={gymPortalHref(gymId, "trainer") + "/nutrition"} prefetch={false}>Nutrition</Link></Button>
         <Button variant="secondary" asChild><Link href={gymPortalHref(gymId, "trainer") + "/progress"} prefetch={false}>Progress review</Link></Button></>} />
+    <TrainerBrief supabase={supabase} gymId={gymId} userId={userId} />
     {result.kind !== "ready" ? <ReadFailure kind={result.kind} retry={trainerListingHref(base, { page, search })} /> : (
-      <section className="mt-5" aria-labelledby="assigned-members-heading">
+      <section className="mt-5" aria-labelledby="assigned-members-heading" id="assigned-members">
         <OperationReveal delay={0.05}>
           <Card className="mb-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl p-4 sm:p-6">
             <div className="flex min-w-0 items-center gap-3">

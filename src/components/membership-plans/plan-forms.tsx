@@ -43,7 +43,7 @@ function PlanCreationFields({ action, currency, digits, permalink, focusOnMount,
   const [enteredValues, setDraft] = useState<CreatePlanValues>(() => {
     const submitted = state.status === "error" ? state.values : undefined;
     return submitted?.reviewedCurrency === currency ? submitted : {
-      name: "", description: "", duration: "1", customMonths: "", price: "", reviewedCurrency: currency, status: "active",
+      name: "", description: "", benefits: "", duration: "1", customMonths: "", price: "", reviewedCurrency: currency, status: "active",
     };
   });
   // Retain the form and its feedback when the gym currency changes, but require a new price.
@@ -83,7 +83,7 @@ function PlanCreationFields({ action, currency, digits, permalink, focusOnMount,
 
   const error = state.status === "error" && !pending ? state : undefined;
   const priceHint = digits === 0 ? "Enter a positive whole amount." : `Enter a positive price with up to ${digits} decimal places.`;
-  function control(field: "duration" | "status" | "description") {
+  function control(field: "duration" | "status" | "description" | "benefits") {
     return {
       "aria-describedby": error?.errors?.[field] ? field + "-error" : undefined,
       "aria-invalid": Boolean(error?.errors?.[field]),
@@ -103,6 +103,12 @@ function PlanCreationFields({ action, currency, digits, permalink, focusOnMount,
         <PlanField error={error?.errors?.description} label="Description (optional)" name="description">
           <textarea {...control("description")} className={cn(control("description").className, "h-auto min-h-20 resize-y py-3")}
             onChange={(event) => setDraft({ ...draft, description: event.target.value })} rows={2} />
+        </PlanField>
+        <PlanField error={error?.errors?.benefits} label="Purchased benefits (optional)" name="benefits">
+          <textarea {...control("benefits")} className={cn(control("benefits").className, "h-auto min-h-20 resize-y py-3")}
+            onChange={(event) => setDraft({ ...draft, benefits: event.target.value })} rows={3}
+            aria-describedby={error?.errors?.benefits ? "benefits-error benefits-hint" : "benefits-hint"} />
+          <p id="benefits-hint" className="mt-1 text-xs text-muted-foreground">One benefit per line. Each new membership saves a copy.</p>
         </PlanField>
         <div className="space-y-4 rounded-xl border border-border bg-[#f8f6ef] p-3.5 sm:p-4">
         <PlanField error={error?.errors?.duration} label="Duration" name="duration">

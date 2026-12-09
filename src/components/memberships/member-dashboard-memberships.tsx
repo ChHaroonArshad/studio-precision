@@ -10,7 +10,7 @@ import { formatMembershipDate, membershipDaysRemaining, termStatus } from "@/lib
 import type { MemberDashboardData } from "@/lib/memberships/member-dashboard";
 import type { MembershipAssignment } from "@/lib/memberships/read";
 
-export function MemberDashboardMemberships({ data, href, page }: { data: MemberDashboardData; href: string; page: number }) {
+export function MemberDashboardMemberships({ data, href, page, detail = false }: { data: MemberDashboardData; href: string; page: number; detail?: boolean }) {
   return (
     <section aria-labelledby="membership-heading" className="space-y-4 scroll-mt-20" id="membership" tabIndex={-1}>
       <Card className="p-4 sm:p-6">
@@ -18,16 +18,19 @@ export function MemberDashboardMemberships({ data, href, page }: { data: MemberD
           <span className="grid size-9 shrink-0 place-items-center rounded-md bg-sage-soft text-sage-deep"><Ticket aria-hidden="true" className="size-4" /></span>
           <h2 className="text-lg font-bold tracking-tight" id="membership-heading">Membership overview</h2>
         </div>
+        {!detail ? <Link className="mb-4 inline-block rounded-sm text-sm font-bold text-sage-deep underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2"
+          href={href + "/membership"} prefetch={false}>Open membership details</Link> : null}
         {data.kind === "ready" ? <MembershipOverview data={data} /> : (
           <EmptyState className="rounded-md px-4 py-6" icon={<Ticket aria-hidden="true" className="size-4" />}
             title={data.kind === "unlinked" ? "No linked member record" : data.kind === "pending" ? "Membership access pending" : "Membership could not be loaded"}
             description={data.kind === "unlinked" ? "Ask your gym to link your account to your member record."
               : data.kind === "pending" ? "Membership access is awaiting activation for this environment."
-                : "Reload the dashboard to try again."} />
+                : "Reload the page to try again."} />
         )}
         {data.kind === "unavailable" ? <Button asChild className="mt-3" variant="secondary"><a href={href + "#membership"}>Reload membership</a></Button> : null}
       </Card>
       {data.kind === "ready" ? <MemberHistory data={data} href={href} page={page} /> : null}
+      {detail ? <p className="text-sm text-muted-foreground">Contact your gym to arrange a renewal or confirm which benefits your plan includes.</p> : null}
     </section>
   );
 }
@@ -56,11 +59,15 @@ function MembershipOverview({ data }: { data: Ready }) {
           <div><dt className="text-muted-foreground">Duration</dt><dd className="mt-1 font-semibold">{featured.duration_months} {featured.duration_months === 1 ? "month" : "months"}</dd></div>
           <div><dt className="text-muted-foreground">Days remaining</dt><dd className="type-number mt-1 font-semibold">{remaining ?? "From start date"}</dd></div>
         </dl>
+        <TermBenefits term={featured.id} benefits={data.benefits} />
       </div>
       {next ? (
         <div className="flex items-start gap-2.5 rounded-md bg-sage-soft/70 p-3 text-sm text-sage-deep">
           <CalendarDays aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-          <p className="leading-relaxed [overflow-wrap:anywhere]"><strong>Upcoming renewal</strong><br />{next.plan_name} starts <TermDate date={next.starts_on} /> and expires <TermDate date={next.ends_before} />.</p>
+          <div className="min-w-0 space-y-2">
+            <p className="leading-relaxed [overflow-wrap:anywhere]"><strong>Upcoming renewal</strong><br />{next.plan_name} starts <TermDate date={next.starts_on} /> and expires <TermDate date={next.ends_before} />.</p>
+            <TermBenefits term={next.id} benefits={data.benefits} />
+          </div>
         </div>
       ) : null}
       <p className="text-xs leading-relaxed text-muted-foreground">Dates use {timezone}. The expiry date is the first day outside the term.</p>
@@ -83,6 +90,18 @@ function TermPrice({ term }: { term: MembershipAssignment }) {
   return <div><dt className="text-muted-foreground">Plan price</dt><dd className="type-number mt-1 font-semibold">{formatPlanPrice(term.price_minor, term.currency, term.currency_minor_digits)}</dd></div>;
 }
 
+function TermBenefits({ term, benefits }: { term: string; benefits: Ready["benefits"] }) {
+  if (benefits === undefined) return null;
+  const items = benefits?.get(term);
+  return <div className="space-y-1.5 text-sm">
+    <p className="font-bold">Purchased benefits</p>
+    {items?.length ? <ul className="list-disc space-y-1 ps-5 text-muted-foreground">
+      {items.map((item,index) => <li className="[overflow-wrap:anywhere]" key={index}>{item}</li>)}
+    </ul> : <p className="text-muted-foreground">{benefits===null?"Benefits could not be loaded. Try again shortly.":
+      items?"No benefits were listed for this term.":"No benefits snapshot is available for this term."}</p>}
+  </div>;
+}
+
 function MemberHistory({ data, href, page }: { data: Ready; href: string; page: number }) {
   function pageHref(number: number) {
     return href + (number === 1 ? "" : "?membershipPage=" + number) + "#membership-history";
@@ -100,6 +119,7 @@ function MemberHistory({ data, href, page }: { data: Ready; href: string; page: 
                 <Badge variant="neutral">{term.previous_id ? "Renewal" : "Initial term"}</Badge>
               </div>
               <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3"><TermDates term={term} /><TermPrice term={term} /></dl>
+              {data.benefits !== undefined ? <div className="sm:col-span-2"><TermBenefits term={term.id} benefits={data.benefits} /></div> : null}
             </li>
           ))}
         </ol>

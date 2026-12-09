@@ -1,0 +1,64 @@
+name: Integration regression
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Check capacity and commit whitespace
+        run: |
+          node scripts/integration-regression.mjs --preflight
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git show --format= --check HEAD
+          exit $LASTEXITCODE
+
+      - name: Install locked dependencies
+        run: npm.cmd ci --ignore-scripts --no-audit --no-fund
+
+      - name: ESLint
+        run: npm.cmd run lint -- --ignore-pattern '.cache/**'
+
+      - name: Strict TypeScript
+        run: npm.cmd run typecheck
+
+      - name: Guarded synthetic integration suite
+        id: integration
+        run: node scripts/integration-regression.mjs
+
+      - name: Check tracked files after testing
+        if: ${{ always() && steps.integration.outcome != 'skipped' && steps.integration.outcome != '' }}
+        run: git diff --exit-code
+
+      - name: Retain sanitized integration evidence
+        if: ${{ always() && steps.integration.outcome != 'skipped' && steps.integration.outcome != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integration-regression-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .cache/studio-integration/summary.json
+            .cache/studio-integration/scenarios.jsonl
+          if-no-files-found: warn
+          include-hidden-files: true
+          retention-days: 7

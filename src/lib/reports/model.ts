@@ -26,13 +26,27 @@ export const reportSchema = z.discriminatedUnion("kind", [
     classes: z.object({sessions: count, class_cancelled: count, completed: count, capacity: count, bookings: count,
       member_cancelled: count, class_cancelled_seats: count, occupied: count}),
     money: z.array(money),
-    trend: z.array(z.object({day: date, through: date, attendance: count, completions: count})).min(1).max(53),
+    trend: z.array(z.object({day: date, through: date, attendance: count, completions: count,registrations:count.optional()})).min(1).max(53),
+    plan:z.uuid().nullable().optional(),
+    plan_options:z.array(z.object({id:z.uuid(),name:z.string()})).max(200).optional(),
+    registrations:count.nullable().optional(),
+    sold:count.optional(),
+    methods:z.array(z.object({
+      method:z.enum(["cash","bank_transfer","online"]),currency:money.shape.currency,digits:money.shape.digits,
+      gross:unsignedMinor,reversed:unsignedMinor,net:signedMinor,
+    })).optional(),
+    monthly:z.array(z.object({month:date,currency:money.shape.currency,digits:money.shape.digits,net:signedMinor})).optional(),
   }),
 ]);
 
 export type GymReport = Extract<z.infer<typeof reportSchema>, {kind: "ready"}>;
 export type ReportRange = {from?: string; to?: string};
+export type ReportSelection = ReportRange & {plan?: string};
 export type ReportQuery = Record<string,string|string[]|undefined>;
+export const attendanceFrequencyPageSize=20;
+export function attendanceFrequencyPage(value:unknown) {
+  return typeof value==="string"&&/^[1-9]\d{0,4}$/.test(value)?Math.min(10000,Number(value)):1;
+}
 
 export function parseReportRange(from: unknown,to: unknown): ReportRange | null {
   const start = from === "" || from == null ? undefined : from;
@@ -44,6 +58,14 @@ export function parseReportRange(from: unknown,to: unknown): ReportRange | null 
     if (days < 0 || days > 365) return null;
   }
   return {from: start, to: end};
+}
+
+export function parseReportSelection(from:unknown,to:unknown,plan:unknown):ReportSelection|null {
+  const range=parseReportRange(from,to);
+  if (!range) return null;
+  if (plan==null || plan==="") return range;
+  const valid=z.uuid().safeParse(plan);
+  return valid.success?{...range,plan:valid.data.toLowerCase()}:null;
 }
 
 export function reportsHref(gymId: string,query: Record<string,string|number|undefined> = {},exportCsv = false) {

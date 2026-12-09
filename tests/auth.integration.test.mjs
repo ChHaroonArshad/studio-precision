@@ -6,10 +6,12 @@ import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { calendarDateInZone, membershipEndDate } from "../src/lib/memberships/dates.ts";
+import { integrationDiagnostics } from "./integration-diagnostics.mjs";
 
 const require = createRequire(import.meta.url);
 const userId = "e4063371-14ab-46b4-b44c-68ff75676a14";
@@ -17,6 +19,7 @@ const accountEmail = "studio-auth@example.test";
 const fixturePassword = "Example-test-1234";
 const expiredPath = "/login?mode=recovery&status=recovery-expired";
 const project = fileURLToPath(new URL("../", import.meta.url));
+const integrationTimeoutMs = 900_000;
 const gymA = { id: "8ff94605-e24a-4331-aa01-028ec16f6650", name: "Aster Studio", status: "active" };
 const gymB = { id: "c357451d-846d-455d-91f0-5bc312b86ef8", name: "Birch Studio", status: "active" };
 const suspendedGym = { id: "0e6d819e-070f-4dc6-9f29-1a1350a9304d", name: "Closed Studio", status: "suspended" };
@@ -43,6 +46,8 @@ const attendanceOtherMember = initialDirectoryRows.find((row) => row.member_numb
 const foreignMember = initialDirectoryRows.find((row) => row.gym_id === gymB.id);
 const assignmentMember = initialDirectoryRows.find((row) => row.member_number === "TERM-001");
 const archivedAssignmentMember = initialDirectoryRows.find((row) => row.member_number === "TERM-002");
+const filterPlan = "63a41000-0000-4000-8000-000000000001";
+const filterTrainer = "63a41000-0000-4000-8000-000000000002";
 
 function tenantEmail(name) {
   return name + "@example.test";
@@ -102,6 +107,8 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
     ends_before:"2026-12-01",price_minor:"999",currency:"USD",currency_minor_digits:2,full_name:"QA Billing Member",member_number:"B-100"} };
   const reports = { state: "ready", calls: 0, useLedger: false };
   const notifications = new Map();
+  const communicationInboxCalls = [];
+  const announcementRows = new Map();
   const crm = { leads: [], writes: 0, failure: null };
   const retention = { mode: "pending", scopes: [] };
   const branding = { rows: new Map(), writes: 0 };
@@ -136,6 +143,9 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   tenant("billing-member", [[gymA, "member"]]);
   tenant("platform-operator", []);
   tenant("platform-auditor", []);
+  tenant("platform-directory", []);
+  tenant("announcement-admin", [[gymA, "gym_admin"]]);
+  tenant("announcement-reader", [[gymA, "member"]]);
   tenant("platform-hybrid", [[gymB, "member"]]);
   tenant("platform-invitee", []);
   tenant("platform-other", [], { platform_admin: true, aal: "aal2" });
@@ -160,6 +170,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   tenant("permissions-missing", []);
   tenant("tables-missing", []);
   tenant("directory-admin", [[gymA, "gym_admin"]]);
+  tenant("directory-advanced", [[gymA, "gym_admin"]]);
   tenant("directory-empty", [[emptyGym, "gym_admin"]]);
   tenant("directory-grant-missing", [[gymA, "gym_admin"]]);
   tenant("directory-error", [[gymA, "gym_admin"]]);
@@ -200,6 +211,8 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   tenant("dashboard-anonymous", [[gymA, "member"]], {}, true);
   const assignmentFields = "id,previous_id,plan_name,starts_on,ends_before,duration_months,price_minor,currency,currency_minor_digits";
   const dashboardRequests = [];
+  const dashboardSummaryReads = [];
+  const trainerBriefReads = [];
   const dashboardContexts = new Map();
   const timezone = "America/New_York";
   const today = calendarDateInZone(timezone);
@@ -212,7 +225,9 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
     for (const [plan, startsOn] of periods) {
       rows.push({ id: randomUUID(), previous_id: rows.at(-1)?.id ?? null, plan_name: plan,
         starts_on: startsOn, ends_before: membershipEndDate(startsOn, 1), duration_months: 1,
-        price_minor: plan === "My next renewal" ? 250000 : 200000, currency: "PKR", currency_minor_digits: 2 });
+        price_minor: plan === "My next renewal" ? 250000 : 200000, currency: "PKR", currency_minor_digits: 2,
+        purchased_benefits: plan === "My current snapshot" ? ["Previously purchased locker access"] :
+          plan === "My next renewal" ? ["Two coaching orientations"] : null });
     }
     dashboardContexts.set(tenantEmail(name) + gym.id, {
       context: { full_name: fullName, member_id: name === "dashboard-unlinked" ? null : randomUUID(), timezone: zone }, rows,
@@ -268,6 +283,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   }
 
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const accountProfiles = new Map();
 
   function session(identity, method, { expired = false, oldProof = false, aal = "aal1" } = {}) {
     const now = Math.floor(Date.now() / 1000);
@@ -275,7 +291,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
     const user = { id: fixture?.id ?? userId, email: identity, aud: "authenticated", role: "authenticated",
       is_anonymous: fixture?.isAnonymous ?? false, app_metadata: {}, user_metadata: fixture?.metadata ?? {},
       created_at: "2026-01-01T00:00:00Z", email_confirmed_at: "2026-01-01T00:00:00Z",
-      factors: [tenantEmail("platform-operator"),tenantEmail("platform-auditor")].includes(identity)
+      factors: [tenantEmail("platform-operator"),tenantEmail("platform-auditor"),tenantEmail("platform-directory")].includes(identity)
         ? [{ id: platform.factorId, status: "verified", factor_type: "totp" }] : [] };
     const proof = { method, timestamp: now - (oldProof ? 1200 : 0) };
     const expiresAt = now + (expired ? -30 : 3600);
@@ -306,12 +322,106 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
     const grant = uri.searchParams.get("grant_type");
     const auth = accessTokens.get(request.headers.authorization?.slice("Bearer ".length));
 
-    const platformOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/platform_(access|dashboard|provision|manage_invitation|accept|gym_status)$/)?.[1];
+    if (uri.pathname === "/rest/v1/rpc/admin_member_directory") {
+      const {p_gym:gym,p_filters:filters,p_page:page}=body;
+      if (!managesGym(auth,gym)) return fail(403,"42501");
+      if (auth.user.email!==tenantEmail("directory-advanced")) return fail(404,"PGRST202");
+      if (!filters || typeof page!=="number") return fail(400,"unexpected_directory_filters");
+      const options={ plans:[{id:filterPlan,name:"Fixture strength plan"}], trainers:[{id:filterTrainer,name:"Fixture Coach"}] };
+      const invalid_selection=Boolean(filters.plan&&filters.plan!==filterPlan || filters.trainer&&filters.trainer!==filterTrainer);
+      const rows=invalid_selection ? [] : directoryRows.filter(row=>row.gym_id===gym)
+        .filter(row=>!filters.plan || row.member_number==="DIR-01")
+        .filter(row=>!filters.trainer || row.member_number==="DIR-01")
+        .filter(row=>!filters.membership || filters.membership==="current"&&row.member_number==="DIR-01")
+        .filter(row=>!filters.joinedFrom || row.created_at.slice(0,10)>=filters.joinedFrom)
+        .filter(row=>!filters.joinedTo || row.created_at.slice(0,10)<=filters.joinedTo)
+        .filter(row=>!filters.search || row.full_name.toLowerCase().includes(filters.search.toLowerCase()) || row.member_number.toLowerCase().includes(filters.search.toLowerCase()))
+        .filter(row=>filters.status==="all" || row.status===filters.status)
+        .sort((x,y)=>filters.sort==="number" ? x.member_number.localeCompare(y.member_number) : x.full_name.localeCompare(y.full_name)*(filters.sort==="name-desc"?-1:1))
+        .slice((page-1)*20,(page-1)*20+21);
+      return send(200,{...options,rows,invalid_selection,needs_timezone:false});
+    }
+    if (uri.pathname === "/rest/v1/rpc/admin_member_overview") {
+      const gym=uri.searchParams.get("p_gym");
+      if (!managesGym(auth,gym)) return fail(403,"42501");
+      if (auth.user.email!==tenantEmail("directory-admin")||!settingsRows.get(gym)) return fail(404,"PGRST202");
+      return send(200,{active_trainers:2,active_memberships:9,expiring_memberships:3,active_members:24,
+        expired_memberships:4,registered_this_month:6,
+        recent_registrations:[activeMember],popular_plans:[{plan_name:"Fixture strength plan",members:3}]});
+    }
+    if (uri.pathname === "/rest/v1/rpc/admin_member_finance") {
+      const gym=uri.searchParams.get("p_gym");
+      const member=uri.searchParams.get("p_member");
+      if (!managesGym(auth,gym)) return fail(403,"42501");
+      if (!directoryRows.some(row=>row.gym_id===gym&&row.id===member)) return send(200,null);
+      if (member!==activeMember.id || !billing.recognized) return send(200,{balances:[],entries:[]});
+      const paid=billing.entries.reduce((sum,row)=>sum+BigInt(row.amount_minor)*(row.reversal_of?-1n:1n),0n);
+      return send(200,{
+        balances:[{currency:"USD",digits:2,billed:billing.term.price_minor,paid:String(paid),outstanding:String(BigInt(billing.term.price_minor)-paid)}],
+        entries:billing.entries.map(row=>{
+          const visible={...row,reversed_by:billing.entries.find(item=>item.reversal_of===row.id)?.id??null};
+          delete visible.memo;
+          return visible;
+        }),
+      });
+    }
+    if (uri.pathname === "/rest/v1/rpc/admin_member_operations") {
+      const gym=uri.searchParams.get("p_gym");
+      const member=uri.searchParams.get("p_member");
+      if (!managesGym(auth,gym)) return fail(403,"42501");
+      if (!directoryRows.some(row=>row.gym_id===gym && row.id===member)) return send(200,null);
+      const visible=workouts.workout_assignments.filter(row=>row.gym_id===gym && row.member_id===member);
+      if(uri.searchParams.get("p_view")==="activity") return send(200,visible.flatMap(row=>[
+        {kind:"workout_assigned",key:row.id,record_id:row.id,occurred_at:fixtureCreatedAt,label:row.title},
+        ...(row.completed_at?[{kind:"workout_completed",key:row.id,record_id:row.id,occurred_at:row.completed_at,label:row.title}]:[]),
+      ]));
+      return send(200,visible.map(row=>({id:row.id,title:row.title,assigned_at:fixtureCreatedAt,scheduled_on:row.scheduled_on,
+        timezone:row.timezone,ended_at:row.ended_at,completed_at:row.completed_at,exercises:row.prescription.length,template_trainer:"Fixture Coach"})));
+    }
+    if (uri.pathname === "/rest/v1/rpc/admin_membership_register") {
+      const {p_gym:gym,p_filters:filters,p_page:page}=body;
+      if (!managesGym(auth,gym)) return fail(403,"42501");
+      if (!filters?.plan) return fail(404,"PGRST202");
+      const today=calendarDateInZone(settingsRows.get(gym)?.timezone ?? "UTC");
+      const options=planRows.filter(row=>row.gym_id===gym).map(row=>({id:row.id,name:row.name}));
+      const invalid_selection=!options.some(row=>row.id===filters.plan);
+      const rows=assignmentRows.filter(row=>row.gym_id===gym && row.plan_id===filters.plan)
+        .filter(row=>!filters.from || row.ends_before>=filters.from)
+        .filter(row=>!filters.to || row.ends_before<=filters.to)
+        .slice((page-1)*20,(page-1)*20+21)
+        .map(row=>({...row,member:directoryRows.find(member=>member.id===row.member_id),balance:null}));
+      return send(200,{timezone:"UTC",today,plans:options,invalid_selection,rows});
+    }
+
+    if (uri.pathname === "/rest/v1/profiles") {
+      if (!auth || auth.user.is_anonymous) return fail(403, "42501");
+      const id = auth.user.id;
+      const scope = uri.searchParams.get("id");
+      const projection = uri.searchParams.get("select");
+      if (!["id", "id,full_name,phone"].includes(projection)) return fail(400, "incorrect_profile_projection");
+      if (request.method !== "POST" && scope !== "eq." + id) return fail(403, "42501");
+      if (request.method === "GET") {
+        const row = accountProfiles.get(id);
+        return send(200, row ? [projection === "id" ? { id } : row] : []);
+      }
+      if (!["POST", "PATCH"].includes(request.method) || Object.keys(body).sort().join(",") !== "full_name,phone") {
+        return fail(400, "incorrect_profile_write");
+      }
+      if (request.method === "POST" && accountProfiles.has(id)) return fail(409, "23505");
+      if (request.method === "PATCH" && !accountProfiles.has(id)) return fail(406, "PGRST116");
+      const row = { id, ...body };
+      accountProfiles.set(id, row);
+      return send(request.method === "POST" ? 201 : 200, row);
+    }
+
+    const platformOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/platform_(access|dashboard|workspace|provision|manage_invitation|accept|gym_status|gym_detail|user_directory)$/)?.[1];
     if (platformOperation) {
       if (!auth || auth.user.is_anonymous) return fail(403,"42501");
       const isOperator = auth.user.email === tenantEmail("platform-operator") && !platform.revoked;
       const isAuditor = [tenantEmail("platform-auditor"), tenantEmail("platform-hybrid")].includes(auth.user.email);
-      const permissions = isOperator ? ["overview","provision","gym_status","audit"] : isAuditor ? ["overview","audit"] : [];
+      const canListUsers = auth.user.email === tenantEmail("platform-directory");
+      const permissions = isOperator ? ["overview","provision","gym_status","audit"] : isAuditor ? ["overview","audit"]
+        : canListUsers ? ["overview","identity_directory"] : [];
       if (platformOperation === "access") {
         return send(200, !permissions.length ? {kind:"denied"} : auth.aal !== "aal2"
           ? {kind:"step_up"} : {kind:"ready",permissions});
@@ -330,10 +440,42 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
         return send(200,"accepted");
       }
       if (!permissions.length || auth.aal !== "aal2") return fail(403,"42501");
-      if (platformOperation === "dashboard") {
-        const q = uri.searchParams.get("p_search")?.toLowerCase() ?? "";
-        const gyms = platform.gyms.filter(gym => gym.name.toLowerCase().includes(q) || gym.slug.includes(q));
-        return send(200, { gyms:gyms.map(gym => ({...gym,invitation:isOperator ? gym.invitation : null})), activity:platform.events,
+      if (platformOperation === "user_directory") {
+        if (!canListUsers) return fail(403,"42501");
+        if (body.p_search !== "Directory" || body.p_status !== "active" || body.p_role !== "member" || body.p_gym !== "fixture-gym" || body.p_page !== 1) {
+          return send(200, []);
+        }
+        return send(200,[{ id: tenantFixtures.get(tenantEmail("announcement-reader")).id,
+          full_name: "Directory Fixture", email: "directory-fixture@example.test", email_verified: true, status: "active",
+          membership_count: 1, memberships: [{ gym_id: gymA.id, gym_name: gymA.name, role: "member", status: "active", gym_status: "active" }] }]);
+      }
+      if (platformOperation === "gym_detail") {
+        const gym = platform.gyms.find(row => row.id === uri.searchParams.get("p_gym"));
+        if (!gym) return send(200,null);
+        const accepted = [...platform.invites.values()].find(invite => invite.gym_id === gym.id && invite.state === "accepted");
+        return send(200, { ...gym, created_at: gym.updated_at, initial_admin_email: isOperator ? accepted?.email ?? null : null,
+          activity: platform.events.filter(event => event.gym_id === gym.id) });
+      }
+      if (platformOperation === "dashboard"||platformOperation==="workspace") {
+        const parameters=platformOperation==="workspace"?body:Object.fromEntries(uri.searchParams);
+        const q=parameters.p_search?.toLowerCase()??"";
+        const today=new Date().toISOString().slice(0,10);
+        const from=parameters.p_from??today,to=parameters.p_to??today;
+        const offset=(Number(parameters.p_page??1)-1)*12;
+        const dashboard=platform.gyms.map(gym=>({...gym,created_at:gym.created_at??gym.updated_at}));
+        const dateMatch=gym=>(!parameters.p_from||gym.created_at.slice(0,10)>=from)&&(!parameters.p_to||gym.created_at.slice(0,10)<=to);
+        const statusMatch=gym=>!parameters.p_status||parameters.p_status==="all"||
+          (parameters.p_status==="onboarding"?gym.onboarding==="awaiting_admin":gym.onboarding!=="awaiting_admin"&&gym.status===parameters.p_status);
+        const gyms=dashboard.filter(gym=>dateMatch(gym)&&statusMatch(gym)&&(gym.name.toLowerCase().includes(q)||gym.slug.includes(q)))
+          .sort((a,b)=>(parameters.p_sort==="oldest"?a.created_at.localeCompare(b.created_at):
+            parameters.p_sort==="newest"?b.created_at.localeCompare(a.created_at):0)||a.name.localeCompare(b.name)||a.id.localeCompare(b.id))
+          .slice(offset,offset+13);
+        const recent=dashboard.filter(dateMatch).slice(0,5).map(({id,name,created_at})=>({id,name,created_at}));
+        const active=platform.gyms.filter(gym=>gym.status==="active").length;
+        return send(200, { gyms:gyms.map(gym => ({...gym,invitation:isOperator ? gym.invitation : null})),
+          activity:permissions.includes("audit")?platform.events:[],
+          period:{from,to,today,registrations:recent.length,active_at_close:active,alerts:permissions.includes("audit")?platform.events.length:null,
+            recent,trend:[{day:to,registrations:recent.length,active}]},
           stats:{total:platform.gyms.length,active:platform.gyms.filter(gym => gym.status === "active").length,
             suspended:platform.gyms.filter(gym => gym.status === "suspended" && gym.onboarding === "complete").length,
             onboarding:platform.gyms.filter(gym => gym.onboarding === "awaiting_admin").length,
@@ -383,7 +525,17 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       return send(200,"issued");
     }
 
-    if (uri.pathname === "/rest/v1/rpc/gym_report") {
+    if (uri.pathname === "/rest/v1/rpc/attendance_frequency") {
+      const {p_gym:gym,p_from:from,p_to:to,p_plan:plan,p_page:page}=body;
+      if (request.method !== "POST" || !managesGym(auth,gym)) return fail(403,"42501");
+      if (!from || !to || from>to || !Number.isInteger(page)) return fail(400,"22023");
+      const planId = "9219ec74-9470-416b-8c8f-e6eafdc41323";
+      if (plan && plan!==planId) return send(200,{kind:"plan_unavailable"});
+      return send(200,{kind:"ready",plans:[{id:planId,name:"Studio frequency plan"}],rows:page===1 ? [
+        {id:activeMember.id,full_name:activeMember.full_name,member_number:activeMember.member_number,visits:plan?1:2},
+      ]:[]});
+    }
+    if (["/rest/v1/rpc/gym_report","/rest/v1/rpc/gym_report_plan"].includes(uri.pathname)) {
       if (request.method !== "POST") return fail(405,"read_only_report");
       const gym = body.p_gym;
       if (!managesGym(auth, gym)) return fail(403, "42501");
@@ -395,12 +547,18 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       const to = body.p_to ?? today;
       const from = body.p_from ?? new Date(Date.parse(to) - 29 * 86_400_000).toISOString().slice(0, 10);
       if (to > today || from > to || Date.parse(to) - Date.parse(from) > 365 * 86_400_000) return fail(400, "22023");
+      const selectedPlan=body.p_plan??null;
+      const planId="9219ec74-9470-416b-8c8f-e6eafdc41323";
+      if (selectedPlan&&selectedPlan!==planId) return send(200,{kind:"plan_unavailable"});
       const money = reports.useLedger ? (gym === gymA.id ? demoLedgerMoney(billing, from, to) : []) : [
         {currency: "USD", digits: 2, gross: "333", reversed: "83", net: "250", cash: "333", bank: "0",
           terms: 1, billed: "999", outstanding: "749", partial: 1, settled: 0, reversal_count: 1},
       ];
       return send(200, {
         kind: "ready", timezone: "Asia/Karachi", from, to, today, grain: 1,
+        plan:selectedPlan,plan_options:[{id:planId,name:"Studio frequency plan"}],
+        sold:1,registrations:selectedPlan?null:2,monthly:money.map(entry=>({month:from.slice(0,7)+"-01",
+          currency:entry.currency,digits:entry.digits,net:entry.net})),
         membership: {active: 8, upcoming: 2, expired: 1, renewals: 3},
         plans: [{plan_name: reports.useLedger ? "Studio monthly" : '=HYPERLINK("https://example.test")', members: 8}],
         attendance: 12, workouts: {scheduled: 8, completed: 6},
@@ -411,6 +569,21 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
         trend: from === to ? [{day: to, through: to, attendance: 12, completions: 6}]
           : [{day: from, through: from, attendance: 5, completions: 2}, {day: to, through: to, attendance: 7, completions: 4}],
       });
+    }
+
+    if (uri.pathname === "/rest/v1/rpc/admin_payment_history") {
+      const input=body;
+      if (request.method!=="POST"||!managesGym(auth,input.p_gym)) return fail(403,"42501");
+      if (paymentDatabase) return fail(404,"PGRST202");
+      const needle=input.p_search?.toLowerCase()??"";
+      const visible=input.p_gym===gymA.id&&(billing.term.full_name.toLowerCase().includes(needle)||billing.term.member_number.toLowerCase().includes(needle));
+      const entries=visible?billing.entries
+        .map(row=>({...row,status:row.reversal_of?"reversal":billing.entries.some(e=>e.reversal_of===row.id)?"reversed":"recorded"}))
+        .filter(row=>(!input.p_from||row.recorded_on>=input.p_from)&&(!input.p_to||row.recorded_on<=input.p_to)
+          && (input.p_method==="all"||row.method===input.p_method)&&(input.p_status==="all"||row.status===input.p_status))
+        .sort((a,b)=>(a.recorded_at.localeCompare(b.recorded_at))*(input.p_sort==="oldest"?1:-1)||a.id.localeCompare(b.id))
+        .slice(input.p_offset,input.p_offset+13):[];
+      return send(200,{entries,obligations:[]});
     }
 
     const onlineOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(read_online_payments|start_checkout|request_online_refund|set_online_preference|simulator_payment_details)$/)?.[1];
@@ -546,10 +719,57 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       if (body.p_view === "plans") return send(200, { foods: [], plans: [], plan: null, members: [], today });
       return send(200, { foods: [] });
     }
+    if (uri.pathname === "/rest/v1/rpc/announcement_board" || uri.pathname === "/rest/v1/rpc/announcement_write") {
+      const gym = body.p_gym;
+      const admin = managesGym(auth,gym);
+      const reader = hasRole(auth,gym,"member");
+      const eligible = auth?.user.email === tenantEmail("announcement-reader");
+      if (uri.pathname.endsWith("_board")) {
+        if (!hasRole(auth,gym,body.p_role)) return fail(403,"42501");
+        if (reader && body.p_status === "published" && body.p_page === 1 && body.p_search === "") {
+          dashboardSummaryReads.push({ kind:"announcement_board",actorId:auth.user.id,gymId:gym });
+        }
+        const dashboardNotice = auth?.user.email === tenantEmail("dashboard-member") && gym === gymA.id ? [{
+          id: "6da84d93-631a-45cf-b4aa-9cb588e7cd0f",gym_id:gym,title:"Coaching desk update",message:"Synthetic notice",
+          status:"published",publish_on:today,expires_on:"2099-01-01",timezone,revision:null,audience:null,plan_id:null,
+          member_numbers:null,recipient_count:null,published_at:null,archived_at:null,
+        }] : [];
+        return send(200,{ timezone: admin ? "Asia/Karachi" : null,
+          items: [...dashboardNotice,...[...announcementRows.values()].filter(row => row.gym_id === gym &&
+            (admin || (reader && eligible && row.status === "published")) &&
+            (body.p_status === "all" || row.status === body.p_status) && row.title.toLowerCase().includes(body.p_search.toLowerCase()))
+            .map(row => admin ? row : { ...row, revision:null, audience:null, plan_id:null, member_numbers:null,
+              recipient_count:null, published_at:null, archived_at:null })] });
+      }
+      if (!admin) return fail(403,"42501");
+      const row = announcementRows.get(body.p_id);
+      const now = new Date().toISOString();
+      if (body.p_action === "create") {
+        if (row) return send(200,"stale");
+        announcementRows.set(body.p_id,{ id:body.p_id,gym_id:gym,title:body.p_data.title,message:body.p_data.message,
+          status:"draft", publish_on:body.p_data.starts, expires_on:body.p_data.expires, timezone:"Asia/Karachi",
+          audience:body.p_data.audience,plan_id:null,member_numbers:body.p_data.numbers,
+          revision:1,recipient_count:0,published_at:null,archived_at:null });
+        return send(200,"saved");
+      }
+      if (!row || row.gym_id !== gym || row.revision !== body.p_revision) return send(200,"stale");
+      if (body.p_action === "publish") {
+        Object.assign(row,{ status:"published", published_at:now,recipient_count:1,revision:row.revision+1 });
+        return send(200,"published");
+      }
+      if (body.p_action === "archive") {
+        Object.assign(row,{ status:"archived", archived_at:now,revision:row.revision+1 });
+        return send(200,"archived");
+      }
+      return send(200,"invalid");
+    }
     if (communicationOperation) {
       const gym = body.p_gym;
       const authenticated = ["gym_admin", "trainer", "member"].some(role => hasRole(auth, gym, role));
       if (!authenticated || (body.p_role && !hasRole(auth, gym, body.p_role))) return fail(403, "42501");
+      if (communicationOperation === "communication_inbox") {
+        communicationInboxCalls.push({ actorId: auth.user.id, gymId: gym, role: body.p_role });
+      }
       const key = gym + ":" + auth.user.id;
       if (!notifications.has(key)) {
         const created_at = new Date().toISOString();
@@ -607,7 +827,8 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       if(billingOperation==="payment_receipt"){
         const entry=gym===gymA.id&&(admin||owner)?billing.entries.find(row=>row.id===input.p_entry):null;
         if(!entry) return fail(403,"42501");
-        return send(200,{...entry,memo:admin?entry.memo:null,reversed_by:billing.entries.find(row=>row.reversal_of===entry.id)?.id??null});
+        return send(200,{...entry,memo:admin?entry.memo:null,recorder_label:admin?"Fixture Recorder":"Gym staff",
+          reversed_by:billing.entries.find(row=>row.reversal_of===entry.id)?.id??null});
       }
       billing.calls++;
       if(!admin) return fail(403,"42501");
@@ -628,7 +849,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       return send(200,original?"reversed":"recorded");
     }
 
-    const classOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(class_board|class_roster|save_class_type|save_class_session|cancel_class_session|change_class_booking)$/)?.[1];
+    const classOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(class_board|class_roster|staff_class_calendar|save_class_type|save_class_session|cancel_class_session|change_class_booking)$/)?.[1];
     if (classOperation) {
       const input = request.method === "GET" ? Object.fromEntries(uri.searchParams) : body;
       const gym = input.p_gym;
@@ -636,7 +857,23 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       const trainer = hasRole(auth,gym,"trainer");
       const customer = hasRole(auth,gym,"member");
       if (!admin && !trainer && !customer) return fail(403,"42501");
+      if (classOperation === "staff_class_calendar") {
+        if (!admin && (!trainer || input.p_trainer && input.p_trainer !== auth.user.id)) return fail(403,"42501");
+        const dashboard = trainer && input.p_view === "day" && input.p_anchor === null;
+        if (dashboard) trainerBriefReads.push({kind:"staff_class_calendar",gymId:gym,actorId:auth.user.id});
+        const anchor=input.p_anchor??(dashboard?calendarDateInZone("Asia/Karachi"):"2026-12-01");
+        const instructor=tenantFixtures.get(tenantEmail("class-trainer")).id;
+        const trainerId=trainer?auth.user.id:input.p_trainer;
+        const invalid_trainer=Boolean(admin&&trainerId&&trainerId!==instructor);
+        const sessions=invalid_trainer?[]:classes.sessions
+          .filter(row=>row.gym_id===gym&&(!trainerId||row.trainer===trainerId)
+            && (!dashboard || calendarDateInZone("Asia/Karachi",new Date(row.starts_at)) === anchor))
+          .map(row=>({...row,day:row.starts_at.slice(0,10)}));
+        return send(200,{timezone:"Asia/Karachi",anchor,first:anchor,until:"2029-12-01",invalid_trainer,sessions,
+          trainers:admin?[{id:instructor,name:"QA Class Trainer"}]:[]});
+      }
       if (classOperation === "class_board") {
+        if (trainer && input.p_view === "upcoming") trainerBriefReads.push({kind:"class_board",gymId:gym,actorId:auth.user.id});
         let sessions = classes.sessions.filter(row => row.gym_id === gym && (!trainer || row.trainer === auth.user.id));
         if (input.p_view === "mine" && customer) sessions = sessions.filter(row =>
           classes.bookings.some(b => b.session === row.id && b.actor === auth.user.id)
@@ -704,8 +941,15 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       if (workouts.pending) return fail(404,"PGRST205");
       const params = uri.searchParams;
       const gym = params.get("gym_id")?.slice(3);
-      const filters = ["gym_id","id","member_id","workout_id","template_id"].filter(key => params.has(key));
+      const filters = ["gym_id","id","member_id","workout_id","template_id","author_id"].filter(key => params.has(key));
+      const recentTemplates = relation === "workout_templates" && params.get("select") === "id,name,updated_at";
+      if (recentTemplates) {
+        if (!hasRole(auth,gym,"trainer") || params.get("author_id") !== "eq."+auth.user.id ||
+          params.get("updated_at") !== "not.is.null" || params.get("limit") !== "3") return fail(403,"42501");
+        trainerBriefReads.push({kind:"workout_templates",gymId:gym,actorId:auth.user.id});
+      }
       const rows = workouts[relation].filter(row => filters.every(key => params.get(key) === `eq.${row[key]}`)
+        && (!recentTemplates || row.updated_at)
         && ["completed_at","ended_at"].every(key => params.get(key) !== "is.null" || row[key] === null)
         && (relation === "workout_assignments" ? canReadWorkout(auth,row) : relation === "workout_set_logs"
           ? canReadWorkout(auth,workouts.workout_assignments.find(assignment => assignment.gym_id === gym && assignment.id === row.workout_id))
@@ -722,7 +966,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
         .map(row => Object.fromEntries(projection.map(key => [key,row[key]]))));
     }
 
-    const workoutOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(save_exercise|save_workout_template|schedule_workout|end_workout|log_workout)$/)?.[1];
+    const workoutOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(save_exercise|save_workout_template|save_workout_template_metadata|schedule_workout|schedule_workout_batch|end_workout|log_workout)$/)?.[1];
     if (workoutOperation && request.method === "POST") {
       workouts.calls++;
       const gym = body.p_gym;
@@ -734,28 +978,41 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
           equipment:body.p_equipment,kind:body.p_kind,image_ref:body.p_image,video_id:body.p_video });
         return send(200,"saved");
       }
-      if (workoutOperation === "save_workout_template") {
+      if (workoutOperation === "save_workout_template"||workoutOperation==="save_workout_template_metadata") {
         if (!trainer) return fail(403,"42501");
         const existing = workouts.workout_templates.find(row => row.gym_id === gym && row.id === body.p_template && row.author_id === auth.user.id);
         if (body.p_template && existing?.revision !== body.p_revision) return send(200,"conflict");
         if (!body.p_items.every(item => workouts.exercises.some(row => row.gym_id === gym && row.id === item.exercise_id))) return fail(400,"22023");
         const template = existing ?? { id:randomUUID(),gym_id:gym,author_id:auth.user.id,revision:0 };
         Object.assign(template,{ name:body.p_name,notes:body.p_notes,revision:template.revision + 1 });
+        if(workoutOperation==="save_workout_template_metadata") Object.assign(template,{
+          training_goal:body.p_goal||null,plan_weeks:body.p_weeks||null,schedule_notes:body.p_schedule||null,
+        });
         if (!existing) workouts.workout_templates.push(template);
         workouts.workout_template_items = workouts.workout_template_items.filter(row => row.gym_id !== gym || row.template_id !== template.id);
         workouts.workout_template_items.push(...body.p_items.map((item,index) => ({ ...item,gym_id:gym,template_id:template.id,position:index + 1 })));
         return send(200,"saved");
       }
-      if (workoutOperation === "schedule_workout") {
-        if (!coaches(auth,gym,body.p_member)) return fail(403,"42501");
-        if (workouts.workout_assignments.some(row => row.gym_id === gym && row.member_id === body.p_member && row.request_id === body.p_request)) return send(200,"unchanged");
+      if (workoutOperation === "schedule_workout"||workoutOperation==="schedule_workout_batch") {
+        const members=workoutOperation==="schedule_workout"?[body.p_member]:[...body.p_members].sort();
+        if (!members.length||new Set(members).size!==members.length) return fail(400,"22023");
+        if (!members.every(member=>coaches(auth,gym,member))) return fail(403,"42501");
+        if(body.p_through&&body.p_through<body.p_date) return send(200,"invalid_date");
+        const prior=workouts.workout_assignments.filter(row=>row.gym_id===gym&&row.request_id===body.p_request);
+        if(prior.length) return send(200,members.length===prior.length&&prior.every(row=>members.includes(row.member_id)
+          && row.scheduled_on===body.p_date&&row.ends_on===(body.p_through??null)&&row.template_id===body.p_template
+          && row.template_revision===body.p_revision)?"unchanged":"conflict");
         const template = workouts.workout_templates.find(row => row.gym_id === gym && row.id === body.p_template && row.revision === body.p_revision);
         if (!template) return send(200,"stale_template");
         const prescription = workouts.workout_template_items.filter(row => row.template_id === template.id).map(item => ({
           ...workouts.exercises.find(row => row.id === item.exercise_id), ...item,
         }));
-        workouts.workout_assignments.push({ id:randomUUID(),gym_id:gym,member_id:body.p_member,request_id:body.p_request,
-          scheduled_on:body.p_date,timezone,title:template.name,notes:template.notes,prescription,ended_at:null,completed_at:null });
+        if(workouts.workout_assignments.some(row=>row.gym_id===gym&&members.includes(row.member_id)&&row.scheduled_on===body.p_date
+          && !row.ended_at&&!row.completed_at)) return fail(409,"23505");
+        workouts.workout_assignments.push(...members.map(member_id=>({ id:randomUUID(),gym_id:gym,member_id,request_id:body.p_request,
+          template_id:template.id,template_revision:template.revision,training_goal:template.training_goal,plan_weeks:template.plan_weeks,
+          schedule_notes:template.schedule_notes,ends_on:body.p_through??null,
+          scheduled_on:body.p_date,timezone,title:template.name,notes:template.notes,prescription,ended_at:null,completed_at:null })));
         return send(200,"scheduled");
       }
       const workout = workouts.workout_assignments.find(row => row.gym_id === gym && row.id === body.p_workout);
@@ -989,13 +1246,13 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       const gymId = params.get("gym_id")?.slice(3);
       if (!managesGym(auth, gymId)) return fail(403, "42501");
       const members = uri.pathname.endsWith("/members");
-      const expectedFilters = members ? "gym_id,select" : "gym_id,select,status";
+      const expectedFilters = "gym_id,select,status";
       if (params.get("select") !== "id" || !request.headers.prefer?.includes("count=exact")
-        || [...params.keys()].sort().join(",") !== expectedFilters || (!members && params.get("status") !== "eq.active")) {
+        || [...params.keys()].sort().join(",") !== expectedFilters || params.get("status") !== (members?"neq.archived":"eq.active")) {
         return fail(400, "unexpected_workspace_count_projection");
       }
       if (members && auth.user.email === tenantEmail("directory-grant-missing")) return fail(403, "42501");
-      const rows = members ? directoryRows : planRows.filter((row) => row.status === "active");
+      const rows = members ? directoryRows.filter(row=>row.status!=="archived") : planRows.filter((row) => row.status === "active");
       return send(200, null, { "Content-Range": "*/" + rows.filter((row) => row.gym_id === gymId).length });
     }
 
@@ -1004,7 +1261,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       const query = uri.searchParams;
       const gymId = query.get("gym_id")?.split("eq.")[1];
       if (!managesGym(auth, gymId)) return fail(403, "42501");
-      if (auth.user.email === tenantEmail("plans-pending")) return fail(404, "PGRST205");
+      if (["plans-pending","announcement-admin"].some(name => auth.user.email === tenantEmail(name))) return fail(404, "PGRST205");
       const offset = Number(query.get("offset"));
       if (query.get("select") === "id,name,duration_months,price_minor,currency,currency_minor_digits") {
         if (query.get("status") !== "eq.active" || query.get("order") !== "name.asc,id.asc"
@@ -1033,10 +1290,73 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       return send(200, fixture ? [fixture.context] : []);
     }
 
+    const memberSummary = uri.pathname.match(/^\/rest\/v1\/rpc\/(member_workspace_schedule|member_workspace_balance)$/)?.[1];
+    if (memberSummary && request.method === "GET") {
+      const gymId = uri.searchParams.get("p_gym");
+      if ([...uri.searchParams.keys()].join(",") !== "p_gym") return fail(400,"unexpected_member_summary_scope");
+      if (!hasRole(auth,gymId,"member")) return fail(403,"42501");
+      dashboardSummaryReads.push({ kind:memberSummary,actorId:auth.user.id,gymId });
+      const fixtures = auth.user.email === tenantEmail("dashboard-member") && gymId === gymA.id;
+      const linked = Boolean(dashboardFor(auth,gymId)?.context.member_id);
+      if (memberSummary === "member_workspace_balance") {
+        return send(200,fixtures ? [{currency:"USD",digits:2,outstanding:"800"}] : []);
+      }
+      return send(200,{linked,trainer:fixtures ? {name:"Coach Avery"} : null,bookings:fixtures ? [{
+        id:"c4153d73-4d53-4b47-a043-bc9f142dd184",title:"Mobility appointment",instructor:"Coach Avery",
+        starts_at:new Date(Date.now()+86_400_000).toISOString(),timezone,
+      }] : []});
+    }
+
     if (uri.pathname === "/rest/v1/membership_assignments" && request.method === "GET") {
       const query = uri.searchParams;
       const gymId = query.get("gym_id")?.split("eq.")[1];
       const memberId = query.get("member_id")?.split("eq.")[1];
+      if (query.get("select")==="id,purchased_benefits") {
+        const ids=new Set(query.get("id")?.slice(4,-1).split(","));
+        if (managesGym(auth,gymId)) {
+          if (gymId===gymA.id && memberId===activeMember.id && ids.has(billing.term.id)) {
+            return send(200,[{id:billing.term.id,purchased_benefits:["Stored orientation"]}]);
+          }
+          return send(200,assignmentRows.filter(row=>row.gym_id===gymId && row.member_id===memberId && ids.has(row.id))
+            .map(row=>({id:row.id,purchased_benefits:row.purchased_benefits??null})));
+        }
+        const fixture=dashboardFor(auth,gymId);
+        if (!fixture || fixture.context.member_id!==memberId) return fail(403,"42501");
+        dashboardRequests.push({kind:"benefits",gymId,memberId});
+        return send(200,fixture.rows.filter(row=>ids.has(row.id)).map(({id,purchased_benefits})=>({id,purchased_benefits})));
+      }
+      if (query.get("select")==="id" && query.get("previous_id")?.startsWith("eq.")) {
+        if (!managesGym(auth,gymId)) return fail(403,"42501");
+        return send(200,assignmentRows.filter(row=>row.gym_id===gymId && row.member_id===memberId &&
+          row.previous_id===query.get("previous_id").slice(3)).map(row=>({id:row.id})));
+      }
+      if (query.get("select") === assignmentFields + ",member:members!membership_assignment_member_fk!inner(id,full_name,member_number)") {
+        if (!managesGym(auth, gymId) || auth.user.is_anonymous) return fail(403,"42501");
+        if (!assignmentState.ready) return fail(404,"PGRST205");
+        if (query.get("id")?.startsWith("eq.")) {
+          const syntheticBillingTerm={...billing.term,gym_id:gymA.id,member_id:activeMember.id,purchased_benefits:["Stored orientation"],
+            duration_months:1,previous_id:null};
+          const term = [...assignmentRows,syntheticBillingTerm].find(row => row.id===query.get("id").slice(3) && row.gym_id===gymId);
+          const member = term && directoryRows.find(row => row.id===term.member_id && row.gym_id===gymId);
+          return send(200, member ? [{ ...term, member: { id:member.id,full_name:member.full_name,member_number:member.member_number } }] : []);
+        }
+        if (query.get("order") !== "starts_on.desc,id.asc" || query.get("limit") !== "21") return fail(400,"incorrect_register_range");
+        const from = query.get("starts_on");
+        const until = query.get("ends_before");
+        const rawSearch = query.get("member.or");
+        const pattern = rawSearch && /^\(full_name\.imatch\."((?:[^"\\]|\\.)*)",member_number\.imatch\."\1"\)$/.exec(rawSearch);
+        if (rawSearch && !pattern) return fail(400,"incorrect_register_search");
+        const search = pattern && new RegExp(pattern[1].replace(/\\(.)/g, "$1"),"iu");
+        const offset = Number(query.get("offset"));
+        return send(200, assignmentRows.filter(row => row.gym_id === gymId
+          && (!from || (from.startsWith("lte.") ? row.starts_on <= from.slice(4) : row.starts_on > from.slice(3)))
+          && (!until || (until.startsWith("lte.") ? row.ends_before <= until.slice(4) : row.ends_before > until.slice(3))))
+          .flatMap(row => {
+            const member = directoryRows.find(member => member.id === row.member_id && member.gym_id === gymId);
+            return member && (!search || search.test(member.full_name) || search.test(member.member_number))
+              ? [{ ...row, member: { id: member.id, full_name: member.full_name, member_number: member.member_number } }] : [];
+          }).sort((a,b) => b.starts_on.localeCompare(a.starts_on) || a.id.localeCompare(b.id)).slice(offset, offset + 21));
+      }
       if (query.get("select") === assignmentFields && !managesGym(auth, gymId)) {
         const fixture = dashboardFor(auth, gymId);
         if (!fixture || memberId !== fixture.context.member_id) return fail(403, "42501");
@@ -1089,7 +1409,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       if (latest && body.p_starts_on < latest.ends_before) return fail(409, "23P01");
       const end = membershipEndDate(body.p_starts_on, plan.duration_months);
       if (!end) return fail(400, "22023");
-      const row = { id: randomUUID(), gym_id: member.gym_id, member_id: member.id, previous_id: latest?.id ?? null,
+      const row = { id: randomUUID(), gym_id: member.gym_id, member_id: member.id, previous_id: latest?.id ?? null, plan_id: plan.id,
         plan_name: plan.name, starts_on: body.p_starts_on, ends_before: end, duration_months: plan.duration_months,
         price_minor: plan.price_minor, currency: plan.currency, currency_minor_digits: plan.currency_minor_digits };
       assignmentRows.push(row);
@@ -1099,7 +1419,8 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
     if (uri.pathname === "/rest/v1/membership_plans" && request.method === "POST") {
       counts.planInserts++;
       if (!managesGym(auth, body.gym_id) || settingsRows.get(body.gym_id)?.currency !== body.currency) return fail(403, "42501");
-      if (Object.keys(body).sort().join(",") !== "currency,currency_minor_digits,description,duration_months,gym_id,name,price_minor,status"
+      const expectedFields = (body.benefits ? "benefits," : "") + "currency,currency_minor_digits,description,duration_months,gym_id,name,price_minor,status";
+      if (Object.keys(body).sort().join(",") !== expectedFields
         || typeof body.price_minor !== "string" || !/^\d{1,12}$/.test(body.price_minor)
         || request.headers.prefer?.includes("return=representation") || !request.headers.prefer?.includes("missing=default")) {
         return fail(400, "unexpected_plan_write");
@@ -1197,9 +1518,34 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       return send(200, "recorded");
     }
 
+    if (uri.pathname === "/rest/v1/rpc/membership_term_balance" && request.method === "GET") {
+      const gym = uri.searchParams.get("p_gym");
+      if (!managesGym(auth,gym)) return fail(403,"42501");
+      const term = assignmentRows.find(row => row.gym_id===gym && row.id===uri.searchParams.get("p_term"));
+      if (gym===gymA.id&&billing.term.id===uri.searchParams.get("p_term")) {
+        const paid=billing.entries.reduce((sum,e)=>sum+(e.reversal_of?-1n:1n)*BigInt(e.amount_minor),0n);
+        return send(200,{recognized:true,due_minor:billing.term.price_minor,
+          paid_minor:String(paid),outstanding_minor:String(BigInt(billing.term.price_minor)-paid)});
+      }
+      return send(200,term ? { recognized:false,due_minor:null,paid_minor:null,outstanding_minor:null } : null);
+    }
+
+    if (uri.pathname === "/rest/v1/rpc/admin_term_allocations" && request.method === "GET") {
+      const gym=uri.searchParams.get("p_gym");
+      const id=uri.searchParams.get("p_term");
+      const page=Number(uri.searchParams.get("p_page"));
+      if (!managesGym(auth,gym)) return fail(403,"42501");
+      if (!Number.isInteger(page) || page<1 || page>10000) return fail(400,"22023");
+      if (billing.term.id===id && gym===gymA.id) {
+        return send(200,billing.entries.slice().reverse().slice((page-1)*12,(page-1)*12+13)
+          .map(row=>({...row,reversed_by:billing.entries.find(entry=>entry.reversal_of===row.id)?.id??null})));
+      }
+      return send(200,assignmentRows.some(row=>row.id===id && row.gym_id===gym)?[]:null);
+    }
+
     if (uri.pathname === "/rest/v1/attendance") {
       attendanceState.reads++;
-      if (!attendanceState.ready) return fail(404, "PGRST205");
+      if (!attendanceState.ready && auth?.user.email !== tenantEmail("dashboard-member")) return fail(404, "PGRST205");
       if (attendanceState.failure) return fail(500, "fixture_private_attendance_error");
       const params = uri.searchParams;
       const gymId = params.get("gym_id")?.slice(3);
@@ -1208,18 +1554,25 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       if ((!admin && !customer) || auth?.user.is_anonymous) return fail(403, "42501");
       const visitFields = "attendance_date,checked_in_at,timezone";
       const isCount = request.method === "HEAD";
-      const isLog = admin && !isCount;
+      if (isCount && !admin) {
+        if (params.getAll("attendance_date").length !== 2) return fail(400,"expected_month_bounds");
+        dashboardSummaryReads.push({ kind:"attendance_month",actorId:auth.user.id,gymId });
+      }
+      const memberFilter = params.get("member_id")?.split("eq.")[1];
+      const isLog = admin && !isCount && !memberFilter;
       const projection = isCount ? "attendance_date"
         : visitFields + (isLog ? ",member_id,member:members!attendance_member_fk!inner(full_name,member_number)" : "");
-      if (params.get("select") !== projection || params.has("member_id") || !request.headers.prefer?.includes("count=exact")) {
+      if (params.get("select") !== projection || (!admin && params.has("member_id")) || !request.headers.prefer?.includes("count=exact")) {
         return fail(400, "unexpected_attendance_projection_or_scope");
       }
       const search = params.get("member.or");
       const quoted = search && /^\(full_name\.imatch\."((?:[^"\\]|\\.)*)",member_number\.imatch\."\1"\)$/.exec(search);
       if (search && (!isLog || !quoted)) return fail(400, "unsafe_attendance_search_grammar");
       const pattern = quoted && new RegExp(quoted[1].replace(/\\(.)/g, "$1"), "iu");
-      const date = params.get("attendance_date")?.slice(3);
-      const matching = attendanceRows.filter((row) => row.gym_id === gymId && (!date || date === row.attendance_date)
+      const dates = params.getAll("attendance_date");
+      const matching = attendanceRows.filter((row) => row.gym_id === gymId && (!memberFilter || row.member_id===memberFilter) && dates.every(value =>
+        value.startsWith("gte.") ? row.attendance_date >= value.slice(4) :
+        value.startsWith("lte.") ? row.attendance_date <= value.slice(4) : row.attendance_date === value.slice(3))
         && (admin || (customer.context.member_id && row.member_id === customer.context.member_id)))
         .map((row) => ({ row, identity: directoryRows.find((member) => member.gym_id === gymId && member.id === row.member_id) }))
         .filter(({ identity }) => (!isLog || identity) && (!pattern || pattern.test(identity.full_name) || pattern.test(identity.member_number)))
@@ -1256,8 +1609,9 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       }
       const offset = Number(params.get("offset"));
       const candidateLookup = projection === "id,full_name,member_number" && params.get("limit") === "8" && params.get("status") === "eq.active";
+      const order = params.get("order");
       if (!candidateLookup && (!/^(id,)?full_name,member_number,status$/.test(projection ?? "")
-        || params.get("order") !== "full_name.asc,member_number.asc"
+        || !["full_name.asc,member_number.asc", "full_name.desc,member_number.asc", "member_number.asc"].includes(order)
         || params.get("limit") !== "21" || !params.has("offset") || !Number.isSafeInteger(offset) || offset < 0)) {
         return fail(400, "unexpected_directory_projection");
       }
@@ -1268,7 +1622,8 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       const search = quoted && new RegExp(quoted[1].replace(/\\(.)/g, "$1"), "iu");
       return send(200, directoryRows.filter((row) => row.gym_id === gymId && (!status || row.status === status)
         && (!search || search.test(row.full_name) || search.test(row.member_number)))
-        .sort((a, b) => a.full_name.localeCompare(b.full_name) || a.member_number.localeCompare(b.member_number))
+        .sort((a, b) => (order === "member_number.asc" ? 0 : (order?.startsWith("full_name.desc") ? -1 : 1)
+          * a.full_name.localeCompare(b.full_name)) || a.member_number.localeCompare(b.member_number))
         .slice(offset, offset + (candidateLookup ? 8 : 21))
         .map(({ id, full_name, member_number, status }) => ({
           ...(projection.startsWith("id,") ? { id } : {}), full_name, member_number, status,
@@ -1280,6 +1635,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   origin = "http://127.0.0.1:" + await listen(server);
   return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests, settingsRows, planRows,
     assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState, workouts, classes, billing, reports, platform, crm, retention, branding,
+    communicationInboxCalls, dashboardSummaryReads, trainerBriefReads, notifications,
     tenantId(name) { return tenantFixtures.get(tenantEmail(name)).id; },
     get recoveryLink() { return recoveryLink; },
     revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; },
@@ -1289,7 +1645,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
     } };
 }
 
-function browser(origin) {
+function createBrowser(origin, fetch) {
   const cookies = new Map();
   return {
     async request(path, form, extraHeaders) {
@@ -1362,13 +1718,39 @@ function loopbackEnvironment() {
 
 export { demoLedgerMoney, fakeAuth, fixturePassword, gymA, gymB, suspendedGym, emptyGym, loopbackEnvironment, portal, tenantEmail };
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) test("Studio Precision authentication and authorization through Next.js and Supabase SSR", { timeout: 900_000 }, async (t) => {
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) test("Studio Precision authentication and authorization through Next.js and Supabase SSR", { timeout: integrationTimeoutMs }, async (t) => {
+  const diagnosticsFile = process.env.STUDIO_INTEGRATION_DIAGNOSTICS;
+  const diagnostics = integrationDiagnostics(diagnosticsFile);
+  const fixtureShutdown = new AbortController();
+  const onAbort = () => diagnostics.emit("parent_abort", { outstandingRequests: diagnostics.outstanding() });
+  t.signal.addEventListener("abort", onAbort, { once: true });
+  diagnostics.emit("suite_start", { parentTimeoutMs: integrationTimeoutMs });
+  if (process.env.STUDIO_INTEGRATION_ISOLATED === "1" || process.env.GITHUB_ACTIONS === "true") {
+    assert(globalThis[Symbol.for("studio.integration.loopback")] && diagnosticsFile, "Guarded integration must preload the loopback transport and enable diagnostics");
+  }
   const auth = await fakeAuth();
-  t.after(() => auth.server.close());
+  t.after(async () => {
+    t.signal.removeEventListener("abort", onAbort);
+    diagnostics.emit("fixture_shutdown", { outstandingRequests: diagnostics.outstanding() });
+    fixtureShutdown.abort();
+    const closed = new Promise((resolve) => auth.server.close(resolve));
+    auth.server.closeAllConnections();
+    await closed;
+  });
   const portProbe = createServer();
   const port = await listen(portProbe);
   const origin = "http://127.0.0.1:" + port;
   await new Promise((resolve) => portProbe.close(resolve));
+  assert.match(auth.origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+  const fetch = (url, init = {}) => {
+    assert.equal(new URL(url).origin, origin, "Integration requests must target the local application fixture");
+    const signals = [t.signal, fixtureShutdown.signal, init.signal ?? AbortSignal.timeout(90_000)];
+    const signal = AbortSignal.any(signals);
+    signal.throwIfAborted();
+    return globalThis.fetch(url, { ...init, signal });
+  };
+  const browser = (url) => createBrowser(url, fetch);
+  const scenario = (name, run) => diagnostics.scenario(t, name, run);
 
   // An ignored checkout resolves the installed dependencies through its parent.
   // Each run still has its own sources, environment, build output and ports.
@@ -1386,9 +1768,11 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       app.kill();
       await exited;
     }
+    await diagnostics.compileTrace(join(workspace, ".next", "dev", "trace"));
     if (dirname(await realpath(workspace)) === scratch) {
       await rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
+    diagnostics.finish();
   });
   await Promise.all(["src", "public", "package.json", "package-lock.json", "tsconfig.json"].map((file) =>
     cp(join(project, file), join(workspace, file), { recursive: true })));
@@ -1415,6 +1799,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     };
   `);
 
+  diagnostics.emit("fixture_spawn");
   app = spawn(process.execPath, [require.resolve("next/dist/bin/next"), "dev", "--turbopack", "--hostname", "127.0.0.1", "--port", String(port)], {
     cwd: workspace,
     env: { ...loopbackEnvironment(), NODE_ENV: "development", STUDIO_PAYMENT_SIMULATOR: "0", STUDIO_EXERCISE_MEDIA: "0",
@@ -1425,10 +1810,15 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   });
   let appLog = "";
   app.once("exit", (code, signal) => {
+    diagnostics.emit("fixture_exit", { code, expected: stoppingApp, outstandingRequests: diagnostics.outstanding() });
     if (!stoppingApp) t.diagnostic(`Local Next.js fixture exited before cleanup (code ${code}, signal ${signal})\n${appLog}`);
   });
   for (const stream of [app.stdout, app.stderr]) {
     stream.on("data", (chunk) => { appLog = (appLog + chunk.toString()).slice(-12000); });
+    if (diagnosticsFile) createInterface({ input: stream, crlfDelay: Infinity }).on("line", (line) => {
+      if (/^STUDIO_INTEGRATION_(?:EGRESS_DENIED|REGISTRY_BLOCKED)$/.test(line)) process.stderr.write(`${line}\n`);
+      diagnostics.compile(line);
+    });
   }
   let fixtureLoginPage;
   for (let attempt = 0; ; attempt++) {
@@ -1444,12 +1834,14 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     }
     assert.equal(response.status, 200, appLog);
     fixtureLoginPage = { body: await response.text() };
+    diagnostics.emit("fixture_ready");
     break;
   }
 
-  await t.test("protects direct access and serves the public landing and access request", async () => {
+  await scenario("protects direct access and serves the public landing and access request", async () => {
     const fresh = browser(origin);
     assertRedirect(await fresh.request("/account"), "/login?status=session-required");
+    assertRedirect(await fresh.request("/profile"), "/login?status=session-required");
     assertRedirect(await fresh.request("/update-password"), expiredPath);
     const landing = await fresh.request("/");
     assert.equal(landing.status, 200);
@@ -1467,7 +1859,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.ok(signup.body.includes("Onboarding preview"));
   });
 
-  await t.test("validates credentials, sets private cookies, and signs out", async () => {
+  await scenario("validates credentials, sets private cookies, and signs out", async () => {
     const visitor = browser(origin);
     const login = await visitor.request("/login");
     const submit = (email, password) => visitor.request("/login", formData(login, { email, password }));
@@ -1498,7 +1890,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assertRedirect(await visitor.request("/account"), "/login?status=session-required");
   });
 
-  await t.test("refreshes an expired token and forwards the replacement cookie", async () => {
+  await scenario("refreshes an expired token and forwards the replacement cookie", async () => {
     const visitor = browser(origin);
     const login = await visitor.request("/login");
     const count = auth.counts.refresh;
@@ -1521,7 +1913,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.doesNotMatch(sessionEnded.body, /revoked@example\.test/);
   });
 
-  await t.test("requests a private recovery link, checks PKCE and purpose, and resets the password", async () => {
+  await scenario("requests a private recovery link, checks PKCE and purpose, and resets the password", async () => {
     const recoveryPath = "/login?mode=recovery";
     const requester = browser(origin);
     const page = await requester.request(recoveryPath);
@@ -1541,6 +1933,9 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assertRedirect(await requester.request("/auth/recovery?code=old-proof"), expiredPath);
     assertRedirect(await requester.request("/auth/recovery?code=valid-code&next=https://outside.example"), "/update-password");
     assertRedirect(await requester.request("/account"), "/update-password");
+    const profileReads = auth.counts.dataRequests;
+    assertRedirect(await requester.request("/profile"), "/update-password");
+    assert.equal(auth.counts.dataRequests, profileReads);
     assertRedirect(await requester.request("/?next=/platform"), "/update-password");
 
     const update = await requester.request("/update-password");
@@ -1582,7 +1977,37 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.ok(!result.body.includes('id="role-heading"'));
   }
 
-  await t.test("routes verified root sessions to a single workspace or the authorized selector", async () => {
+  await scenario("edits an account profile only through the signed-in identity", async () => {
+    const path = "/profile";
+    const admin = await signInTenant("gym-admin");
+    const other = await signInTenant("other-admin");
+    const initial = await admin.request(path);
+    assert.equal(initial.status, 200);
+    assert.match(initial.headers.get("cache-control"), /\bno-store\b/);
+    assert.match(initial.body, /Email verified/);
+    const fields = { fullName: "  Synthetic Profile  ", phone: "  +92 300 1234567  " };
+    const beforeInvalid = auth.counts.dataRequests;
+    const invalid = await admin.request(path, formData(initial, { fullName: " ", phone: "invalid" }));
+    assert.match(invalid.body, /Enter your display name/);
+    assert.match(invalid.body, /Enter a phone number/);
+    const forged = formData(initial, fields);
+    forged.append("role", "gym_admin");
+    forged.append("user_id", randomUUID());
+    assert.match((await admin.request(path, forged)).body, /Could not save your profile/);
+    assert.equal(auth.counts.dataRequests, beforeInvalid);
+    const saved = await admin.request(path, formData(initial, fields));
+    assert.match(saved.body, /Your profile was saved/);
+    const reloaded = await admin.request(path);
+    assert.match(reloaded.body, /value="Synthetic Profile"/);
+    assert.match(reloaded.body, /value="\+92 300 1234567"/);
+    assert.doesNotMatch((await other.request(path)).body, /Synthetic Profile|1234567/);
+    const updated = await admin.request(path, formData(reloaded, { fullName: "Updated Synthetic Profile", phone: "" }));
+    assert.match(updated.body, /Your profile was saved/);
+    assert.doesNotMatch((await admin.request(path)).body, /1234567/);
+    assertRedirect(await browser(origin).request(path, formData(initial, fields)), "/login?status=session-required");
+  });
+
+  await scenario("routes verified root sessions to a single workspace or the authorized selector", async () => {
     const home = async (visitor, destination, path = "/", headers) => {
       const result = await visitor.request(path, undefined, headers);
       assert.equal(result.status, 307);
@@ -1648,7 +2073,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.ok(result.body.includes(">Sign out</button>"));
   }
 
-  await t.test("protects direct portal requests and permits the active Gym Admin role", async () => {
+  await scenario("protects direct portal requests and permits the active Gym Admin role", async () => {
     const before = auth.counts.membership;
     assertRedirect(await browser(origin).request(portal(gymA, "admin")), "/login?status=session-required");
     assert.equal(auth.counts.membership, before);
@@ -1665,9 +2090,9 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assertDenied(await admin.request(portal(gymA, "admin")), gymA);
   });
 
-  await t.test("shows only the authorized gym's workspace counts and omits unavailable metrics", async () => {
-    const countsIn = (page) => Object.fromEntries([...page.body.matchAll(/<dt[^>]*>([\s\S]*?)<\/dt><dd[^>]*>([^<]+)<\/dd>/g)]
-      .map(([, label, value]) => [label.replace(/<[^>]*>/g, ""), value]));
+  await scenario("shows only the authorized gym's workspace counts and omits unavailable metrics", async () => {
+    const countsIn = (page) => Object.fromEntries(Array.from(page.body.replace(/<script[\s\S]*?<\/script>/g,"").replaceAll("<!-- -->","")
+      .matchAll(/<dd\b[^>]*\bdata-workspace-metric="([^"]+)"[^>]*>([\d,]+)<\/dd>/g),([,label,value])=>[decodeAttribute(label),value]));
     const gymUrl = portal(gymA, "admin");
     const admin = await signInTenant("directory-admin");
     const before = await admin.request(gymUrl);
@@ -1688,17 +2113,26 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     auth.settingsRows.set(gymA.id, { ...oldSettings, timezone: zone });
     auth.attendanceState.ready = true;
     auth.attendanceRows.push(
-      { gym_id: gymA.id, member_id: activeMember.id, attendance_date: date },
-      { gym_id: gymA.id, member_id: activeMember.id, attendance_date: "2020-01-01" },
-      { gym_id: gymB.id, member_id: foreignMember.id, attendance_date: date },
+      { gym_id: gymA.id, member_id: activeMember.id, attendance_date: date, checked_in_at:new Date().toISOString(),timezone:zone },
+      { gym_id: gymA.id, member_id: activeMember.id, attendance_date: "2020-01-01",checked_in_at:"2020-01-01T11:00:00Z",timezone:zone },
+      { gym_id: gymB.id, member_id: foreignMember.id, attendance_date: date,checked_in_at:new Date().toISOString(),timezone:zone },
     );
     auth.planRows.push({ gym_id: gymA.id, status: "active" }, { gym_id: gymA.id, status: "inactive" }, { gym_id: gymB.id, status: "active" });
     try {
       const ready = await admin.request(gymUrl);
       assert.ok(ready.body.includes(`dateTime="${date}"`));
-      assert.deepEqual(countsIn(ready), { "Today’s check-ins": "1", "Total members": "25", "Active plans": "1" });
+      assert.deepEqual(countsIn(ready), { "Today’s check-ins": "1", "Total members": "24", "Active plans": "1",
+        "Active member records":"24","Members with active terms":"9","Expired memberships":"4","Expiring in 14 days":"3",
+        "Active trainers":"2","New members this month":"6" });
+      assert.match(ready.body,/Recent registrations/);
+      assert.match(ready.body,/Most-used current plans/);
+      assert.match(ready.body,/Fixture strength plan/);
+      assert.match(ready.body,/Today’s attendance log/);
+      assert.match(ready.body,/Selected-period activity/);
+      assert.match(ready.body,/Outstanding through period close/);
       const limited = await signInTenant("directory-grant-missing");
       const partial = await limited.request(gymUrl);
+      assert.doesNotMatch(partial.body,/Recent registrations|Most-used current plans/);
       assert.doesNotMatch(partial.body, /Total members|42501/);
       assert.equal(countsIn(partial)["Active plans"], "1");
       assert.ok(partial.body.includes(`href="${gymUrl}/members"`));
@@ -1711,7 +2145,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     }
   });
 
-  await t.test("rejects a signed anonymous Auth identity before querying any membership", async () => {
+  await scenario("rejects a signed anonymous Auth identity before querying any membership", async () => {
     const visitor = await signInTenant("anonymous-auth");
     const before = auth.counts.membership;
     assertRedirect(await visitor.request("/account"), "/login?status=session-required");
@@ -1719,22 +2153,52 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal(auth.counts.membership, before);
   });
 
-  await t.test("prevents role switching regardless of user metadata and enables each assigned portal", async () => {
+  await scenario("prevents role switching regardless of user metadata and enables each assigned portal", async () => {
     const trainer = await signInTenant("trainer");
     const requestsBefore = auth.counts.dataRequests;
     const membershipsBefore = auth.counts.membership;
     const attendanceBefore = auth.attendanceState.reads;
     const brandingBefore = auth.counts.brandingReads;
-    const trainerPage = await trainer.request(portal(gymA, "trainer"));
+    const inboxBefore = auth.communicationInboxCalls.length;
+    const summaryBefore = auth.dashboardSummaryReads.length;
+    const briefBefore = auth.trainerBriefReads.length;
+    const trainerId = auth.tenantId("trainer");
+    auth.workouts.workout_templates.push(
+      { id:randomUUID(),gym_id:gymA.id,author_id:trainerId,name:"Recent coaching template",updated_at:new Date().toISOString() },
+      { id:randomUUID(),gym_id:gymA.id,author_id:auth.tenantId("workout-trainer"),name:"Other coach template",updated_at:new Date().toISOString() },
+    );
+    const start = new Date(Date.now()+86_400_000).toISOString();
+    const trainerSession = { id:randomUUID(),type_id:randomUUID(),gym_id:gymA.id,trainer:trainerId,title:"Confirmed coaching session",
+      description:"",instructor:"Jordan",timezone:"Asia/Karachi",starts_at:start,ends_at:new Date(Date.now()+90_000_000).toISOString(),
+      capacity:6,revision:1,cancelled_at:null,status:"Scheduled",instructor_available:true,
+      local_start:start.slice(0,16),booked:0,editable:false,own_booking:null,eligible:false };
+    auth.classes.sessions.push(trainerSession,{...trainerSession,id:randomUUID(),trainer:auth.tenantId("class-trainer"),title:"Other coach session"});
+    let trainerPage;
+    try {
+      trainerPage = await trainer.request(portal(gymA, "trainer"));
+    } finally {
+      auth.workouts.workout_templates.splice(-2);
+      auth.classes.sessions.splice(-2);
+    }
     assertPortal(trainerPage, gymA, "Trainer", "Good to see you, Jordan");
     assert.match(trainerPage.body, /Assigned members/);
     assert.match(trainerPage.body, /No assigned members yet/);
+    assert.match(trainerPage.body, /Recent coaching template/);
+    assert.match(trainerPage.body, /Confirmed coaching session/);
+    assert.doesNotMatch(trainerPage.body, /Other coach template|Other coach session/);
     assert.doesNotMatch(trainerPage.body, /Strength fundamentals|Preview data/);
     assertDenied(await trainer.request(portal(gymA, "admin") + "?role=gym_admin"), gymA);
     assertDenied(await trainer.request(portal(gymA, "member")), gymA);
 
     const member = await signInTenant("member");
-    const memberPage = await member.request(portal(gymA, "member"));
+    const attendanceReady=auth.attendanceState.ready;
+    auth.attendanceState.ready=true;
+    let memberPage;
+    try {
+      memberPage=await member.request(portal(gymA, "member"));
+    } finally {
+      auth.attendanceState.ready=attendanceReady;
+    }
     assertPortal(memberPage, gymA, "Member", "Welcome back, Riley");
     assert.match(memberPage.body, /Membership overview/);
     assert.match(memberPage.body, /Member tools/);
@@ -1743,13 +2207,24 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assertDenied(await member.request(portal(gymA, "trainer")), gymA);
     assertDenied(await member.request(portal(gymB, "member")), gymB);
     const attendanceReads = auth.attendanceState.reads - attendanceBefore;
-    assert.equal(attendanceReads, 1, "Only the authorized Member portal reads attendance");
+    assert.equal(attendanceReads, 2, "Only the authorized Member portal reads attendance and the gym-local month total");
     const brandingReads = auth.counts.brandingReads - brandingBefore;
     assert.equal(brandingReads, 2, "Only the two authorized portals read branding once each");
-    assert.equal(auth.counts.dataRequests - requestsBefore, auth.counts.membership - membershipsBefore + 6 + attendanceReads + brandingReads);
+    const inboxReads = auth.communicationInboxCalls.slice(inboxBefore);
+    assert.deepEqual(inboxReads, [{ actorId: auth.tenantId("member"), gymId: gymA.id, role: "member" }],
+      "Only the signed-in Member reads the inbox for their own active gym and role");
+    const summaryReads = auth.dashboardSummaryReads.slice(summaryBefore).sort((a,b)=>a.kind.localeCompare(b.kind));
+    assert.deepEqual(summaryReads,["announcement_board","attendance_month","member_workspace_balance","member_workspace_schedule"]
+      .map(kind=>({kind,actorId:auth.tenantId("member"),gymId:gymA.id})));
+    const briefReads=auth.trainerBriefReads.slice(briefBefore).sort((a,b)=>a.kind.localeCompare(b.kind));
+    assert.deepEqual(briefReads,["class_board","staff_class_calendar","workout_templates"]
+      .map(kind=>({kind,actorId:trainerId,gymId:gymA.id})));
+    assert.equal(auth.counts.dataRequests - requestsBefore,
+      auth.counts.membership - membershipsBefore + 6 + attendanceReads + brandingReads + inboxReads.length
+      + summaryReads.filter(row=>row.kind !== "attendance_month").length + briefReads.length);
   });
 
-  await t.test("assigns, reassigns, searches and ends primary trainer assignments without losing history", async () => {
+  await scenario("assigns, reassigns, searches and ends primary trainer assignments without losing history", async () => {
     const admin = await signInTenant("trainer-assignment-admin");
     const a = await signInTenant("trainer-assignment-a");
     const b = await signInTenant("trainer-assignment-b");
@@ -1811,7 +2286,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match((await admin.request(`${trainers(gymA)}/${bId}?history=1`)).body, /Member 01/);
   });
 
-  await t.test("protects trainer routes and assignment actions against forged scope and stale access", async () => {
+  await scenario("protects trainer routes and assignment actions against forged scope and stale access", async () => {
     const admin = await signInTenant("trainer-assignment-admin");
     const memberPath = profile(gymA, activeMember);
     const form = await admin.request(memberPath);
@@ -1861,7 +2336,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     }
   });
 
-  await t.test("creates a workout prescription, schedules it, and logs training through the verified member session", async () => {
+  await scenario("creates a workout prescription, schedules it, and logs training through the verified member session", async () => {
     const admin = await signInTenant("workout-admin");
     const trainer = await signInTenant("workout-trainer");
     const member = await signInTenant("workout-member");
@@ -1898,7 +2373,8 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     const builder = await trainer.request(templatePath);
     assert.match(builder.body,/Build a workout template/);
     const prescription = [{ exercise_id:exercise.id,sets:"1",target:"8",rest_seconds:"45",weight_kg:"17.50",notes:"Keep your knees aligned" }];
-    assert.match((await trainer.request(templatePath,formData(builder,{ name:"Lower Body",notes:"Warm up for five minutes",items:JSON.stringify(prescription) }))).body,/Saved to your gym/);
+    assert.match((await trainer.request(templatePath,formData(builder,{name:"Lower Body",notes:"Warm up for five minutes",
+      goal:"Build lower-body strength",weeks:"4",schedule:"Mondays and Thursdays",items:JSON.stringify(prescription)}))).body,/Saved to your gym/);
     const [template] = auth.workouts.workout_templates;
     assert.equal(template.revision,1);
     assert.equal(auth.workouts.workout_template_items[0].weight_kg,"17.50");
@@ -1906,7 +2382,8 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     auth.trainerAssignments.push(link);
     assert.match((await trainer.request(assignedMember(gymA,activeMember))).body,/Member workouts/);
     const form = await trainer.request(forMember);
-    const payload = formData(form,{ template:template.id + ":1",date:calendarDateInZone("America/New_York") });
+    const workoutDay=calendarDateInZone("America/New_York");
+    const payload = formData(form,{template:template.id+":1",date:workoutDay,through:workoutDay});
     assert.match((await trainer.request(forMember,payload)).body,/Workout assigned/);
     assert.match((await trainer.request(forMember,payload)).body,/entry is already saved/);
     assert.equal(auth.workouts.workout_assignments.length,1);
@@ -1919,6 +2396,8 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match(session.body,/Lower Body/);
     assert.match(session.body,/Box squat/);
     assert.match(session.body,/Warm up for five minutes/);
+    assert.match(session.body,/Build lower-body strength/);
+    assert.match(session.body,/Target end/);
     assert.match(session.body,/Keep your knees aligned/);
     assert.match(session.body,/youtube\.com\/watch\?v=AbCdEf123_-/);
     const record = formData(session,{ performed:"7",weight:"17.25" });
@@ -1931,13 +2410,47 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     await member.request(detail,complete);
     assert.match((await member.request(detail)).body,/Completed/);
     assert.match((await admin.request(adminBase + "/" + workout.id)).body,/Completed/);
+    const profilePath=profile(gymA,activeMember);
+    const training=await admin.request(profilePath+"?section=workouts");
+    assert.match(training.body,/Workout assignments/);
+    assert.match(training.body,/Completed/);
+    assert.match(training.body,/Fixture Coach/);
+    assert.ok(training.body.includes(adminBase+"/"+workout.id));
+    const activity=await admin.request(profilePath+"?section=activity");
+    assert.match(activity.body,/Workout assigned/);
+    assert.match(activity.body,/Workout completed/);
+    assert.doesNotMatch(activity.body,/Warm up for five minutes/);
+    assertDenied(await trainer.request(profilePath+"?section=activity"),gymA);
+    assert.match((await admin.request(profile(gymA,foreignMember)+"?section=workouts")).body,/Member not found/);
+    const second=auth.directoryRows.find(row=>row.gym_id===gymA.id&&row.status==="active"&&row.id!==activeMember.id);
+    const secondLink={...link,id:randomUUID(),member_id:second.id};
+    auth.trainerAssignments.push(secondLink);
+    const groupPath=trainerBase+"?view=assignments";
+    try {
+      const group=await trainer.request(groupPath);
+      const nextDay=new Date(Date.parse(workoutDay)+86_400_000).toISOString().slice(0,10);
+      const groupData=formData(group,{template:template.id+":1",date:nextDay,through:nextDay},"Assign to selected members");
+      groupData.append("members",activeMember.id);
+      groupData.append("members",second.id);
+      const forbidden= new FormData();
+      for(const [key,value] of groupData) forbidden.append(key,value);
+      forbidden.append("members",foreignMember.id);
+      assert.match((await trainer.request(groupPath,forbidden)).body,/does not allow this action/);
+      assert.equal(auth.workouts.workout_assignments.length,1);
+      assert.match((await trainer.request(groupPath,groupData)).body,/Workout assigned/);
+      assert.match((await trainer.request(groupPath,groupData)).body,/entry is already saved/);
+      assert.equal(auth.workouts.workout_assignments.length,3);
+    } finally {
+      auth.workouts.workout_assignments.splice(1);
+      auth.trainerAssignments.splice(auth.trainerAssignments.indexOf(secondLink),1);
+    }
     link.ended_at = fixtureUpdatedAt;
     assert.match((await trainer.request(trainerBase + "/" + workout.id)).body,/Workout not available/);
     assert.match((await member.request(detail)).body,/Completed/);
     assert.equal(auth.workouts.workout_set_logs.length,1);
   });
 
-  await t.test("publishes a local class, books and releases a seat, and preserves the cancelled roster", async () => {
+  await scenario("publishes a local class, books and releases a seat, and preserves the cancelled roster", async () => {
     const admin=await signInTenant("class-admin");
     const trainer=await signInTenant("class-trainer");
     const member=await signInTenant("class-member");
@@ -1990,9 +2503,20 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match(roster.body,/Cancelled by member/);
     assert.match(roster.body,/Class cancelled/);
     assert.equal(auth.classes.bookings.length,2);
+    const calendarQuery="?view=month&date="+session.starts_at.slice(0,10);
+    const adminCalendar=await admin.request(adminPath+"/calendar"+calendarQuery);
+    assert.match(adminCalendar.body,/Class calendar/);
+    assert.match(adminCalendar.body,/Mat Mobility/);
+    assert.match(adminCalendar.body,/Cancelled/);
+    assert.match(adminCalendar.body,/All instructors/);
+    assert.match((await trainer.request(trainerPath+"/calendar"+calendarQuery)).body,/Mat Mobility/);
+    assert.doesNotMatch((await trainer.request(trainerPath+"/calendar"+calendarQuery)).body,/All instructors|QA Class Member/);
+    assert.match((await admin.request(adminPath+"/calendar"+calendarQuery+"&trainer="+filterTrainer)).body,/Choose a valid date, view, and instructor/);
+    assert.doesNotMatch((await member.request(memberPath+"/calendar"+calendarQuery)).body,/Mat Mobility/);
+    assertDenied(await trainer.request(portal(gymB,"trainer")+"/classes/calendar"),gymB);
   });
 
-  await t.test("records exact offline payments, filters the ledger, and preserves a reversed receipt", async () => {
+  await scenario("records exact offline payments, filters the ledger, and preserves a reversed receipt", async () => {
     const admin=await signInTenant("billing-admin");
     const member=await signInTenant("billing-member");
     const other=await signInTenant("workout-other");
@@ -2039,10 +2563,14 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     const path="/"+auth.billing.entries[0].id;
     const memberReceipt=await member.request(memberPath+path);
     assert.match(memberReceipt.body,/SP-000001/);
-    assert.doesNotMatch(memberReceipt.body,/QA private cash drawer memo|Confirm reversal/);
+    assert.match(memberReceipt.body,/Print or save as PDF/);
+    assert.match(memberReceipt.body,/Gym staff/);
+    assert.doesNotMatch(memberReceipt.body,/QA private cash drawer memo|Confirm reversal|Fixture Recorder/);
     assert.match((await other.request(memberPath+path)).body,/Receipt unavailable/);
     const receipt=await admin.request(adminPath+path);
     assert.match(receipt.body,/QA private cash drawer memo/);
+    assert.match(receipt.body,/Fixture Recorder/);
+    assert.match(receipt.body,/class="print:hidden"><dt[^>]*>Internal note/);
     await admin.request(adminPath+path,formData(receipt,{memo:"Offline QA correction"}));
     assert.equal(auth.billing.entries.length,2);
     assert.equal(auth.billing.entries[1].reversal_of,auth.billing.entries[0].id);
@@ -2051,7 +2579,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal(auth.billing.entries[0].amount_minor,"333");
   });
 
-  await t.test("gates online payment routes and keeps the simulator off by default", async () => {
+  await scenario("gates online payment routes and keeps the simulator off by default", async () => {
     const admin = await signInTenant("billing-admin");
     const member = await signInTenant("billing-member");
     const trainer = await signInTenant("trainer");
@@ -2070,13 +2598,16 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal(notification.status, 404);
   });
 
-  await t.test("scopes the inbox and delivery workspace and saves recipient preferences", async () => {
+  await scenario("scopes the inbox and delivery workspace and saves recipient preferences", async () => {
     const member = await signInTenant("billing-member");
     const admin = await signInTenant("billing-admin");
     const trainer = await signInTenant("trainer");
     const memberPath = portal(gymA, "member") + "/notifications";
     const adminPath = portal(gymA, "admin") + "/notifications";
     assertRedirect(await browser(origin).request(memberPath), "/login?status=session-required");
+    const inactiveStream = await member.request(memberPath + "/stream");
+    assert.equal(inactiveStream.status, 404);
+    assert.match(inactiveStream.headers.get("cache-control"), /private.*no-store/);
     assertDenied(await member.request(adminPath), gymA);
     assertDenied(await member.request(portal(gymB, "member") + "/notifications"), gymB);
     const inbox = await member.request(memberPath);
@@ -2086,7 +2617,15 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match(dashboard.body, /Recent notifications/);
     assert.match(dashboard.body, /Online payment verified/);
     assert.match(dashboard.body, /Open notification inbox/);
-    const mark = formData(inbox, {}, "Mark all as read");
+    const stored=auth.notifications.get(gymA.id+":"+auth.tenantId("billing-member"));
+    const sample=stored.items[0];
+    stored.items.push({...sample,id:randomUUID(),kind:"membership_renewed",category:"service"});
+    const two=await member.request(memberPath);
+    assert.match(two.body,/2 unread/);
+    assert.match(two.body,/View membership/);
+    assert.match((await member.request(memberPath,formData(two,{},"Mark as read"))).body,/Read status saved/);
+    assert.equal(stored.items.filter(item=>item.read).length,1);
+    const mark = formData(await member.request(memberPath), {}, "Mark all as read");
     assert.match((await member.request(memberPath, mark)).body, /Read status saved/);
     const caughtUp = await member.request(memberPath);
     assert.match(caughtUp.body, /caught up/);
@@ -2105,7 +2644,59 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal((await fetch(origin + "/api/communications/simulator", { method: "POST", body: "{}" })).status, 404);
   });
 
-  await t.test("enforces platform MFA and capabilities, onboards the first Admin, and gates tenant access on suspension", async () => {
+  await scenario("requires fresh MFA and the explicit capability for the platform user directory", async () => {
+    const path = "/platform/users?"+new URLSearchParams({q:"Directory",status:"active",role:"member",gym:"fixture-gym"});
+    const operator = await signInTenant("platform-directory");
+    const auditor = await signInTenant("platform-auditor");
+    assertRedirect(await browser(origin).request(path),"/login?status=session-required");
+    assertRedirect(await operator.request(path),"/platform");
+    assertRedirect(await auditor.request("/platform",formData(await auditor.request("/platform"),{code:"123456"})),"/platform");
+    assert.match((await auditor.request(path)).body,/access denied\./);
+    assert.doesNotMatch((await auditor.request("/platform")).body,/href="\/platform\/users"/);
+    assertRedirect(await operator.request("/platform",formData(await operator.request("/platform"),{code:"123456"})),"/platform");
+    assert.match((await operator.request("/platform")).body,/href="\/platform\/users"/);
+    const result = await operator.request(path);
+    assert.match(result.body,/Directory Fixture/);
+    assert.match(result.body,/directory-fixture@example\.test/);
+    assert.match(result.body,/Email verified/);
+    assert.match(result.headers.get("cache-control"),/no-store/);
+    assert.doesNotMatch(result.body,/raw_app_meta_data|encrypted_password|recovery_token/);
+    assert.match((await operator.request(path+"&page=2")).body,/No accounts match/);
+  });
+
+  await scenario("publishes an announcement to eligible members and archives it without showing drafts", async () => {
+    const admin = await signInTenant("announcement-admin");
+    const reader = await signInTenant("announcement-reader");
+    const outsider = await signInTenant("member");
+    const path = portal(gymA,"admin")+"/announcements";
+    const memberPath = portal(gymA,"member")+"/announcements";
+    const today = calendarDateInZone("Asia/Karachi");
+    const time = new Date(today+"T00:00:00Z");
+    time.setUTCDate(time.getUTCDate()+2);
+    const fields = { title:"Synthetic announcement",message:"Member notice body",starts:today,expires:time.toISOString().slice(0,10),
+      audience:"all" };
+    const page = await admin.request(path);
+    assert.ok(page.body.includes("plan list is unavailable"), "The announcement form remains usable when the plan query fails");
+    const form = formData(page,fields,"Save draft");
+    await admin.request(path,form);
+    const draft = await admin.request(path+"?status=draft");
+    assert.match(draft.body,/Synthetic announcement/);
+    assert.doesNotMatch((await reader.request(memberPath)).body,/Member notice body/);
+    const publish = formData(draft,{confirm:"yes"},">Publish<");
+    const denied = await outsider.request(path,publish);
+    assert.match(denied.body,/Workspace access denied|Gym Admin access is required/);
+    assert.match((await admin.request(path+"?status=draft")).body,/Synthetic announcement/);
+    assert.doesNotMatch((await reader.request(memberPath)).body,/Member notice body/);
+    await admin.request(path,publish);
+    assert.match((await reader.request(memberPath)).body,/Member notice body/);
+    assert.doesNotMatch((await outsider.request(memberPath)).body,/Member notice body/);
+    const published = await admin.request(path+"?status=published");
+    await admin.request(path,formData(published,{confirm:"yes"},">Archive<"));
+    assert.doesNotMatch((await reader.request(memberPath)).body,/Member notice body/);
+    assert.match((await admin.request(path+"?status=archived")).body,/Synthetic announcement/);
+  });
+
+  await scenario("enforces platform MFA and capabilities, onboards the first Admin, and gates tenant access on suspension", async () => {
     const visitor = browser(origin);
     const tenantAdmin = await signInTenant("platform-tenant-admin");
     const wrongAccount = await signInTenant("platform-other");
@@ -2123,7 +2714,8 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assertRedirect(await operator.request("/platform",formData(step,{code:"123456"})), "/platform");
     const dashboard = await operator.request("/platform");
     assert.match(dashboard.body, /Total gyms/);
-    assert.match(dashboard.body, /No gyms are available on this page/);
+    assert.match(dashboard.body, /No gyms match these filters on this page/);
+    assert.match(dashboard.body, /Tenant growth/);
     const provision = {
       displayName:"Synthetic Platform Studio",slug:"platform-fixture",timezone:"Asia/Karachi",
       currency:"PKR",email:tenantEmail("platform-invitee"),state:"active",
@@ -2139,6 +2731,15 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match((await operator.request("/platform",requestForm)).body, /already prepared/);
     assert.equal(auth.platform.gyms.length,1);
     const [gym] = auth.platform.gyms;
+    const detailPath = "/platform/gyms/" + gym.id;
+    assert.match((await operator.request("/platform")).body, new RegExp(detailPath));
+    const detail = await operator.request(detailPath);
+    assert.match(detail.body, /Synthetic Platform Studio/);
+    assert.match(detail.body, /Tenant record/);
+    assert.match(detail.body, /Recent platform activity/);
+    const deniedDetail = await tenantAdmin.request(detailPath);
+    assert.match(deniedDetail.body, /Platform gym access denied/);
+    assert.doesNotMatch(deniedDetail.body, /Synthetic Platform Studio/);
     const invitation = gym.invitation;
     const invitePath = "/platform/join/" + invitation.id;
     assert.match((await operator.request("/platform?q=synthetic")).body, /Awaiting first Admin/);
@@ -2163,6 +2764,9 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assertDenied(await visitor.request(portal(gym,"admin")),gym);
     assertPortal(await tenantAdmin.request(portal(gymA,"admin")),gymA,"Gym Admin");
     const suspended = await operator.request("/platform");
+    const scopedDirectory=await operator.request("/platform?status=suspended&sort=newest");
+    assert.match(scopedDirectory.body,/Synthetic Platform Studio/);
+    assert.match(scopedDirectory.body,/Operational alerts/);
     assert.match((await operator.request("/platform",formData(suspended,{reason:"access_restored",confirm:"yes"},"Restore this gym"))).body, /Gym access restored/);
     assertPortal(await visitor.request(portal(gym,"admin")),gym,"Gym Admin");
     assertRedirect(await auditor.request("/platform",formData(await auditor.request("/platform"),{code:"123456"})), "/platform");
@@ -2170,14 +2774,19 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match(auditView.body, /Platform activity/);
     assert.match(auditView.body, /Gym suspended/);
     assert.doesNotMatch(auditView.body, /Open provisioning form|Review suspension/);
+    assert.match((await operator.request(detailPath)).body, /First Admin invitation/);
+    const auditDetail = await auditor.request(detailPath);
+    assert.match(auditDetail.body, /Recent platform activity/);
+    assert.doesNotMatch(auditDetail.body, /First Admin invitation|platform-invitee/);
     auth.platform.revoked = true;
     assert.match((await operator.request("/platform")).body, /Platform workspace access denied/);
+    assert.match((await operator.request(detailPath)).body, /Platform gym access denied/);
     const before = auth.platform.calls;
     await operator.request("/platform",requestForm);
     assert.equal(auth.platform.calls,before);
   });
 
-  await t.test("enforces nutrition portal authorization and validates food writes", async () => {
+  await scenario("enforces nutrition portal authorization and validates food writes", async () => {
     const admin = await signInTenant("billing-admin");
     const member = await signInTenant("billing-member");
     const trainer = await signInTenant("trainer");
@@ -2197,7 +2806,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.doesNotMatch((await member.request(library, formData(page, fields, "Save food"))).body, /Saved\./);
   });
 
-  await t.test("shows recorded retention evidence to the active Gym Admin and keeps other roles out", async () => {
+  await scenario("shows recorded retention evidence to the active Gym Admin and keeps other roles out", async () => {
     const admin = await signInTenant("billing-admin");
     const foreign = await signInTenant("other-admin");
     const trainer = await signInTenant("trainer");
@@ -2227,7 +2836,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     }
   });
 
-  await t.test("validates, saves and resets tenant branding and isolates authenticated workspaces", async () => {
+  await scenario("validates, saves and resets tenant branding and isolates authenticated workspaces", async () => {
     const path = settings(gymA) + "/branding";
     const foreignPath = settings(gymB) + "/branding";
     const admin = await signInTenant("billing-admin");
@@ -2266,7 +2875,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal(auth.branding.writes, 3);
   });
 
-  await t.test("publishes one platform manifest and an uncacheable worker on the shared host", async () => {
+  await scenario("publishes one platform manifest and an uncacheable worker on the shared host", async () => {
     const manifest = await fetch(origin + "/manifest.webmanifest");
     assert.equal(manifest.status, 200);
     assert.match(manifest.headers.get("content-type"), /manifest\+json/);
@@ -2289,7 +2898,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match(await worker.text(), /fetch\(request, \{ cache: "no-store" \}\)/);
   });
 
-  await t.test("protects CRM leads, validates writes and searches only the authorized gym", async () => {
+  await scenario("protects CRM leads, validates writes and searches only the authorized gym", async () => {
     const admin = await signInTenant("billing-admin");
     const foreign = await signInTenant("other-admin");
     const trainer = await signInTenant("trainer");
@@ -2329,7 +2938,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     finally { auth.crm.failure=null; }
   });
 
-  await t.test("protects the class waitlist forms and displays membership-scoped queue state", async () => {
+  await scenario("protects the class waitlist forms and displays membership-scoped queue state", async () => {
     const member = await signInTenant("class-member");
     const trainer = await signInTenant("class-trainer");
     const session = randomUUID();
@@ -2364,7 +2973,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     }
   });
 
-  await t.test("gates private exercise media and retains the authorized exercise library", async () => {
+  await scenario("gates private exercise media and retains the authorized exercise library", async () => {
     const trainer = await signInTenant("workout-trainer");
     const member = await signInTenant("workout-member");
     const id = randomUUID();
@@ -2388,7 +2997,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     }
   });
 
-  await t.test("protects personal progress measurements and exports at the verified member route", async () => {
+  await scenario("protects personal progress measurements and exports at the verified member route", async () => {
     const member = await signInTenant("billing-member");
     const trainer = await signInTenant("trainer");
     const admin = await signInTenant("billing-admin");
@@ -2411,7 +3020,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.deepEqual(JSON.parse(file.body).records, []);
   });
 
-  await t.test("reports tenant activity, reconciles payments, and exports only authorized totals", async () => {
+  await scenario("reports tenant activity, reconciles payments, and exports only authorized totals", async () => {
     const admin = await signInTenant("billing-admin");
     const trainer = await signInTenant("trainer");
     const member = await signInTenant("billing-member");
@@ -2419,8 +3028,10 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     const exportPath = path + "/export";
     const today = calendarDateInZone("Asia/Karachi");
     const before = auth.billing.entries.slice();
+    const assignmentsReady=auth.assignmentState.ready;
     const previousSettings = auth.settingsRows.get(gymA.id);
     auth.settingsRows.set(gymA.id, {...previousSettings, gym_id: gymA.id, timezone: "Asia/Karachi", currency: "USD"});
+    auth.assignmentState.ready=true;
     auth.billing.entries.splice(0, auth.billing.entries.length, {
       ...auth.billing.term, id: randomUUID(), obligation_id: auth.billing.term.id, receipt_number: "721",
       amount_minor: "250", method: "bank_transfer", reference: "Private reconciliation reference", reversal_of: null,
@@ -2445,11 +3056,47 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       assert.match(report.body, /aria-current="page"[^>]*>Overview/);
       assert.match((await admin.request(path + "?from=2026-05-15&to=2026-05-10")).body, /Choose a period of up to 366 days/);
 
+      const frequency=path+"?view=attendance&from="+today+"&to="+today;
+      const firstFrequency=await admin.request(frequency);
+      assert.match(firstFrequency.body,/Plan at time of visit/);
+      assert.match(firstFrequency.body,/Studio frequency plan/);
+      assert.ok(firstFrequency.body.includes(activeMember.member_number));
+      assert.doesNotMatch(firstFrequency.body,/Other gym fixture/);
+      const selectedFrequency=await admin.request(frequency+"&plan=9219ec74-9470-416b-8c8f-e6eafdc41323");
+      assert.match(selectedFrequency.body,/value="9219ec74-9470-416b-8c8f-e6eafdc41323" selected/);
+      assert.match((await admin.request(frequency+"&plan="+foreignMember.id)).body,/This plan is unavailable for the selected gym/);
+      assertDenied(await member.request(frequency),gymA);
+
+      const termDetail=portal(gymA,"admin")+"/memberships/"+auth.billing.term.id;
+      const allocations=await admin.request(termDetail);
+      const allocationMarkup=allocations.body.replaceAll("<!-- -->","");
+      assert.match(allocationMarkup,/Payment allocations and adjustments/);
+      assert.match(allocationMarkup,/Receipt SP-000721/);
+      assert.match(allocationMarkup,/Stored orientation/);
+      assert.match(allocationMarkup,/Private reconciliation reference/);
+      assert.match((await admin.request(termDetail+"?allocationsPage=2")).body,/No more allocations on this page/);
+      assertDenied(await trainer.request(termDetail),gymA);
+
       const ledger = await admin.request(path + "?view=ledger&q=B-100");
       assert.match(ledger.body, /QA Billing Member/);
       assert.match(ledger.body, /Private reconciliation reference/);
       assert.match((await admin.request(path + "?view=ledger&q=foreign-name")).body, /No payment entries match/);
       assert.match((await admin.request(path + "?view=ledger&from=2000-01-01")).body, /Choose a period of up to 366 days/);
+      const bank=await admin.request(path+"?view=ledger&method=bank_transfer&status=recorded&sort=oldest");
+      assert.match(bank.body,/Private reconciliation reference/);
+      assert.match((await admin.request(path+"?view=ledger&method=cash")).body,/No payment entries match/);
+      const reportPlan="9219ec74-9470-416b-8c8f-e6eafdc41323";
+      const byPlan=await admin.request(path+"?plan="+reportPlan);
+      assert.match(byPlan.body,/Studio frequency plan/);
+      assert.doesNotMatch(byPlan.body.replace(/<script[\s\S]*?<\/script>/g,""),/Workout completions/);
+      const byPlanCsv=await admin.request(exportPath+"?plan="+reportPlan);
+      assert.equal(byPlanCsv.status,200);
+      assert.match(byPlanCsv.body,/Studio frequency plan/);
+      assert.doesNotMatch(byPlanCsv.body,/Workout trend/);
+      const frequencyCsv=await admin.request(exportPath+"?view=attendance&from="+today+"&to="+today);
+      assert.equal(frequencyCsv.status,200);
+      assert.match(frequencyCsv.body,/Member number/);
+      assert.ok(frequencyCsv.body.includes(activeMember.member_number));
 
       const csv = await admin.request(exportPath);
       assert.equal(csv.status, 200);
@@ -2469,13 +3116,14 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       assert.match((await admin.request(path)).body, /Configure the gym timezone/);
     } finally {
       auth.reports.state = "ready";
+      auth.assignmentState.ready=assignmentsReady;
       auth.billing.entries.splice(0, auth.billing.entries.length, ...before);
       if (previousSettings) auth.settingsRows.set(gymA.id, previousSettings);
       else auth.settingsRows.delete(gymA.id);
     }
   });
 
-  await t.test("shows verified member snapshots and the closest renewal with scoped server pagination", async () => {
+  await scenario("shows verified member snapshots and the closest renewal with scoped server pagination", async () => {
     const member = await signInTenant("dashboard-member");
     const first = await member.request(portal(gymA, "member") + "?memberId=" + foreignMember.id);
     assertPortal(first, gymA, "Member", "Welcome back, Samira");
@@ -2487,6 +3135,12 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match(first.body, /Days remaining/);
     assert.match(first.body, /membershipPage=2#membership-history/);
     assert.match(first.body, /America\/New_York/);
+    assert.match(first.body,/Coach Avery/);
+    assert.match(first.body,/Mobility appointment/);
+    assert.match(first.body,/0<\/strong>.*visits.*this gym-local month/);
+    assert.match(first.body,/USD 8\.00/);
+    assert.match(first.body,/Coaching desk update/);
+    assert.match(first.body,/1 unread notification/);
     assert.doesNotMatch(first.body, /Birch future snapshot|Past plan 1<|Preview data|Studio visits|Metadata name|Mark as paid/);
     const second = await member.request(portal(gymA, "member") + "?membershipPage=2");
     assert.match(second.body, /My current snapshot/);
@@ -2497,11 +3151,28 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match(anotherGym.body, /data-membership-status="Upcoming"/);
     assert.match(anotherGym.body, /Birch future snapshot/);
     assert.doesNotMatch(anotherGym.body, /My current snapshot|Past plan/);
+    assert.match(anotherGym.body,/No trainer assigned/);
+    assert.match(anotherGym.body,/No upcoming bookings/);
+    assert.doesNotMatch(anotherGym.body,/Coach Avery|Mobility appointment|Coaching desk update/);
+    const detailPath=portal(gymA,"member")+"/membership";
+    assert.match(first.body,/Open membership details/);
+    const details=await member.request(detailPath+"?memberId="+foreignMember.id);
+    assert.match(details.body,/My membership/);
+    assert.match(details.body,/My current snapshot/);
+    assert.match(details.body,/Previously purchased locker access/);
+    assert.match(details.body,/Two coaching orientations/);
+    assert.match((await member.request(detailPath+"?membershipPage=2")).body,/No benefits snapshot is available for this term/);
+    assert.match(details.body,/Contact your gym to arrange a renewal/);
+    assert.ok(details.body.includes(detailPath+"?membershipPage=2#membership-history"));
+    assert.doesNotMatch(details.body,/Birch future snapshot|Mark as paid/);
+    const admin=await signInTenant("directory-admin");
+    assertDenied(await admin.request(detailPath),gymA);
+    assertRedirect(await browser(origin).request(detailPath),"/login?status=session-required");
     assert.ok(auth.dashboardRequests.some((entry) => entry.gymId === gymA.id && entry.limit === "13" && entry.offset === "12"));
     assert.ok(auth.dashboardRequests.every((entry) => entry.memberId !== foreignMember.id));
   });
 
-  await t.test("handles expired, unlinked, empty, missing timezone and unavailable Member data", async () => {
+  await scenario("handles expired, unlinked, empty, missing timezone and unavailable Member data", async () => {
     for (const [account, pattern] of [
       ["dashboard-expired", /data-membership-status="Expired"/], ["dashboard-unlinked", /No linked member record/],
       ["dashboard-empty", /No membership assigned/], ["dashboard-no-timezone", /once your gym sets its timezone/],
@@ -2519,7 +3190,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     }
   });
 
-  await t.test("blocks revoked, suspended, wrong-role, signed-out and anonymous Auth before Member data reads", async () => {
+  await scenario("blocks revoked, suspended, wrong-role, signed-out and anonymous Auth before Member data reads", async () => {
     const requestsBefore = auth.dashboardRequests.length;
     const attendanceBefore = auth.attendanceState.reads;
     for (const [account, gym] of [["dashboard-revoked", gymA], ["dashboard-suspended", suspendedGym],
@@ -2536,7 +3207,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal(auth.attendanceState.reads, attendanceBefore);
   });
 
-  await t.test("serves development role previews with synthetic data and zero Supabase requests", async () => {
+  await scenario("serves development role previews with synthetic data and zero Supabase requests", async () => {
     const guest = browser(origin);
     const before = { auth: auth.counts.authRequests, data: auth.counts.dataRequests };
     for (const [role, heading, scenario] of [
@@ -2563,7 +3234,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     }
   });
 
-  await t.test("requires an explicit gym choice and checks each gym's role", async () => {
+  await scenario("requires an explicit gym choice and checks each gym's role", async () => {
     const multiple = await signInTenant("multiple");
     const chooser = await multiple.request("/account");
     assert.equal(chooser.headers.get("location"), null);
@@ -2575,7 +3246,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assertDenied(await multiple.request(portal(gymB, "admin")), gymB);
   });
 
-  await t.test("denies revoked, suspended, and unassigned users safely", async () => {
+  await scenario("denies revoked, suspended, and unassigned users safely", async () => {
     for (const [name, gym, role] of [
       ["revoked-member", gymA, "member"],
       ["suspended-admin", suspendedGym, "admin"],
@@ -2589,7 +3260,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     }
   });
 
-  await t.test("keeps the account usable and portals closed with missing permissions or tables", async () => {
+  await scenario("keeps the account usable and portals closed with missing permissions or tables", async () => {
     for (const name of ["permissions-missing", "tables-missing"]) {
       const visitor = await signInTenant(name);
       for (const path of ["/account", portal(gymA, "admin")]) {
@@ -2603,7 +3274,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     }
   });
 
-  await t.test("loads the real directory route with accessible controls and bounded server pagination", async () => {
+  await scenario("loads the real directory route with accessible controls and bounded server pagination", async () => {
     const admin = await signInTenant("directory-admin");
     const portalPage = await admin.request(portal(gymA, "admin"));
     assertPortal(portalPage, gymA, "Gym Admin");
@@ -2627,7 +3298,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.ok((await admin.request(directory(gymA) + "?page=0")).body.includes('href="' + directory(gymA) + '?page=2"'));
   });
 
-  await t.test("searches two fields literally, filters statuses, and keeps filters across pages", async () => {
+  await scenario("searches two fields literally, filters statuses, and keeps filters across pages", async () => {
     const admin = await signInTenant("directory-admin");
     const path = directory(gymA);
     const byNumber = await admin.request(path + "?q=dir-23");
@@ -2654,13 +3325,35 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.ok(nonMatch.body.includes("No matching members"));
     const filtered = await admin.request(path + "?q=Member&status=active");
     assert.ok(decodeAttribute(filtered.body).includes('href="' + path + '?q=Member&status=active&page=2"'));
+    const sorted = await admin.request(path + "?q=Member&status=active&sort=name-desc");
+    assert.ok(decodeAttribute(sorted.body).includes('href="' + path + '?q=Member&status=active&sort=name-desc&page=2"'));
+    assert.match(sorted.body, /Member 23/);
     const archived = await admin.request(path + "?status=archived");
     assert.ok(archived.body.includes("Taylor Archive") && !archived.body.includes("Member 23"));
     const empty = await signInTenant("directory-empty");
     assert.ok((await empty.request(directory(emptyGym))).body.includes("No members yet"));
   });
 
-  await t.test("fails closed for missing grants, an upstream error, and unauthorized directory requests", async () => {
+  await scenario("combines directory filters on the server and preserves them from list to member profile", async () => {
+    const admin=await signInTenant("directory-advanced");
+    const path=directory(gymA);
+    const query=new URLSearchParams({
+      q:"Member",status:"active",sort:"number",plan:filterPlan,trainer:filterTrainer,membership:"current",
+      joinedFrom:"2026-11-14",joinedTo:"2026-11-14",
+    });
+    const filtered=await admin.request(path+"?"+query);
+    assert.match(filtered.body,/Fixture strength plan/);
+    assert.match(filtered.body,/Fixture Coach/);
+    assert.match(filtered.body,/DIR-01/);
+    assert.doesNotMatch(filtered.body,/DIR-02|Other gym fixture/);
+    const detail=await admin.request(profile(gymA,activeMember)+"?"+query);
+    assert.ok(decodeAttribute(detail.body).includes('href="'+path+'?'+query+'"'),"Profile retains all directory filters");
+    const invalidPlan=new URLSearchParams(query);invalidPlan.set("plan",foreignMember.id);
+    assert.match((await admin.request(path+"?"+invalidPlan)).body,/Choose an available plan or trainer/);
+    assert.match((await admin.request(path+"?joinedFrom=2026-11-15&joinedTo=2026-11-14")).body,/start date on or before the end date/);
+  });
+
+  await scenario("fails closed for missing grants, an upstream error, and unauthorized directory requests", async () => {
     const unavailable = await signInTenant("directory-grant-missing");
     const pending = await unavailable.request(directory(gymA));
     assert.ok(pending.body.includes("Directory data access is pending") && !pending.body.includes("private members grant detail"));
@@ -2683,7 +3376,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal(auth.counts.members, before);
   });
 
-  await t.test("validates required fields and length before sending a write", async () => {
+  await scenario("validates required fields and length before sending a write", async () => {
     const admin = await signInTenant("directory-admin");
     const path = directory(gymA) + "?add=1";
     const page = await admin.request(path);
@@ -2700,7 +3393,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal(auth.counts.memberInserts, before);
   });
 
-  await t.test("creates a normalized walk-in, refreshes the directory, and rejects duplicates without changing existing rows", async () => {
+  await scenario("creates a normalized walk-in, refreshes the directory, and rejects duplicates without changing existing rows", async () => {
     const admin = await signInTenant("directory-admin");
     const path = directory(gymA);
     const filters = "?q=existing&status=archived&page=2";
@@ -2732,7 +3425,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal(auth.directoryRows.at(-1).full_name, "Dana Walk-in");
   });
 
-  await t.test("does not write on tampered, signed-out, wrong-role, cross-gym, revoked, or suspended submissions", async () => {
+  await scenario("does not write on tampered, signed-out, wrong-role, cross-gym, revoked, or suspended submissions", async () => {
     const path = directory(gymA) + "?add=1";
     const admin = await signInTenant("directory-admin");
     const page = await admin.request(path);
@@ -2764,7 +3457,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal(auth.counts.memberInserts, before);
   });
 
-  await t.test("reports pending write permissions without claiming that the member was added", async () => {
+  await scenario("reports pending write permissions without claiming that the member was added", async () => {
     const admin = await signInTenant("directory-write-pending");
     const path = directory(gymA) + "?add=1";
     const page = await admin.request(path);
@@ -2775,7 +3468,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal(auth.directoryRows.length, before);
   });
 
-  await t.test("opens member profiles by UUID and keeps archived profiles read-only", async () => {
+  await scenario("opens member profiles by UUID and keeps archived profiles read-only", async () => {
     const admin = await signInTenant("directory-admin");
     const filters = "?q=DIR-01&status=active";
     const link = profile(gymA, activeMember) + filters;
@@ -2803,7 +3496,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal(auth.counts.memberProfiles, before);
   });
 
-  await t.test("validates profile names, rejects protected fields, and refreshes after the exact update", async () => {
+  await scenario("validates profile names, rejects protected fields, and refreshes after the exact update", async () => {
     const admin = await signInTenant("directory-admin");
     const path = profile(gymA, activeMember);
     const edit = path + "?edit=1";
@@ -2840,7 +3533,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.ok(found.body.includes('href="' + path + '?q=DIR-01">Dana Profile'));
   });
 
-  await t.test("keeps the directory working while profile grants are pending and fails closed on unconfirmed updates", async () => {
+  await scenario("keeps the directory working while profile grants are pending and fails closed on unconfirmed updates", async () => {
     const reader = await signInTenant("profile-read-pending");
     const list = await reader.request(directory(gymA) + "?q=DIR-01");
     assert.match(list.body, /Member profile access is pending/);
@@ -2863,7 +3556,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.deepEqual(auth.directoryRows, snapshot);
   });
 
-  await t.test("denies signed-out, wrong-role, cross-gym, revoked, and suspended profile requests and writes", async () => {
+  await scenario("denies signed-out, wrong-role, cross-gym, revoked, and suspended profile requests and writes", async () => {
     const path = profile(gymA, activeMember) + "?edit=1";
     const admin = await signInTenant("directory-admin");
     const action = await admin.request(path);
@@ -2891,7 +3584,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal(auth.counts.memberUpdates, before);
   });
 
-  await t.test("rejects an edit when the member was archived after the form opened", async () => {
+  await scenario("rejects an edit when the member was archived after the form opened", async () => {
     const admin = await signInTenant("directory-admin");
     const target = auth.directoryRows[1];
     const path = profile(gymA, target) + "?edit=1";
@@ -2925,7 +3618,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     return data;
   }
 
-  await t.test("Gym Admin saves and reloads tenant settings and a stale form cannot overwrite them", async () => {
+  await scenario("Gym Admin saves and reloads tenant settings and a stale form cannot overwrite them", async () => {
     const admin = await signInTenant("settings-admin");
     const path = settings(gymA);
     const portalPage = await admin.request(portal(gymA, "admin"));
@@ -2971,7 +3664,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match((await admin.request("/account")).body, /Aster Studio/);
   });
 
-  await t.test("rejects invalid gym settings and privileged fields and reports a pending migration", async () => {
+  await scenario("rejects invalid gym settings and privileged fields and reports a pending migration", async () => {
     const admin = await signInTenant("settings-admin");
     const path = settings(gymA);
     const open = await admin.request(path);
@@ -2998,7 +3691,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal(auth.counts.settingsWrites, before);
   });
 
-  await t.test("fails a denied atomic settings save without falling back to separate table writes", async () => {
+  await scenario("fails a denied atomic settings save without falling back to separate table writes", async () => {
     const admin = await signInTenant("settings-rpc-denied");
     const path = settings(gymA);
     const view = await admin.request(path);
@@ -3013,7 +3706,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match((await admin.request("/account")).body, /Aster Studio/);
   });
 
-  await t.test("denies signed-out, wrong-role, cross-gym, revoked and suspended settings access", async () => {
+  await scenario("denies signed-out, wrong-role, cross-gym, revoked and suspended settings access", async () => {
     const admin = await signInTenant("settings-admin");
     const path = settings(gymA);
     const context = await admin.request(path);
@@ -3055,7 +3748,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     return formData({ body: form[0] }, {});
   }
 
-  await t.test("creates exact tenant prices and preserves terms on plan status changes", async () => {
+  await scenario("creates exact tenant prices and preserves terms on plan status changes", async () => {
     const admin = await signInTenant("settings-admin");
     const path = plans(gymA);
     assert.ok((await admin.request(portal(gymA, "admin"))).body.includes('href="' + path + '"'));
@@ -3070,7 +3763,9 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     });
     const view = await admin.request(path);
     assert.match(view.body, /GBP 149\.99/);
-    assert.match((await admin.request(path, createPlanForm(view, { name: "Custom block", duration: "custom", customMonths: "6", price: "0.01", status: "inactive" }))).body, /Membership plan created/);
+    assert.match((await admin.request(path, createPlanForm(view, { name: "Custom block", duration: "custom", customMonths: "6", price: "0.01",
+      status: "inactive", benefits: "  Equipment orientation  \nLocker access" }))).body, /Membership plan created/);
+    assert.deepEqual(auth.planRows.find(row=>row.name==="Custom block").benefits,["Equipment orientation","Locker access"]);
     const original = structuredClone(created);
     const deactivate = planStatusForm(view, "Deactivate Foundation");
     assert.match((await admin.request(path, deactivate)).body, /Plan deactivated/);
@@ -3081,7 +3776,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.deepEqual({ ...created, updated_at: original.updated_at }, original);
   });
 
-  await t.test("rejects invalid catalogue fields, duplicate names, currency changes and protected fields", async () => {
+  await scenario("rejects invalid catalogue fields, duplicate names, currency changes and protected fields", async () => {
     const admin = await signInTenant("settings-admin");
     const path = plans(gymA);
     const view = await admin.request(path);
@@ -3090,6 +3785,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match(invalid.body, /Enter 1 to 60 whole months/);
     assert.match(invalid.body, /up to 2 decimal places/);
     assert.match((await admin.request(path, createPlanForm(view, { price: "0.00", status: "inactive" }))).body, /Enter a positive amount/);
+    assert.match((await admin.request(path,createPlanForm(view,{benefits:"x".repeat(161)}))).body,/Enter up to eight benefits/);
     for (const [field, val] of [["gym_id", gymB.id], ["price_minor", "10"], ["currency", "USD"], ["id", randomUUID()]]) {
       const poisoned = createPlanForm(view, { name: "Tampered plan" });
       poisoned.append(field, val);
@@ -3120,7 +3816,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal(auth.planRows[0].price_minor, 14999);
   });
 
-  await t.test("locks gym currency through the settings RPC and allows other settings to save", async () => {
+  await scenario("locks gym currency through the settings RPC and allows other settings to save", async () => {
     const admin = await signInTenant("settings-admin");
     const path = settings(gymA);
     const before = structuredClone(auth.settingsRows.get(gymA.id));
@@ -3135,7 +3831,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal(auth.settingsRows.get(gymA.id).currency, "GBP");
   });
 
-  await t.test("uses zero and three-decimal gym currencies and handles unconfigured and pending catalogues", async () => {
+  await scenario("uses zero and three-decimal gym currencies and handles unconfigured and pending catalogues", async () => {
     auth.settingsRows.set(gymB.id, { currency: "JPY" });
     auth.settingsRows.set(kuwaitGym.id, { currency: "KWD" });
     const japanese = await signInTenant("other-admin");
@@ -3158,7 +3854,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.doesNotMatch(pendingPage.body, /name="reviewedCurrency"/);
   });
 
-  await t.test("denies wrong roles, cross-gym, signed-out, revoked and suspended plan access", async () => {
+  await scenario("denies wrong roles, cross-gym, signed-out, revoked and suspended plan access", async () => {
     const admin = await signInTenant("settings-admin");
     const path = plans(gymA);
     const view = await admin.request(path);
@@ -3191,7 +3887,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     return formData(view, { planId: selectedPlan, startsOn: "2024-01-31", ...overrides });
   }
 
-  await t.test("assigns and renews a member with exact snapshots and a protected append-only timeline", async () => {
+  await scenario("assigns and renews a member with exact snapshots and a protected append-only timeline", async () => {
     const admin = await signInTenant("assignment-admin");
     const profilePath = profile(assignmentGym, assignmentMember);
     const pending = await admin.request(profilePath);
@@ -3248,11 +3944,30 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match(history.body, /Initial term/);
     assert.match(history.body, /GBP 2,000\.00/);
     assert.deepEqual(auth.assignmentRows[0], original, "renewal and plan deactivation leave the previous term intact");
+    const registerPath = portal(assignmentGym, "admin") + "/memberships";
+    const register = await admin.request(registerPath + "?status=current&q=" + assignmentMember.member_number);
+    assert.match(register.body, /Membership register/);
+    assert.match(register.body, /GBP 2,000\.00/);
+    assert.match(register.body, /expiry exclusive/);
+    const termPath = registerPath + "/" + auth.assignmentRows[1].id;
+    const termDetails = await admin.request(termPath);
+    assert.match(termDetails.body,/Stored term/);
+    assert.match(termDetails.body,/No billable obligation has been recorded/);
+    assert.match(termDetails.body,new RegExp(registerPath+"/"+original.id));
+    assert.match(termDetails.body,/Next term/);
+    const expiryFilter=await admin.request(registerPath+"?"+new URLSearchParams({plan:selectedPlan,from:"2024-02-01",to:"2024-02-29",sort:"expiry"}));
+    assert.match(expiryFilter.body,/No recognized obligation/);
+    assert.match(expiryFilter.body,new RegExp(registerPath+"/"+original.id));
+    assert.doesNotMatch(expiryFilter.body,new RegExp(registerPath+"/"+auth.assignmentRows[1].id));
+    assertDenied(await (await signInTenant("other-admin")).request(termPath),assignmentGym);
+    assert.match((await admin.request(registerPath + "?status=expired&q=nonexistent")).body, /No membership terms match/);
+    assertDenied(await (await signInTenant("assignment-trainer")).request(registerPath), assignmentGym);
+    assertDenied(await (await signInTenant("other-admin")).request(registerPath), assignmentGym);
     assert.match((await admin.request(profilePath + "?membershipPage=2")).body, /No membership terms on this page/);
     assert.equal(auth.assignmentRows.length, 3);
   });
 
-  await t.test("rejects signed-out, cross-gym, wrong-role, archived, revoked and suspended membership actions", async () => {
+  await scenario("rejects signed-out, cross-gym, wrong-role, archived, revoked and suspended membership actions", async () => {
     const admin = await signInTenant("assignment-admin");
     const view = await admin.request(assignmentEditor);
     const initial = auth.assignmentState.calls;
@@ -3284,7 +3999,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
 
   const attendance = (gym, query = "") => portal(gym, "admin") + "/attendance" + query;
 
-  await t.test("attendance searches by name and number, records once, filters local dates and rejects stale submissions", async () => {
+  await scenario("attendance searches by name and number, records once, filters local dates and rejects stale submissions", async () => {
     const admin = await signInTenant("attendance-admin");
     const zone = "Pacific/Kiritimati";
     auth.settingsRows.set(gymA.id, { ...auth.settingsRows.get(gymA.id), timezone: zone });
@@ -3330,6 +4045,16 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match((await admin.request(attendance(gymA, "?date=2024-03-01&q=" + archivedMember.member_number))).body, /Recorded check-ins/);
     assert.match((await admin.request(attendance(gymA, "?date=2024-03-01&q=" + activeMember.member_number))).body, /No matching check-ins/);
     assert.match((await admin.request(attendance(gymA, "?date=recent"))).body, /2024-03-01/);
+    const exportPath = path.split("?")[0] + "/export";
+    const csv = await admin.request(exportPath + "?date=2024-03-01&q=" + archivedMember.member_number);
+    assert.equal(csv.status, 200);
+    assert.match(csv.headers.get("cache-control"), /no-store/);
+    assert.match(csv.headers.get("content-type"), /text\/csv/);
+    assert.ok(csv.body.includes(archivedMember.member_number));
+    assert.ok(!csv.body.includes(activeMember.member_number));
+    assert.match(csv.body, /2024-03-01T10:00:00Z/);
+    assert.equal((await admin.request(exportPath + "?date=recent&date=2024-03-01")).status, 400);
+    assert.equal((await (await signInTenant("other-admin")).request(exportPath + "?date=recent")).status, 403);
     assert.match((await admin.request(attendance(gymA, "?lookup=" + archivedMember.member_number))).body, /No active members match this search/);
     auth.attendanceState.failure = true;
     const failure = await admin.request(path);
@@ -3339,7 +4064,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.deepEqual(auth.attendanceRows[1], historical, "Historical attendance remains intact");
   });
 
-  await t.test("attendance portal denies unauthorized requests and shows only a Member’s own tenant-scoped visits", async () => {
+  await scenario("attendance portal denies unauthorized requests and shows only a Member’s own tenant-scoped visits", async () => {
     auth.attendanceState.ready = true;
     auth.settingsRows.set(gymA.id, { ...auth.settingsRows.get(gymA.id), timezone: "UTC" });
     const ownVisit = { gym_id: gymA.id, member_id: activeMember.id, attendance_date: "2024-02-29", checked_in_at: "2024-02-29T11:00:00Z", timezone: "UTC" };
@@ -3367,6 +4092,19 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     const customer = await signInTenant("dashboard-member");
     auth.dashboardContexts.get(tenantEmail("dashboard-member") + gymA.id).context.member_id = activeMember.id;
     const memberPage = await customer.request(portal(gymA, "member") + "?memberId=" + foreignMember.id);
+    const adminAttendance=await admin.request(profile(gymA,activeMember)+"?section=attendance&visitFrom=2024-02-01&visitTo=2024-02-29");
+    assert.match(adminAttendance.body,/2024-02-29/);
+    assert.doesNotMatch(adminAttendance.body,/2024-03-01/);
+    const adminPayments=await admin.request(profile(gymA,activeMember)+"?section=payments");
+    assert.match(adminPayments.body,/Payment history/);
+    assert.doesNotMatch(adminPayments.body,/QA private cash drawer memo/);
+    assertDenied(await customer.request(profile(gymA,activeMember)+"?section=payments"),gymA);
+    const personalPath = portal(gymA,"member") + "/attendance";
+    const february = await customer.request(personalPath+"?month=2024-02");
+    assert.match(february.body,/2024-02-29/);
+    assert.doesNotMatch(february.body,/2024-03-01/);
+    assert.match((await customer.request(personalPath+"?from=2024-03-01&to=2024-03-31")).body,/No visits in this period/);
+    assert.match((await customer.request(personalPath+"?from=2024-04-01&to=2024-03-31")).body,/Choose one valid month/);
     assert.match(memberPage.body, /Your check-ins/);
     assert.match(memberPage.body.replaceAll("<!-- -->", ""), /1 total check-in/);
     assert.ok(memberPage.body.includes(ownVisit.checked_in_at));

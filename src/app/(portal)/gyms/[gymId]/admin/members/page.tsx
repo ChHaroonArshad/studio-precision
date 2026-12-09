@@ -18,7 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { gymPortalHref } from "@/config/portals";
 import { readMembersDirectory } from "@/lib/members/directory";
 import {
-  membersDirectoryHref,
+  hasAdvancedDirectoryFilters, membersDirectoryHref,
   membersPageSize,
   parseDirectoryFilters,
   type DirectorySearchParams,
@@ -57,7 +57,7 @@ async function DirectoryContent({ params, searchParams }: Props) {
   const directoryHref = membersDirectoryHref(gym.gymId, filters);
   const addHref = directoryHref + (directoryHref.includes("?") ? "&" : "?") + "add=1";
   const adding = query.add === "1";
-  const filtered = Boolean(filters.search || filters.status !== "all");
+  const filtered = Boolean(filters.search || filters.status !== "all" || hasAdvancedDirectoryFilters(filters));
   const pageStart = (filters.page - 1) * membersPageSize + 1;
   const firstPage = membersDirectoryHref(gym.gymId, { ...filters, page: 1 });
 
@@ -77,12 +77,19 @@ async function DirectoryContent({ params, searchParams }: Props) {
         <OperationReveal className="mt-5" delay={0.11}>
         <Card className="rounded-2xl">
           <div className="rounded-t-2xl border-b border-border/80 bg-[#fbfaf4] p-4 sm:px-6 sm:py-5">
-            <DirectoryFiltersForm filters={filters} gymId={gym.gymId} />
+            <DirectoryFiltersForm filters={filters} gymId={gym.gymId} options={"options" in result ? result.options : undefined} />
             {result.kind === "ready" && result.profileAccessPending ? (
               <p className="mt-3 text-sm text-muted-foreground">Member profile access is pending for this environment.</p>
             ) : null}
           </div>
-          {result.kind === "load-failed" ? (
+          {result.kind === "invalid-filters" ? (
+            <div className="m-4 space-y-3 rounded-lg border border-border p-4" role="alert">
+              <p>{result.reason === "timezone" ? "Set the gym timezone to use these filters."
+                : result.reason === "selection" ? "Choose an available plan or trainer in this gym."
+                : "Check the selected filters and use a start date on or before the end date."}</p>
+              <Button asChild variant="secondary"><Link href={membersDirectoryHref(gym.gymId)} prefetch={false}>Clear filters</Link></Button>
+            </div>
+          ) : result.kind === "load-failed" ? (
             <div className="m-4 rounded-lg border border-danger/20 bg-danger-soft/50 p-4 sm:m-6" role="alert">
               <h2 className="text-base font-semibold text-foreground">
                 {result.grantMissing ? "Directory data access is pending" : "Members could not be loaded"}
@@ -90,12 +97,7 @@ async function DirectoryContent({ params, searchParams }: Props) {
               <p className="mt-1 text-sm text-muted-foreground">
                 {result.grantMissing ? "Member reads are still being configured for this environment." : "Try loading the directory again."}
               </p>
-              <form action={membersDirectoryHref(gym.gymId)} className="mt-3" method="get">
-                <input name="q" type="hidden" value={filters.search} />
-                <input name="status" type="hidden" value={filters.status} />
-                <input name="page" type="hidden" value={filters.page} />
-                <Button size="sm" type="submit" variant="secondary">Retry</Button>
-              </form>
+              <Button asChild className="mt-3" size="sm" variant="secondary"><a href={directoryHref}>Retry</a></Button>
             </div>
           ) : result.members.length ? (
             <>
@@ -117,7 +119,7 @@ async function DirectoryContent({ params, searchParams }: Props) {
                 ) : !adding && !filtered ? <Button asChild><Link href={addHref + "#add-member"} prefetch={false}>Add member</Link></Button> : undefined}
                 className="rounded-xl bg-background/35"
                 description={filters.page > 1 ? "Return to the first page to see the current results."
-                  : filtered ? "Try a different search or status." : "Members will appear here as they’re added to this gym."}
+                  : filtered ? "Try a different search or filter." : "Members will appear here as they’re added to this gym."}
                 icon={filtered ? <SearchX aria-hidden="true" className="size-5" /> : <UsersRound aria-hidden="true" className="size-5" />}
                 title={filters.page > 1 ? "No members on this page" : filtered ? "No matching members" : "No members yet"}
               />

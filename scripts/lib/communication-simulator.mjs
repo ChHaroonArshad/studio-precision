@@ -1,6 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 
+import { communicationTemplates } from "../../src/lib/communications/model.ts";
+
 const callbackPayload = z.strictObject({ id: z.uuid(), lease: z.uuid(), event: z.uuid(), delivered: z.boolean() });
 const channel = z.enum(["email", "sms", "whatsapp"]);
 const jobSchema = z.strictObject({
@@ -47,6 +49,15 @@ export function verifySimulationCallback(secret, { raw, timestamp, signature: su
   }
 }
 
+export function renderSimulationEmail(kind) {
+  if (typeof kind !== "string" || !Object.hasOwn(communicationTemplates, kind)) return null;
+  const template = communicationTemplates[kind];
+  return {
+    subject: "Studio Precision | " + template.title,
+    text: template.text + "\n\nSign in to Studio Precision to view this update in your workspace.",
+  };
+}
+
 function externalChannel(supported) {
   return {
     dispatch(scenario) {
@@ -73,7 +84,8 @@ export async function runCommunicationBatch(pool, { scenarios = {}, limit = 20, 
     if (result.state === "skipped" || result.state === "deferred") continue;
     const item = jobSchema.parse(result);
     const scenario = scenarios[item.channel] ?? "delivered";
-    const outcome = adapters[item.channel].dispatch(scenario);
+    const email = item.channel === "email" ? renderSimulationEmail(item.kind) : undefined;
+    const outcome = email === null ? "invalid_template" : adapters[item.channel].dispatch(scenario);
     count.attempts++;
     const acknowledged = (await pool.query("select studio_private.comm_result($1,$2,$3) as ok", [item.id, item.lease, outcome])).rows[0].ok;
     if (!acknowledged) continue;

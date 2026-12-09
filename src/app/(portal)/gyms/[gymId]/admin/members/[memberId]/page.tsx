@@ -6,6 +6,7 @@ import { Suspense } from "react";
 
 import { EditMemberForm } from "@/components/members/edit-member-form";
 import { memberInitials, MemberStatus } from "@/components/members/member-identity";
+import { AdminMemberActivity, AdminMemberAttendance, AdminMemberPayments, AdminMemberWorkouts } from "@/components/members/member-records";
 import { MembershipTimeline, MembershipTimelineLoading } from "@/components/memberships/membership-timeline";
 import { OperationHeader, PanelHeading } from "@/components/operations/page-header";
 import { OperationReveal } from "@/components/operations/reveal";
@@ -87,6 +88,9 @@ async function ProfileContent({ params, searchParams }: Props) {
   const editing = active && query.edit === "1";
   const profileHref = memberProfileHref(gym.gymId, member.id, filters);
   const editHref = profileHref + (profileHref.includes("?") ? "&" : "?") + "edit=1";
+  const sections = ["overview","attendance","payments","workouts","activity"] as const;
+  const section = sections.find(value => value === query.section) ?? "overview";
+  const recordProps = { supabase:result.supabase, gymId:gym.gymId, memberId:member.id, memberNumber:member.member_number, profileHref, query };
 
   return (
     <PortalShell gymId={gym.gymId} backHref={backHref} backLabel="Back to Members" operational>
@@ -94,6 +98,18 @@ async function ProfileContent({ params, searchParams }: Props) {
         emblem={<span className="text-lg font-extrabold sm:text-xl">{memberInitials(member.full_name)}</span>}
         detail={<span className="flex flex-wrap items-center gap-2.5"><span className="type-number [overflow-wrap:anywhere]">{member.member_number}</span><MemberStatus active={active} /></span>}
         actions={active && !editing ? <Button asChild variant="secondary"><Link href={editHref + "#edit-member"} prefetch={false}><PencilLine aria-hidden="true" />Edit full name</Link></Button> : undefined} />
+      <nav aria-label="Member profile sections" className="mt-4 flex flex-wrap gap-2">
+        {sections.map(value => <Button asChild key={value} variant={section===value ? "primary" : "secondary"}>
+          <Link prefetch={false} aria-current={section===value ? "page" : undefined}
+            href={value==="overview" ? profileHref : profileHref+(profileHref.includes("?") ? "&" : "?")+"section="+value}
+            className="capitalize">{value}</Link>
+        </Button>)}
+      </nav>
+      {section !== "overview" ? <Suspense fallback={<p role="status" className="mt-5">Loading member history…</p>}>
+        {section === "attendance" ? <AdminMemberAttendance {...recordProps} /> :
+          section === "payments" ? <AdminMemberPayments {...recordProps} /> :
+          section === "workouts" ? <AdminMemberWorkouts {...recordProps} /> : <AdminMemberActivity {...recordProps} />}
+      </Suspense> : <>
       {editing ? (
         <OperationReveal className="mt-5" delay={0.055}>
           <Card className="scroll-mt-4 rounded-2xl border-gold/40 p-4 sm:p-6" id="edit-member" tabIndex={-1}>
@@ -132,6 +148,7 @@ async function ProfileContent({ params, searchParams }: Props) {
           page={membershipHistoryPage(query.membershipPage)} />
       </Suspense>
       </div>
+      </>}
     </PortalShell>
   );
 }

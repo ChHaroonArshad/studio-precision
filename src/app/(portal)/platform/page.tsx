@@ -1,4 +1,5 @@
 import { ShieldCheck, ShieldEllipsis } from "lucide-react";
+import Link from "next/link";
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import { Suspense } from "react";
@@ -11,22 +12,33 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { requireAuthenticatedUser } from "@/lib/auth/require-user";
 import { readPlatformAccess, readPlatformDashboard } from "@/lib/platform/access";
+import { parsePlatformDirectory } from "@/lib/platform/model";
 import { verifyPlatformMfa } from "./actions";
 
 export const metadata: Metadata = { title: "Platform workspace", robots: { index: false, follow: false } };
 
-type Props = { searchParams: Promise<{ q?: string | string[]; page?: string | string[] }> };
+type Props = { searchParams: Promise<Record<string,string|string[]|undefined>> };
 
 async function PlatformContent({ searchParams }: Props) {
   await connection();
   const user = await requireAuthenticatedUser();
   const access = user.kind === "authenticated" ? await readPlatformAccess(user) : { kind: "unavailable" } as const;
   if (user.kind === "authenticated" && access.kind === "ready") {
-    const { q, page } = await searchParams;
+    const query=await searchParams;
+    const { q, page } = query;
     const search = typeof q === "string" ? q.trim().slice(0,80) : "";
     const pageNumber = typeof page === "string" && /^[1-9]\d{0,2}$/.test(page) ? Math.min(Number(page),101) : 1;
-    const dashboard = await readPlatformDashboard(user, search, pageNumber);
-    if (dashboard) return <PlatformWorkspace data={dashboard} permissions={access.permissions} search={search} page={pageNumber} />;
+    const filters=parsePlatformDirectory(query);
+    const dashboard=filters?await readPlatformDashboard(user,search,pageNumber,filters):null;
+    if (dashboard?.kind==="ready"&&filters) return <PlatformWorkspace data={dashboard.data} permissions={access.permissions}
+      search={search} page={pageNumber} filters={filters} />;
+    if (!filters||dashboard?.kind==="invalid") return <>
+      <OperationHeader gym="Platform administration" title="Gym directory" detail="Review and update the directory filters." emblem={<ShieldCheck />} />
+      <Card className="mt-5 space-y-2 p-4">
+        <p role="alert" className="text-sm font-bold">Choose a supported status and sort order and a period up to 366 days ending on or before today in UTC.</p>
+        <Link href="/platform" prefetch={false} className="text-sm underline underline-offset-4">Reset directory filters</Link>
+      </Card>
+    </>;
   }
   return <>
     <OperationHeader gym="Platform administration" title={access.kind === "step_up" ? "Verify your identity" : "Platform access"} emblem={<ShieldCheck />}

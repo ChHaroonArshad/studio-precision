@@ -149,6 +149,7 @@ export async function ClassWorkspace({membership,supabase,query}:{query:ClassQue
             <Link aria-current={key===view?"page":undefined} href={classesHref(gymId,role,{view:key==="upcoming"?undefined:key})} prefetch={false}>{label}</Link>
           </Button>)}
           {role==="gym_admin"?<Button asChild variant="secondary"><Link href={base+(base.includes("?")?"&":"?")+"type=new"} prefetch={false}>New class type</Link></Button>:null}
+          {role!=="member"?<Button asChild variant="secondary"><Link href={classesHref(gymId,role)+"/calendar"} prefetch={false}>Calendar</Link></Button>:null}
         </nav>
         {role==="gym_admin"?<AdminTools membership={membership} supabase={supabase} types={result.data.types} sessions={result.data.sessions}
           timezone={result.data.timezone} query={query} base={base} />:null}

@@ -52,6 +52,10 @@ async function AccountContent() {
       <form action={signOut} className="mt-7">
         <SignOutButton />
       </form>
+      <Link href="/profile" prefetch={false}
+        className="mt-3 inline-flex min-h-11 items-center rounded-sm text-sm font-bold text-sage-deep underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage-deep">
+        Edit your profile
+      </Link>
       <InstallGuide />
     </div>
   );

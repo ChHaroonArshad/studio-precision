@@ -3,6 +3,7 @@ import Link from "next/link";
 
 import { communicationAction } from "@/app/(portal)/gyms/[gymId]/[portal]/notifications/actions";
 import { CommunicationForm } from "@/components/communications/form";
+import { InboxRefresh } from "@/components/communications/inbox-refresh";
 import { PanelHeading } from "@/components/operations/page-header";
 import { OperationReveal } from "@/components/operations/reveal";
 import { Badge } from "@/components/ui/badge";
@@ -17,7 +18,7 @@ import {
 const categoryLabels = { service: "Service updates", transactional: "Transactions", marketing: "Promotions" };
 const channelIcons = { in_app: Bell, email: Mail, sms: Smartphone, whatsapp: MessageSquare };
 const destinationLabels = { "": "Open workspace", "/classes": "View classes", "/workouts": "View workouts", "/billing": "View billing",
-  "/leads?view=followups&stage=due": "Open due follow-ups" };
+  "/leads?view=followups&stage=due": "Open due follow-ups", "/announcements": "Read announcements", "/membership": "View membership" };
 const timezoneFormat = (timezone: string | null) => new Intl.DateTimeFormat("en", {
   dateStyle: "medium", timeStyle: "short", timeZone: timezone ?? "UTC",
 });
@@ -38,7 +39,7 @@ const stateLabel: Record<string, string> = {
 type Scope = { gym: string; role: GymRole };
 type View = "inbox" | "preferences" | "delivery";
 
-function Inbox({ gym, role, href, inbox }: Scope & { href: string; inbox: InboxData }) {
+function Inbox({ gym, role, href, inbox, streamHref }: Scope & { href: string; inbox: InboxData; streamHref?: string }) {
   const dates = new Map<string, InboxData["items"]>();
   for (const item of inbox.items.slice(0, notificationPageSize)) {
     const group = dates.get(item.day) ?? [];
@@ -46,6 +47,7 @@ function Inbox({ gym, role, href, inbox }: Scope & { href: string; inbox: InboxD
     dates.set(item.day, group);
   }
   return <div className="space-y-5">
+    <InboxRefresh streamHref={streamHref} />
     <div className="flex flex-wrap items-center justify-between gap-3">
       <PanelHeading title="Inbox" detail={inbox.unread ? `${inbox.unread} unread` : "You're caught up."} icon={<Bell aria-hidden="true" />} />
       <CommunicationForm label="Mark all as read" canSubmit={inbox.unread > 0} action={communicationAction.bind(null, gym, role, { kind: "mark", id: null })} />
@@ -205,8 +207,8 @@ function Delivery({ gym, role, delivery, failed, base }: Scope & { delivery: Del
   </div>;
 }
 
-export function CommunicationWorkspace({ gym, role, href, view, page, failed, inbox, delivery }: Scope & {
-  href: string; view: View; page: number; failed: boolean; inbox: InboxData; delivery: DeliveryData | null;
+export function CommunicationWorkspace({ gym, role, href, view, page, failed, inbox, delivery, streamHref }: Scope & {
+  href: string; view: View; page: number; failed: boolean; inbox: InboxData; delivery: DeliveryData | null; streamHref?: string;
 }) {
   const base = href + "/notifications";
   const tabs = [{ name: "Inbox", view: "inbox" }, { name: "Preferences", view: "preferences" },
@@ -223,7 +225,7 @@ export function CommunicationWorkspace({ gym, role, href, view, page, failed, in
     </nav>
     {view === "delivery" && delivery ? <Delivery gym={gym} role={role} delivery={delivery} failed={failed} base={base} />
       : view === "preferences" ? <Preferences gym={gym} role={role} inbox={inbox} />
-      : <Inbox gym={gym} role={role} inbox={inbox} href={href} />}
+      : <Inbox gym={gym} role={role} inbox={inbox} href={href} streamHref={streamHref} />}
     {view !== "preferences" && (page > 1 || rows > notificationPageSize) ? <nav className="flex flex-wrap items-center gap-2" aria-label="Notification pages">
       {page > 1 ? <Button asChild variant="secondary"><Link href={pageLink(page - 1)} prefetch={false}>Previous</Link></Button> : null}
       <span className="text-sm font-semibold">Page {page}</span>

@@ -5,12 +5,13 @@ import { z } from "zod";
 
 import { isGymRole } from "@/config/portals";
 import { requireGymRole } from "@/lib/auth/gym-access";
-import { exerciseInput, logInput, scheduleInput, templateInput, workoutHref, workoutsHref } from "@/lib/workouts/model";
+import { exerciseInput, logInput, scheduleInput, templateInput, workoutBatchMembers, workoutHref, workoutsHref } from "@/lib/workouts/model";
 
 const commandSchema = z.discriminatedUnion("kind", [
   z.strictObject({kind:z.literal("exercise")}),
   z.strictObject({kind:z.literal("template"),id:z.uuid().nullable(),revision:z.number().int().positive().nullable()}),
   z.strictObject({kind:z.literal("schedule"),member:z.uuid(),replace:z.uuid().nullable(),request:z.uuid()}),
+  z.strictObject({kind:z.literal("schedule_batch"),request:z.uuid()}),
   z.strictObject({kind:z.literal("end"),id:z.uuid()}),
   z.strictObject({kind:z.literal("record"),id:z.uuid(),position:z.number().int().min(1).max(20),set:z.number().int().min(1).max(20)}),
   z.strictObject({kind:z.literal("complete"),id:z.uuid()}),
@@ -32,7 +33,7 @@ const messages:Record<string,WorkoutFormState> = {
   conflict:errorState("The record changed or this date already has an open workout. Refresh and review before saving."),
   stale_template:errorState("The template changed. Reload and choose the latest version."),
   timezone_required:errorState("Set the gym timezone before scheduling a workout."),
-  invalid_date:errorState("Choose today or a future date in the gym’s timezone."),
+  invalid_date:errorState("Choose today or a future start date in the gym’s timezone and an end date on or after it."),
   closed:errorState("This workout is closed to new set entries."),
   upcoming:errorState("Logging opens on the scheduled day in the gym’s timezone."),
   invalid_set:errorState("Enter a valid result for this prescribed set."),
@@ -49,7 +50,7 @@ export async function workoutAction(gymId:string,role:string,requested:WorkoutCo
   if (!allowed) return denied;
   const access=await requireGymRole(gymId,role);
   if (access.kind!=="authorized") return denied;
-  const entries=[...form.entries()].filter(([key])=>!key.startsWith("$ACTION_"));
+  const entries=[...form.entries()].filter(([key])=>!key.startsWith("$ACTION_")&&!(intent.kind==="schedule_batch"&&key==="members"));
   if (entries.length!==new Set(entries.map(([key])=>key)).size) return invalid;
   const fields=Object.fromEntries(entries);
   const gym=access.membership.gymId;
@@ -71,14 +72,28 @@ export async function workoutAction(gymId:string,role:string,requested:WorkoutCo
       if (!value.success) return errorState("Name the template and complete each exercise prescription. Weight is optional and allows up to two decimal places.");
       rpc="save_workout_template";
       args={...args,p_template:intent.id,p_revision:intent.revision,p_name:value.data.name,p_notes:value.data.notes,p_items:value.data.items};
+      if(value.data.goal!==undefined||value.data.weeks!==undefined||value.data.schedule!==undefined) {
+        rpc="save_workout_template_metadata";
+        args={...args,p_goal:value.data.goal??null,p_weeks:value.data.weeks??null,p_schedule:value.data.schedule??null};
+      }
       break;
     }
     case "schedule": {
       const value=scheduleInput.safeParse(fields);
-      if (!value.success) return errorState("Choose a workout template and a valid scheduling date.");
-      rpc="schedule_workout";
-      args={...args,p_member:intent.member,p_template:value.data.template[0],p_revision:value.data.template[1],p_date:value.data.date,
+      if (!value.success) return errorState("Choose a workout template and a valid date range.");
+      rpc=value.data.through?"schedule_workout_batch":"schedule_workout";
+      args={...args,...(value.data.through?{p_members:[intent.member],p_through:value.data.through}:{p_member:intent.member}),
+        p_template:value.data.template[0],p_revision:value.data.template[1],p_date:value.data.date,
         p_replaces:intent.replace,p_request:intent.request};
+      break;
+    }
+    case "schedule_batch": {
+      const value=scheduleInput.safeParse(fields);
+      const members=workoutBatchMembers.safeParse(form.getAll("members"));
+      if (!value.success||!value.data.through||!members.success) return errorState("Choose 1 to 20 assigned members, a template and a valid date range.");
+      rpc="schedule_workout_batch";
+      args={...args,p_members:members.data,p_template:value.data.template[0],p_revision:value.data.template[1],
+        p_date:value.data.date,p_through:value.data.through,p_replaces:null,p_request:intent.request};
       break;
     }
     case "end": {

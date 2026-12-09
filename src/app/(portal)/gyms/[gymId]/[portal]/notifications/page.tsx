@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Bell, BellRing } from "lucide-react";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
@@ -9,6 +10,7 @@ import { PortalAccessMessage } from "@/components/portal/portal-access-message";
 import { PortalShell } from "@/components/portal/portal-shell";
 import { OperationHeader } from "@/components/operations/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
 import { gymPortalHref, roleForPortal } from "@/config/portals";
 import { requireGymRole } from "@/lib/auth/gym-access";
 import { deliveryResponse, inboxResponse, notificationPageSize } from "@/lib/communications/model";
@@ -42,10 +44,12 @@ async function Content({ params, searchParams }: Props) {
   const parsedDelivery = deliveryResponse.safeParse(delivery?.data);
   return <PortalShell gymId={p_gym} operational backHref={href} backLabel="Back to workspace">
     <OperationHeader title="Notifications" gym={access.membership.gymName} emblem={<Bell aria-hidden="true" />}
-      detail="Membership, classes, training, and billing updates from your gym." />
+      detail="Membership, classes, training, and billing updates from your gym."
+      actions={role !== "trainer" && <Button asChild variant="secondary"><Link href={href+"/announcements"} prefetch={false}>Announcements</Link></Button>} />
     {parsedInbox.success && (view !== "delivery" || parsedDelivery.success)
       ? <CommunicationWorkspace gym={p_gym} role={role} href={href} view={view} page={page} failed={failed}
-        inbox={parsedInbox.data} delivery={parsedDelivery.success ? parsedDelivery.data : null} />
+        inbox={parsedInbox.data} delivery={parsedDelivery.success ? parsedDelivery.data : null}
+        streamHref={process.env.STUDIO_INBOX_REALTIME === "1" ? href + "/notifications/stream" : undefined} />
       : <p role="alert" className="mt-5 rounded-xl border border-border bg-surface-raised p-5 text-foreground">
         <BellRing aria-hidden="true" className="mr-2 inline size-4" />
         Notifications are unavailable. Refresh the page to try again.

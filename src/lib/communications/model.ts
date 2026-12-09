@@ -3,8 +3,11 @@ import { z } from "zod";
 export const communicationChannels = ["in_app", "email", "sms", "whatsapp"] as const;
 export const communicationCategories = ["transactional", "service", "marketing"] as const;
 export const communicationTemplates = {
-  membership_expiring: { title: "Membership expiring soon", text: "Review your membership and its expiry date.", destination: "" },
-  membership_expired: { title: "Membership expired", text: "Open your membership to review your options.", destination: "" },
+  announcement_published: { title: "New gym announcement", text: "Your gym posted an update for you.", destination: "/announcements" },
+  membership_assigned: { title: "Membership assigned", text: "Review your new membership dates and plan details.", destination: "/membership" },
+  membership_renewed: { title: "Membership renewed", text: "Review the dates of your next membership term.", destination: "/membership" },
+  membership_expiring: { title: "Membership expiring soon", text: "Review your membership and its expiry date.", destination: "/membership" },
+  membership_expired: { title: "Membership expired", text: "Open your membership to review your options.", destination: "/membership" },
   workout_assigned: { title: "Workout assigned", text: "Your trainer added a workout to your plan.", destination: "/workouts" },
   booking_confirmed: { title: "Class booking confirmed", text: "Your reservation is listed in your classes.", destination: "/classes" },
   class_waitlist_offer: { title: "Class waitlist offer", text: "A seat was offered from the waitlist. Open Classes to check its current status and deadline.", destination: "/classes" },

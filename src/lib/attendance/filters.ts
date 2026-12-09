@@ -28,9 +28,29 @@ export function attendanceHref(gymId: string, filters?: Partial<AttendanceFilter
   return "/gyms/" + gymId + "/admin/attendance" + (search.size ? "?" + search : "");
 }
 
+export function attendanceExportHref(gymId: string, date: string | null, search: string) {
+  const params = new URLSearchParams({ date: date ?? "recent" });
+  if (search) params.set("q", search);
+  return "/gyms/" + gymId + "/admin/attendance/export?" + params.toString();
+}
+
 export function memberAttendanceHref(href: string, membershipPage: number, attendancePage: number) {
   const search = new URLSearchParams();
   if (membershipPage > 1) search.set("membershipPage", String(membershipPage));
   if (attendancePage > 1) search.set("attendancePage", String(attendancePage));
   return href + (search.size ? "?" + search : "") + "#attendance";
+}
+
+export function parsePersonalAttendanceDates(query: DirectorySearchParams) {
+  const { from, to, month } = query;
+  if (month !== undefined && month !== "") {
+    if (typeof month !== "string" || !/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month) || month.startsWith("0000") || from || to) return null;
+    const [year, monthNumber] = month.split("-").map(Number);
+    const end = new Date(0);
+    end.setUTCFullYear(year, monthNumber, 0);
+    return { from: month+"-01", to: end.toISOString().slice(0,10), month };
+  }
+  if ((from === undefined || from === "") && (to === undefined || to === "")) return undefined;
+  if (typeof from !== "string" || typeof to !== "string" || !isCalendarDate(from) || !isCalendarDate(to) || from>to) return null;
+  return { from, to, month: undefined };
 }

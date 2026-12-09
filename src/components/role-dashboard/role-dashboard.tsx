@@ -1,12 +1,10 @@
 import { Apple, ArrowDownRight, ChartLine, CreditCard, LockKeyhole } from "lucide-react";
 import Image from "next/image";
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { GymContact } from "@/components/brand/gym-identity";
 import type { WorkspaceBrand } from "@/lib/gyms/branding";
 
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { MemberDashboardMemberships } from "@/components/memberships/member-dashboard-memberships";
 import { WorkspaceLink } from "@/components/portal/workspace-link";
 import { Card } from "@/components/ui/card";
@@ -22,7 +20,7 @@ import { RoleDashboardShell } from "./dashboard-shell";
 type DashboardProps =
   | { role: "trainer"; scope: string; firstName?: string; preview?: never; liveMembership?: never; liveAttendance?: never; liveWorkouts?: never }
   | { role: DashboardRole; scope: string; firstName?: string; preview: DashboardPreview; liveMembership?: never; liveAttendance?: never; liveWorkouts?: never }
-  | { role: "member"; scope: string; identity?: WorkspaceBrand; firstName?: string; preview?: never; liveMembership: { data: MemberDashboardData; href: string; page: number }; liveAttendance: ReactNode; liveWorkouts: ReactNode; liveNotifications: ReactNode };
+  | { role: "member"; scope: string; identity?: WorkspaceBrand; firstName?: string; preview?: never; liveMembership: { data: MemberDashboardData; href: string; page: number }; liveAttendance: ReactNode; liveWorkouts: ReactNode; liveNotifications: ReactNode; liveSchedule: ReactNode; liveBalance: ReactNode };
 
 const heroSurfaces: Record<DashboardRole, string> = {
   trainer: "bg-[#293b32]",
@@ -208,17 +206,11 @@ export function RoleDashboard(props: DashboardProps) {
           {liveAttendance ? <Reveal className="min-w-0 xl:col-span-2" delay={0.06}>{liveAttendance}</Reveal> : null}
         {panels.map((panel: SectionDefinition, index) => (
           <Reveal className={cn("min-w-0", panel.wide ? "xl:col-span-3" : "xl:col-span-2")} delay={Math.min(index, 3) * 0.035} key={panel.id}>
-            {liveWorkouts && panel.id === "workouts" ? liveWorkouts : liveMembership && panel.id === "notifications" ? props.liveNotifications : liveMembership && panel.id === "sessions" ?
-              <section id="sessions" aria-labelledby="classes-title" className="scroll-mt-24" tabIndex={-1}><Card className="space-y-3 rounded-2xl p-4 sm:p-5">
-                <h2 id="classes-title" className="text-lg font-extrabold tracking-tight">Classes &amp; bookings</h2>
-                <p className="text-sm text-muted-foreground">Find a class or review your reservations.</p>
-                <Button asChild variant="secondary"><Link prefetch={false} href={liveMembership.href+"/classes"}>Browse classes</Link></Button>
-              </Card></section> : liveMembership && panel.id === "payments" ?
-              <section id="payments" aria-labelledby="billing-title" className="scroll-mt-24" tabIndex={-1}><Card className="space-y-3 rounded-2xl p-4 sm:p-5">
-                <h2 id="billing-title" className="text-lg font-extrabold tracking-tight">Billing</h2>
-                <p className="text-sm text-muted-foreground">View membership balances and payment receipts.</p>
-                <Button asChild variant="secondary"><Link prefetch={false} href={liveMembership.href+"/billing"}>My billing</Link></Button>
-              </Card></section> : <DashboardPanel data={preview?.panels[panel.id]} panel={panel} />}
+            {liveWorkouts && panel.id === "workouts" ? liveWorkouts
+              : liveMembership && panel.id === "notifications" ? props.liveNotifications
+              : liveMembership && panel.id === "sessions" ? props.liveSchedule
+              : liveMembership && panel.id === "payments" ? props.liveBalance
+              : <DashboardPanel data={preview?.panels[panel.id]} panel={panel} />}
           </Reveal>
         ))}
       </div>

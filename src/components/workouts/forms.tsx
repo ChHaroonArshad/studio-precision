@@ -20,13 +20,28 @@ export function WorkoutForm({action,label,children,disabled=false,secondary=fals
   action:(state:WorkoutFormState,data:FormData)=>Promise<WorkoutFormState>;label:string;children?:ReactNode;disabled?:boolean;secondary?:boolean;
 }) {
   const [state,dispatch,pending]=useActionState(action,{status:"idle"});
+  const [invalidDateRange,setInvalidDateRange]=useState(false);
   const reduced=useReducedMotion();
   const sending=useRef(false);
   const feedback=useRef<HTMLParagraphElement>(null);
   useEffect(()=>{sending.current=false;if(state.status!=="idle") feedback.current?.focus();},[state]);
+  useEffect(()=>{if(invalidDateRange) feedback.current?.focus();},[invalidDateRange]);
   function submit(event:FormEvent<HTMLFormElement>) {
-    if (sending.current||pending||disabled) event.preventDefault();
-    else sending.current=true;
+    if (sending.current||pending||disabled) {
+      event.preventDefault();
+      return;
+    }
+    const fields=event.currentTarget.elements;
+    const start=fields.namedItem("date");
+    const end=fields.namedItem("through");
+    if (start instanceof HTMLInputElement && end instanceof HTMLInputElement && start.value && end.value && end.value<start.value) {
+      event.preventDefault();
+      setInvalidDateRange(true);
+      feedback.current?.focus();
+      return;
+    }
+    setInvalidDateRange(false);
+    sending.current=true;
   }
 
   return <form action={dispatch} aria-busy={pending} className="space-y-3" onSubmit={submit}>
@@ -40,7 +55,8 @@ export function WorkoutForm({action,label,children,disabled=false,secondary=fals
       </motion.button>
     </Button>
     {pending?<p className="sr-only" role="status">Saving workout changes.</p>:null}
-    {state.status!=="idle"&&!pending?<OperationNotice ref={feedback} tabIndex={-1} tone={state.status}>{state.message}</OperationNotice>:null}
+    {!pending&&(invalidDateRange?<OperationNotice ref={feedback} tabIndex={-1} tone="error">Choose a target end date on or after the start date.</OperationNotice>:
+      state.status!=="idle"?<OperationNotice ref={feedback} tabIndex={-1} tone={state.status}>{state.message}</OperationNotice>:null)}
   </form>;
 }
 
