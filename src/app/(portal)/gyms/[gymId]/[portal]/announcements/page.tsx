@@ -70,6 +70,7 @@ async function Content({ params, searchParams }: Props) {
               <option value="all">All statuses</option><option value="draft">Draft</option><option value="published">Published</option><option value="archived">Archived</option>
             </select></label>}
             <Button variant="secondary" type="submit">Apply filters</Button>
+            {search || (admin && status !== "all") ? <Button variant="ghost" asChild><Link href={path} prefetch={false}>Clear filters</Link></Button> : null}
           </form>
         </Card>
         {result.items.length ? <ul aria-label="Announcements" className="grid gap-3">{result.items.slice(0,12).map(row => {

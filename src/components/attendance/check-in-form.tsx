@@ -31,7 +31,7 @@ export function CheckInForm({ action, member, name, permalink }: { action: Check
     <form action={dispatch} aria-busy={pending} className="space-y-2.5" onSubmit={submit}>
       <input name="memberId" type="hidden" value={member} />
       {/* // MOTION: Give the check-in control a slight lift and press response while its focus target stays fixed. */}
-      <motion.span className="inline-flex" whileHover={reduced || pending ? undefined : { y: -1 }}
+      <motion.span className="inline-flex" tabIndex={-1} whileHover={reduced || pending ? undefined : { y: -1 }}
         whileTap={reduced || pending ? undefined : { scale: 0.98 }} transition={{ duration: studioMotion.fast, ease: studioEase }}>
         <Button aria-label={pending ? "Recording check-in" : "Mark present for " + name} disabled={pending} type="submit"
           className="hover:translate-y-0">

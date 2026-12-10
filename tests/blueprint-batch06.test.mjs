@@ -17,8 +17,9 @@ registerHooks({
 
 const { parseLedgerFilters,ledgerEntryLabel }=await import("../src/lib/billing/model.ts");
 const { buildReportCsv,buildFrequencyCsv }=await import("../src/lib/reports/csv.ts");
-const { parseReportSelection,attendanceFrequencyPage }=await import("../src/lib/reports/model.ts");
-const { parsePlatformDirectory }=await import("../src/lib/platform/model.ts");
+const { parseReportSelection,attendanceFrequencyPage,attendancePeriods,classCapacityMetrics }=await import("../src/lib/reports/model.ts");
+const { parsePlatformDirectory,platformDirectorySearch }=await import("../src/lib/platform/model.ts");
+const { membershipRegisterSearch }=await import("../src/lib/memberships/register-navigation.ts");
 const { scheduleInput,templateInput,workoutBatchMembers }=await import("../src/lib/workouts/model.ts");
 
 const plan="5a9c96c7-c804-4db0-b909-911127a25f85";
@@ -86,4 +87,33 @@ test("platform directory validates UTC date inputs, status and sorting",()=>{
   assert.equal(parsePlatformDirectory({from:to,to:from}),null);
   assert.equal(parsePlatformDirectory({sort:["name","oldest"]}),null);
   assert.equal(parsePlatformDirectory({status:"revoked"}),null);
+});
+
+test("attendance shortcuts use calendar dates and Monday week boundaries across a year change", () => {
+  assert.deepEqual(attendancePeriods("2027-01-01"), [
+    {label:"Today",from:"2027-01-01",to:"2027-01-01"},
+    {label:"Week to date",from:"2026-12-28",to:"2027-01-01"},
+    {label:"Month to date",from:"2027-01-01",to:"2027-01-01"},
+  ]);
+});
+
+test("completed-session capacity uses the same rates and unfilled seats in CSV", () => {
+  const classes = { capacity:3, occupied:1 };
+  assert.deepEqual(classCapacityMetrics(classes), { available_seats:2, utilization_percent:33.3 });
+  assert.deepEqual(classCapacityMetrics({ capacity:0, occupied:0 }), { available_seats:0, utilization_percent:null });
+  assert.deepEqual(classCapacityMetrics({ capacity:3, occupied:4 }), { available_seats:0, utilization_percent:133.3 });
+  const report = { from,to, classes, membership:{}, attendance:0, workouts:{}, trainers:{}, plans:[], trend:[], money:[] };
+  const csv = buildReportCsv(report);
+  assert.match(csv, /"Classes","available_seats",.*2\r\n/);
+  assert.match(csv, /"Classes","utilization_percent",.*33\.3\r\n/);
+  assert.doesNotMatch(buildReportCsv({ ...report,classes:{capacity:0,occupied:0} }), /"utilization_percent"/);
+  assert.doesNotMatch(buildReportCsv({ ...report,plan }), /"Classes"/);
+});
+
+test("protected directory return links preserve only validated filters", () => {
+  const query = membershipRegisterSearch({ q:" A&B ",status:"expired",sort:"expiry",plan,page:"3",from,to,allocationsPage:"4",returnTo:"https://example.test" });
+  assert.equal(query, "?q=A%26B&status=expired&sort=expiry&plan=" + plan + "&from=" + from + "&to=" + to + "&page=3");
+  assert.equal(membershipRegisterSearch({ status:"admin",plan:"invalid",from:"2026-02-29",page:"99999" }), "");
+  const selection = parsePlatformDirectory({status:"suspended",sort:"newest",from,to});
+  assert.equal(platformDirectorySearch("A&B",2,selection), "?q=A%26B&page=2&status=suspended&sort=newest&from="+from+"&to="+to);
 });

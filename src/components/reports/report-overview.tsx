@@ -6,7 +6,7 @@ import { OperationReveal } from "@/components/operations/reveal";
 import { Card } from "@/components/ui/card";
 import { paymentMethodName } from "@/lib/billing/model";
 import { formatMembershipDate } from "@/lib/memberships/dates";
-import { formatReportMoney,type GymReport } from "@/lib/reports/model";
+import { classCapacityMetrics,formatReportMoney,type GymReport } from "@/lib/reports/model";
 
 const whole = new Intl.NumberFormat("en");
 const number = (value: number) => whole.format(value);
@@ -113,7 +113,8 @@ export function PeriodHighlights({report}:{report:GymReport}) {
 
 export function ReportOverview({report}:{report:GymReport}) {
   const {membership,classes,trainers,workouts} = report;
-  const utilization=classes.capacity ? new Intl.NumberFormat("en",{style:"percent",maximumFractionDigits:1}).format(classes.occupied/classes.capacity) : "—";
+  const { available_seats, utilization_percent } = classCapacityMetrics(classes);
+  const utilization=utilization_percent === null ? "—" : new Intl.NumberFormat("en", { maximumFractionDigits: 1 }).format(utilization_percent) + "%";
   return <div className="space-y-5">
     {/* // MOTION: Reveal the operational sections in reading order using the shared reduced-motion-aware transition. */}
     <OperationReveal>
@@ -149,11 +150,12 @@ export function ReportOverview({report}:{report:GymReport}) {
           <Metric label="Workouts scheduled" value={number(workouts.scheduled)} /><Metric label="Workouts completed" value={number(workouts.completed)} />
         </dl>
       </Panel>
-      <Panel title="Classes" detail="Booking activity for sessions scheduled in this period. Utilization uses completed sessions." icon={<CalendarDays aria-hidden="true" />}>
+      <Panel title="Classes" detail="Utilization uses bookings held when completed sessions closed. Bookings do not measure attendance." icon={<CalendarDays aria-hidden="true" />}>
         <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
           <Metric label="Sessions scheduled" value={number(classes.sessions)} /><Metric label="Sessions completed" value={number(classes.completed)} />
           <Metric label="Sessions cancelled" value={number(classes.class_cancelled)} /><Metric label="Bookings recorded" value={number(classes.bookings)} />
           <Metric label="Booking cancellations" value={number(classes.member_cancelled)} /><Metric label="Seats affected by class cancellations" value={number(classes.class_cancelled_seats)} />
+          <Metric label="Unfilled seats at close" value={number(available_seats)} note="Completed sessions" />
           <Metric label="Capacity utilization" value={utilization} note={`${number(classes.occupied)} held seats of ${number(classes.capacity)}`} />
         </dl>
       </Panel>

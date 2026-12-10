@@ -24,7 +24,7 @@ async function BrandingContent({ params }: { params: Promise<{ gymId: string }> 
   return <PortalShell backHref={gymSettingsHref(membership.gymId)} backLabel="Gym Settings" operational
     identity={{ gymName: membership.gymName, brand: result.kind === "ready" ? result.brand : null }}>
     <OperationHeader gym={membership.gymName} title="Gym branding" emblem={<Palette />}
-      detail="Set the identity members and staff see inside this gym’s workspace." />
+      detail="Set the logo, colors, and business contact information shown in this gym’s workspace." />
     {result.kind === "ready" ? <BrandingForm action={saveGymBranding.bind(null, membership.gymId)} gymName={membership.gymName}
       initial={result.brand ?? blankBrand} revision={result.revision ?? 0} /> : <p className="mt-5 rounded-xl border border-border bg-surface-raised p-5 text-sm" role="status">
         {result.kind === "pending" ? "Gym branding is awaiting database activation." : "Gym branding could not be loaded. Refresh the page to try again."}

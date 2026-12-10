@@ -17,7 +17,7 @@ import { roleForPortal } from "@/config/portals";
 import { requireGymRole } from "@/lib/auth/gym-access";
 import { calendarView,classesHref,classInput,sessionTime } from "@/lib/classes/model";
 import { readStaffClassCalendar } from "@/lib/classes/read";
-import { formatMembershipDate,isCalendarDate } from "@/lib/memberships/dates";
+import { calendarDateInZone,formatMembershipDate,isCalendarDate } from "@/lib/memberships/dates";
 
 export const metadata:Metadata={title:"Class calendar",robots:{index:false}};
 type Props={params:Promise<{gymId:string;portal:string}>;searchParams:Promise<ClassQuery>};
@@ -48,6 +48,8 @@ async function Content({params,searchParams}:Props) {
   const result=invalid?null:await readStaffClassCalendar(access.supabase,gymId,view,anchor,trainer);
   const data=result?.kind==="ready"&&result.data.timezone!==null?result.data:null;
   const entries=data?.sessions.slice(0,500)??[];
+  const now=new Date();
+  const today=data ? calendarDateInZone(data.timezone,now) : undefined;
   const href=(date:string)=>base+"?"+new URLSearchParams({view,date,...(trainer?{trainer}:{})});
   return <PortalShell gymId={gymId} backHref={schedule} backLabel="Back to class schedule" operational>
     <OperationHeader gym={access.membership.gymName} title="Class calendar" emblem={<CalendarDays />}
@@ -80,6 +82,7 @@ async function Content({params,searchParams}:Props) {
         </div>
         <nav className="flex flex-wrap gap-2" aria-label="Calendar periods">
           {data.first>"0002-01-01"?<Button asChild variant="secondary"><Link prefetch={false} href={href(dayOffset(data.first,-1))}>Previous {view}</Link></Button>:null}
+          {today?<Button asChild variant="secondary"><Link prefetch={false} href={href(today)}>Today</Link></Button>:null}
           {data.until<="9998-12-31"?<Button asChild variant="secondary"><Link prefetch={false} href={href(data.until)}>Next {view}</Link></Button>:null}
         </nav>
       </div>
@@ -92,7 +95,9 @@ async function Content({params,searchParams}:Props) {
             <p className="font-bold [overflow-wrap:anywhere]">{session.title}</p>
             <p className="text-sm tabular-nums">{sessionTime(session.starts_at,data.timezone)} – {sessionTime(session.ends_at,data.timezone)}</p>
             <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{session.instructor}</p>
-            {session.cancelled_at?<Badge variant="gold">Cancelled</Badge>:null}
+            {session.cancelled_at?<Badge variant="gold">Cancelled</Badge> :
+              Date.parse(session.ends_at)<=now.getTime()?<Badge variant="neutral">Completed</Badge> :
+                Date.parse(session.starts_at)<=now.getTime()?<Badge variant="sage">In progress</Badge> : <Badge variant="sage">Scheduled</Badge>}
           </Link>
         </li>)}
       </ul>:<Card className="p-5"><p>No class sessions in this period.</p></Card>}

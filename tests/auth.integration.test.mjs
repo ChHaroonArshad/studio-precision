@@ -96,6 +96,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
     settingsReads: 0, settingsWrites: 0, settingsDirectWrites: 0, planReads: 0, planInserts: 0, planUpdates: 0 };
   const directoryRows = structuredClone(initialDirectoryRows);
   const settingsRows = new Map();
+  const settingsActivity = new Map();
   const planRows = [];
   const assignmentRows = [];
   const assignmentState = { ready: false, calls: 0 };
@@ -1226,6 +1227,12 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       return send(200, current ? [{ ...current, gyms: { name: gymName } }] : []);
     }
 
+    if (uri.pathname === "/rest/v1/rpc/read_gym_settings_activity" && request.method === "GET") {
+      const gym = uri.searchParams.get("p_gym");
+      if (!managesGym(auth, gym)) return fail(403, "42501");
+      return send(200, (settingsActivity.get(gym) ?? []).slice(0, 8));
+    }
+
     if (uri.pathname === "/rest/v1/rpc/save_gym_settings" && request.method === "POST") {
       counts.settingsWrites++;
       if (!managesGym(auth, body.p_gym_id)) return fail(403, "42501");
@@ -1240,11 +1247,20 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       if (current && body.p_currency !== current.currency && planRows.some((row) => row.gym_id === body.p_gym_id)) {
         return send(409, { code: "23503", message: 'violates foreign key constraint "membership_plans_gym_currency_fkey"' });
       }
+      const changed_fields = [
+        gymNames.get(body.p_gym_id) !== body.p_name && "display_name",
+        current?.timezone !== body.p_timezone && "timezone",
+        current?.currency !== body.p_currency && "currency",
+        JSON.stringify(current?.opening_hours) !== JSON.stringify(body.p_opening_hours) && "opening_hours",
+      ].filter(Boolean);
       gymNames.set(body.p_gym_id, body.p_name);
       settingsRows.set(body.p_gym_id, {
         timezone: body.p_timezone, currency: body.p_currency, opening_hours: body.p_opening_hours,
         updated_at: new Date(Date.UTC(2026, 10, 29, 0, 0, counts.settingsWrites)).toISOString(),
       });
+      if (changed_fields.length) settingsActivity.set(body.p_gym_id, [
+        { saved_at: settingsRows.get(body.p_gym_id).updated_at, changed_fields }, ...(settingsActivity.get(body.p_gym_id) ?? []),
+      ]);
       return send(200, true);
     }
 
@@ -3732,6 +3748,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
 
     const open = await admin.request(path);
     assert.match(open.body, /<h1[^>]*>Gym Settings<\/h1>/);
+    assert.match(open.body, /Saved changes will appear here/);
     assert.match(open.body, /Days start marked closed during setup/);
     assert.match(open.body, /label[^>]+for="hours-6-mode"/);
     assert.equal(auth.settingsRows.size, 0);
@@ -3753,6 +3770,8 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     const reader = await signInTenant("settings-stale-membership-name");
     const loaded = await reader.request(path);
     assert.match(loaded.body, /name="displayName"[^>]+value="Aster Fitness"/);
+    assert.match(loaded.body, /Recent settings changes/);
+    assert.match(loaded.body, /Gym name · Timezone · Currency · Opening hours/);
     assert.match(loaded.body, /name="hours-0-opens"[^>]+value="06:30"/);
     const resaved = await admin.request(path, settingsForm(loaded, { displayName: "Aster Studio", timezone: "Europe/London", currency: "GBP" }));
     assert.match(resaved.body, /<h2[^>]*>Settings saved<\/h2>/);

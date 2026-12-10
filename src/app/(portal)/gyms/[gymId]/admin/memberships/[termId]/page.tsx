@@ -16,14 +16,15 @@ import { gymPortalHref } from "@/config/portals";
 import { readAttendanceClock } from "@/lib/attendance/read";
 import { requireGymRole } from "@/lib/auth/gym-access";
 import { billingHref } from "@/lib/billing/model";
-import { memberProfileHref } from "@/lib/members/directory-filters";
+import { memberProfileHref, type DirectorySearchParams } from "@/lib/members/directory-filters";
 import { formatPlanPrice } from "@/lib/membership-plans/catalogue";
 import { formatMembershipDate, termStatus } from "@/lib/memberships/dates";
 import { readPurchasedBenefits } from "@/lib/memberships/member-dashboard";
 import { readMembershipTerm } from "@/lib/memberships/read";
+import { membershipRegisterSearch } from "@/lib/memberships/register-navigation";
 
 export const metadata: Metadata = { title: "Membership term", robots: { index: false } };
-type Props = { params: Promise<{ gymId: string; termId: string }>; searchParams: Promise<{ allocationsPage?: string | string[] }> };
+type Props = { params: Promise<{ gymId: string; termId: string }>; searchParams: Promise<DirectorySearchParams> };
 
 async function Detail({ params, searchParams }: Props) {
   await connection();
@@ -33,21 +34,23 @@ async function Detail({ params, searchParams }: Props) {
   if (!z.uuid().safeParse(termId).success) notFound();
   const { gymId: gym, gymName } = access.membership;
   const register = gymPortalHref(gym, "gym_admin")+"/memberships";
+  const query = await searchParams;
+  const registerSearch = membershipRegisterSearch(query);
   const [result, clock] = await Promise.all([
     readMembershipTerm(access.supabase,gym,termId.toLowerCase()),
     readAttendanceClock(access.supabase,gym),
   ]);
   if (result.kind === "missing") notFound();
-  if (result.kind !== "ready") return <PortalShell gymId={gym} backHref={register} backLabel="Membership register" operational>
+  if (result.kind !== "ready") return <PortalShell gymId={gym} backHref={register+registerSearch} backLabel="Membership register" operational>
     <p role="status" className="mt-5">Membership term could not be loaded. Try again shortly.</p>
   </PortalShell>;
   const { term, balance } = result;
-  const pageValue=(await searchParams).allocationsPage;
+  const pageValue=query.allocationsPage;
   const page=typeof pageValue==="string" && /^[1-9]\d{0,4}$/.test(pageValue)?Math.min(10000,Number(pageValue)):1;
   const benefits=await readPurchasedBenefits(access.supabase,gym,term.member.id,[term.id]);
   const purchased=benefits?.get(term.id);
   const money = (value: string) => formatPlanPrice(value,term.currency,term.currency_minor_digits);
-  return <PortalShell gymId={gym} backHref={register} backLabel="Membership register" operational>
+  return <PortalShell gymId={gym} backHref={register+registerSearch} backLabel="Membership register" operational>
     <OperationHeader compact gym={gymName} title={term.plan_name} detail={term.member.full_name+" · "+term.member.member_number} emblem={<Ticket />} />
     <div className="mt-5 grid gap-4 md:grid-cols-2">
       <Card className="min-w-0 space-y-3 p-4 sm:p-5">
@@ -59,8 +62,8 @@ async function Detail({ params, searchParams }: Props) {
           <div><dt className="text-xs font-bold">Plan price</dt><dd>{money(term.price_minor)}</dd></div>
           <div><dt className="text-xs font-bold">Status</dt><dd>{clock.kind==="ready" ? termStatus(clock.today,term.starts_on,term.ends_before) : "Timezone unavailable"}</dd></div>
           <div><dt className="text-xs font-bold">Renewal chain</dt><dd className="flex flex-wrap gap-2">
-            {term.previous_id ? <Link href={register+"/"+term.previous_id} prefetch={false} className="underline">Previous term</Link> : "Initial term"}
-            {result.nextId && <Link href={register+"/"+result.nextId} prefetch={false} className="underline">Next term</Link>}
+            {term.previous_id ? <Link href={register+"/"+term.previous_id+registerSearch} prefetch={false} className="underline">Previous term</Link> : "Initial term"}
+            {result.nextId && <Link href={register+"/"+result.nextId+registerSearch} prefetch={false} className="underline">Next term</Link>}
           </dd></div>
         </dl>
         <Button variant="secondary" asChild><Link href={memberProfileHref(gym,term.member.id)+"#memberships"} prefetch={false}>Member history and renewals</Link></Button>
@@ -85,7 +88,7 @@ async function Detail({ params, searchParams }: Props) {
         </ul> : <p className="text-sm text-muted-foreground">No benefits were listed when this term was recorded.</p>}
     </Card>
     <Suspense fallback={<p className="mt-4 text-sm" role="status">Loading payment allocations…</p>}>
-      <TermAllocations supabase={access.supabase} gym={gym} termId={term.id} href={register+"/"+term.id} page={page} />
+      <TermAllocations supabase={access.supabase} gym={gym} termId={term.id} href={register+"/"+term.id+registerSearch} page={page} />
     </Suspense>
   </PortalShell>;
 }

@@ -5,6 +5,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 
 import { GymSettingsForm } from "@/components/gyms/gym-settings-form";
+import { GymSettingsActivity } from "@/components/gyms/gym-settings-activity";
 import { OperationHeader } from "@/components/operations/page-header";
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
 import { PortalShell } from "@/components/portal/portal-shell";
@@ -55,7 +56,10 @@ async function SettingsContent({ params }: { params: Promise<{ gymId: string }> 
     <PortalShell backHref={adminHref} backLabel="Gym Admin" operational gymId={membership.gymId}>
       <OperationHeader gym={gymName} title="Gym Settings" emblem={<Settings2 />}
         detail="Update your gym profile, local time, billing currency, and weekly hours."
-        actions={<Button asChild variant="secondary"><Link href={brandingHref(membership.gymId)} prefetch={false}>Gym branding</Link></Button>} />
+        actions={<>
+          <Button asChild variant="secondary"><Link href={brandingHref(membership.gymId)} prefetch={false}>Gym branding</Link></Button>
+          <Button asChild variant="secondary"><Link href={adminHref + "/notifications?view=preferences"} prefetch={false}>My notification preferences</Link></Button>
+        </>} />
       {unavailable ? (
         <Card className="mt-6 space-y-3 rounded-2xl px-5 py-6 sm:px-7" role="status">
           <h2 className="text-base font-bold text-foreground">{pending ? "Settings activation pending" : "Settings could not be loaded"}</h2>
@@ -85,6 +89,9 @@ async function SettingsContent({ params }: { params: Promise<{ gymId: string }> 
           timezoneOptions={timezoneOptions}
         />
       )}
+      <Suspense fallback={<p className="mt-5 text-sm text-muted-foreground" role="status">Loading settings activity…</p>}>
+        <GymSettingsActivity gymId={membership.gymId} supabase={supabase} timezone={settings?.timezone} />
+      </Suspense>
     </PortalShell>
   );
 }

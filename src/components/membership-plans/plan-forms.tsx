@@ -145,7 +145,7 @@ export function PlanStatusForm({ action, name, status, permalink }: {
   return (
     <form action={dispatch} aria-busy={pending} className="space-y-2">
       {/* // MOTION: Add brief hover and press feedback to plan status controls without shifting surrounding content. */}
-      <motion.span className="inline-flex" transition={{ duration: studioMotion.fast, ease: studioEase }}
+      <motion.span className="inline-flex" tabIndex={-1} transition={{ duration: studioMotion.fast, ease: studioEase }}
         whileHover={reduced || pending ? undefined : { y: -1 }} whileTap={reduced || pending ? undefined : { scale: 0.98 }}>
       <Button aria-label={actionLabel + " " + name} className="min-h-10" disabled={pending} type="submit" variant={status === "active" ? "secondary" : "primary"}>
         {pending ? "Updating…" : actionLabel}

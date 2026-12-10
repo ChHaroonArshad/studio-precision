@@ -1,4 +1,4 @@
-import type { GymReport } from "./model";
+import { classCapacityMetrics, type GymReport } from "./model";
 
 type Cell = string | number | bigint;
 
@@ -29,6 +29,9 @@ export function buildReportCsv(report: GymReport) {
     counts("Workout",report.workouts);
     counts("Trainer assignments",report.trainers);
     counts("Classes",report.classes);
+    const capacity = classCapacityMetrics(report.classes);
+    counts("Classes", { available_seats: capacity.available_seats });
+    if (capacity.utilization_percent !== null) counts("Classes", { utilization_percent: capacity.utilization_percent });
   }
   for (const plan of report.plans) rows.push(["Active plan",plan.plan_name,report.from,report.to,"","",plan.members]);
   for (const day of report.trend) {

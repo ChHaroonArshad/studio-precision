@@ -149,7 +149,9 @@ export function GymSettingsForm({ action, initial, initialEditToken, adminHref, 
 
   const error = state.status === "error" && !pending ? state : undefined;
   return (
-    <form action={dispatch} aria-busy={pending} className="mt-6 space-y-5" noValidate onSubmit={submit} ref={form}>
+    // Keep the controlled draft when React resets the form after a rejected save.
+    <form action={dispatch} aria-busy={pending} className="mt-6 space-y-5" noValidate
+      onReset={(event) => event.preventDefault()} onSubmit={submit} ref={form}>
       <input name="editToken" type="hidden" value={editToken} />
       {error ? (
         <OperationNotice data-form-error tone="error" tabIndex={-1}>

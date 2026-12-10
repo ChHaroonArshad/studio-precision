@@ -20,6 +20,7 @@ import { formatPlanPrice } from "@/lib/membership-plans/catalogue";
 import { memberProfileHref, memberSearchLimit, parseDirectoryFilters, type DirectorySearchParams } from "@/lib/members/directory-filters";
 import { formatMembershipDate, isCalendarDate } from "@/lib/memberships/dates";
 import { membershipHistoryPage, readEnhancedMembershipRegister, readMembershipRegister, type RegisterFilters, type RegisterStatus } from "@/lib/memberships/read";
+import { membershipRegisterSearch } from "@/lib/memberships/register-navigation";
 
 export const metadata: Metadata = { title: "Membership register", robots: { index: false } };
 type Props = { params: Promise<{ gymId: string }>; searchParams: Promise<DirectorySearchParams> };
@@ -48,6 +49,7 @@ async function Register({ params, searchParams }: Props) {
     ? { today: enhanced.today, timezone: enhanced.timezone } : legacyClock?.kind === "ready" ? legacyClock : null;
   const result = enhanced?.kind === "ready" && !enhanced.invalid_selection ? enhanced : legacyRows;
   const plans = enhanced?.kind === "ready" ? enhanced.plans : [];
+  const termSearch = membershipRegisterSearch(query);
   function pageHref(next: number) {
     const values = new URLSearchParams({ status, q: search, page: String(next), sort });
     if (from) values.set("from",from);
@@ -98,7 +100,7 @@ async function Register({ params, searchParams }: Props) {
                 <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{row.member.member_number}</p>
               </div>
               <div className="min-w-0 text-sm">
-                <Link href={base+"/"+row.id} prefetch={false} className="rounded-sm font-bold text-sage-deep [overflow-wrap:anywhere] hover:underline focus-visible:outline-2">
+                <Link href={base+"/"+row.id+termSearch} prefetch={false} className="rounded-sm font-bold text-sage-deep [overflow-wrap:anywhere] hover:underline focus-visible:outline-2">
                   {row.plan_name} · {formatPlanPrice(row.price_minor, row.currency, row.currency_minor_digits)}
                 </Link>
                 <p className="text-xs text-muted-foreground">

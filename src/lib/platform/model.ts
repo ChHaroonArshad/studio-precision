@@ -48,6 +48,16 @@ export function parsePlatformDirectory(query:Record<string,unknown>):PlatformDir
   const filters=platformDirectory.safeParse({status:query.status??"all",sort:query.sort??"name"});
   return dates&&filters.success?{...dates,...filters.data}:null;
 }
+export function platformDirectorySearch(search: string, page: number, filters: PlatformDirectory) {
+  const params = new URLSearchParams();
+  if (search) params.set("q", search);
+  if (page > 1) params.set("page", String(page));
+  if (filters.status !== "all") params.set("status", filters.status);
+  if (filters.sort !== "name") params.set("sort", filters.sort);
+  if (filters.from) params.set("from", filters.from);
+  if (filters.to) params.set("to", filters.to);
+  return params.size ? "?" + params : "";
+}
 export const platformGymDetailSchema = dashboardSchema.shape.gyms.element
   .omit({ invitation: true })
   .extend({

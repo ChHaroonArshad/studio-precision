@@ -5,11 +5,22 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { hasAdvancedDirectoryFilters, memberSearchLimit, membersDirectoryHref, type DirectoryFilters } from "@/lib/members/directory-filters";
 import type { DirectoryOptions } from "@/lib/members/directory";
+import { formatMembershipDate } from "@/lib/memberships/dates";
 
 const controlClass = "motion-control h-11 w-full min-w-0 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-foreground shadow-sm transition-[border-color,box-shadow] placeholder:text-muted-foreground hover:border-sage focus-visible:border-sage-deep focus-visible:ring-2 focus-visible:ring-sage/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage-deep";
 
 export function DirectoryFiltersForm({ gymId, filters, options }: { gymId: string; filters: DirectoryFilters; options?: DirectoryOptions }) {
   const filtered = filters.search || filters.status !== "all" || filters.sort || hasAdvancedDirectoryFilters(filters) || filters.invalid;
+  const active = [
+    filters.search && ["Search", filters.search, { search: "" }],
+    filters.status !== "all" && ["Status", filters.status === "active" ? "Active" : "Archived", { status: "all" }],
+    filters.sort && ["Sort", filters.sort === "number" ? "Member number" : "Name Z–A", { sort: undefined }],
+    filters.plan && ["Plan", options?.plans.find(option => option.id === filters.plan)?.name ?? "Selected plan", { plan: undefined }],
+    filters.trainer && ["Trainer", options?.trainers.find(option => option.id === filters.trainer)?.name ?? "Selected trainer", { trainer: undefined }],
+    filters.membership && ["Membership", { current: "Current", upcoming: "Upcoming", expired: "Expired", none: "No terms" }[filters.membership], { membership: undefined }],
+    filters.joinedFrom && ["Joined from", formatMembershipDate(filters.joinedFrom), { joinedFrom: undefined }],
+    filters.joinedTo && ["Joined through", formatMembershipDate(filters.joinedTo), { joinedTo: undefined }],
+  ] satisfies (false | "" | undefined | [string, string, Partial<DirectoryFilters>])[];
   return (
     <Form
       action={membersDirectoryHref(gymId)}
@@ -57,6 +68,15 @@ export function DirectoryFiltersForm({ gymId, filters, options }: { gymId: strin
           </Button>
         ) : null}
       </div>
+      {!filters.invalid && active.some(Boolean) ? <ul aria-label="Applied member filters" className="flex min-w-0 flex-wrap gap-2 sm:col-span-full">
+        {active.map(item => item && <li key={item[0]} className="min-w-0 max-w-full">
+          <Link href={membersDirectoryHref(gymId, { ...filters, ...item[2], page: 1 })} prefetch={false}
+            aria-label={`Remove ${item[0].toLowerCase()} filter ${item[1]}`}
+            className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-sage/30 bg-sage-soft/65 px-2.5 text-sm font-semibold text-sage-deep hover:border-sage focus-visible:outline-2 focus-visible:outline-offset-2">
+            <span className="[overflow-wrap:anywhere]">{item[0]} · {item[1]}</span><span aria-hidden="true">×</span>
+          </Link>
+        </li>)}
+      </ul> : null}
       {options && <details className="min-w-0 rounded-xl border border-border p-3 sm:col-span-full" open={hasAdvancedDirectoryFilters(filters) || undefined}>
         <summary className="cursor-pointer rounded-sm text-sm font-bold text-sage-deep focus-visible:outline-2">Membership, trainer and join dates</summary>
         <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

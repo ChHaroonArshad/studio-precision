@@ -10,14 +10,15 @@ import { PortalShell } from "@/components/portal/portal-shell";
 import { Card } from "@/components/ui/card";
 import { requireAuthenticatedUser } from "@/lib/auth/require-user";
 import { readPlatformAccess, readPlatformGymDetail } from "@/lib/platform/access";
+import { parsePlatformDirectory, platformDirectorySearch } from "@/lib/platform/model";
 
 export const metadata: Metadata = { title: "Gym details", robots: { index: false, follow: false } };
-type Props = { params: Promise<{ gymId: string }> };
+type Props = { params: Promise<{ gymId: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> };
 
 const readableLabel = (value: string) => value.replaceAll("_", " ").replace(/^./, char => char.toUpperCase());
 const utc = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
 
-async function GymDetail({ params }: Props) {
+async function GymDetail({ params, searchParams }: Props) {
   await connection();
   const user = await requireAuthenticatedUser();
   const access = user.kind === "authenticated" ? await readPlatformAccess(user) : null;
@@ -27,7 +28,12 @@ async function GymDetail({ params }: Props) {
   const result = user.kind === "authenticated" && access?.kind === "ready" && access.permissions.includes("overview")
     ? await readPlatformGymDetail(user, gymId.toLowerCase()) : null;
   if (result?.kind === "missing") notFound();
-  return <PortalShell backHref="/platform" backLabel="Platform workspace" operational>
+  const query = result?.kind === "ready" ? await searchParams : {};
+  const filters = parsePlatformDirectory(query);
+  const search = typeof query.q === "string" ? query.q.trim().slice(0, 80) : "";
+  const page = typeof query.page === "string" && /^[1-9]\d{0,2}$/.test(query.page) ? Math.min(101, Number(query.page)) : 1;
+  const returnQuery = filters ? platformDirectorySearch(search, page, filters) : "";
+  return <PortalShell backHref={"/platform" + returnQuery} backLabel="Platform workspace" operational>
     <OperationHeader compact gym="Platform administration" title={result?.kind === "ready" ? result.gym.name : "Gym details"}
       detail="Review tenant status, onboarding and authorized platform activity." emblem={<Building2 />} />
     {result?.kind === "ready" ? <div className="mt-5 grid gap-4 lg:grid-cols-2">

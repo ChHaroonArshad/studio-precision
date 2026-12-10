@@ -8,7 +8,7 @@ import { OperationReveal } from "@/components/operations/reveal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { platformFieldClass, type PlatformDashboard, type PlatformDirectory, type PlatformGym, type PlatformPermission } from "@/lib/platform/model";
+import { platformDirectorySearch, platformFieldClass, type PlatformDashboard, type PlatformDirectory, type PlatformGym, type PlatformPermission } from "@/lib/platform/model";
 import { CancelInvitationForm, InvitationForm, ProvisionForm, StatusForm } from "./forms";
 import { PlatformPeriod } from "./period";
 
@@ -24,7 +24,7 @@ function titleCase(value: string) {
   return value.replaceAll("_", " ").replace(/^./, first => first.toUpperCase());
 }
 
-function GymRow({ gym, permissions }: { gym: PlatformGym; permissions: PlatformPermission[] }) {
+function GymRow({ gym, permissions, directorySearch }: { gym: PlatformGym; permissions: PlatformPermission[]; directorySearch: string }) {
   const onboarding = gym.onboarding === "awaiting_admin";
   const invitation = gym.invitation;
   const canInvite = onboarding && permissions.includes("provision");
@@ -33,7 +33,7 @@ function GymRow({ gym, permissions }: { gym: PlatformGym; permissions: PlatformP
     <div className="min-w-0 self-start">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-base font-extrabold tracking-tight [overflow-wrap:anywhere]">
-          <Link href={`/platform/gyms/${gym.id}`} prefetch={false} className={summaryClass}>{gym.name}</Link>
+          <Link href={`/platform/gyms/${gym.id}` + directorySearch} prefetch={false} className={summaryClass}>{gym.name}</Link>
         </h3>
         <Badge className="rounded-full" variant={onboarding || gym.status === "suspended" ? "gold" : "sage"}>
           {onboarding ? "Awaiting first Admin" : titleCase(gym.status)}
@@ -73,21 +73,12 @@ function GymRow({ gym, permissions }: { gym: PlatformGym; permissions: PlatformP
   </li>;
 }
 
-function href(search: string, page: number,filters:PlatformDirectory) {
-  const params = new URLSearchParams();
-  if (search) params.set("q", search);
-  if (page > 1) params.set("page", String(page));
-  if (filters.status!=="all") params.set("status",filters.status);
-  if (filters.sort!=="name") params.set("sort",filters.sort);
-  if (filters.from) params.set("from",filters.from);
-  if (filters.to) params.set("to",filters.to);
-  return "/platform" + (params.size ? "?" + params.toString() : "");
-}
-
 export function PlatformWorkspace({ data, permissions, search, page,filters }: {
   data: PlatformDashboard; permissions: PlatformPermission[]; search: string; page: number; filters:PlatformDirectory;
 }) {
   const { stats } = data;
+  const directorySearch = platformDirectorySearch(search, page, filters);
+  const pageHref = (number: number) => "/platform" + platformDirectorySearch(search, number, filters);
   const indicators = [
     { label: "Total gyms", value: stats.total, Icon: Building2 },
     { label: "Active gyms", value: stats.active, Icon: ShieldCheck },
@@ -146,12 +137,12 @@ export function PlatformWorkspace({ data, permissions, search, page,filters }: {
           {search||filters.from||filters.to||filters.status!=="all"||filters.sort!=="name"?
             <Button asChild variant="ghost"><Link href="/platform" prefetch={false}>Clear</Link></Button>:null}
         </form>
-        {data.gyms.length ? <ul className="grid min-w-0 gap-2.5">{data.gyms.slice(0,12).map(gym => <GymRow key={gym.id} gym={gym} permissions={permissions} />)}</ul>
+        {data.gyms.length ? <ul className="grid min-w-0 gap-2.5">{data.gyms.slice(0,12).map(gym => <GymRow key={gym.id} gym={gym} permissions={permissions} directorySearch={directorySearch} />)}</ul>
           : <p role="status" className="rounded-lg bg-background/75 p-4 text-sm text-muted-foreground">No gyms match these filters on this page.</p>}
         {page > 1 || data.gyms.length > 12 ? <nav className="flex flex-wrap items-center gap-2" aria-label="Gym directory pages">
-          {page > 1 ? <Button asChild variant="secondary"><Link prefetch={false} href={href(search, page - 1,filters)}>Previous</Link></Button> : null}
+          {page > 1 ? <Button asChild variant="secondary"><Link prefetch={false} href={pageHref(page - 1)}>Previous</Link></Button> : null}
           <span className="text-sm font-bold">Page {page}</span>
-          {page < 101 && data.gyms.length > 12 ? <Button asChild variant="secondary"><Link prefetch={false} href={href(search, page + 1,filters)}>Next</Link></Button> : null}
+          {page < 101 && data.gyms.length > 12 ? <Button asChild variant="secondary"><Link prefetch={false} href={pageHref(page + 1)}>Next</Link></Button> : null}
         </nav> : null}
       </Card>
       <div className="grid min-w-0 content-start gap-5">

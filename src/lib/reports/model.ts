@@ -44,6 +44,23 @@ export type ReportRange = {from?: string; to?: string};
 export type ReportSelection = ReportRange & {plan?: string};
 export type ReportQuery = Record<string,string|string[]|undefined>;
 export const attendanceFrequencyPageSize=20;
+
+export function classCapacityMetrics({ capacity, occupied }: Pick<GymReport["classes"], "capacity" | "occupied">) {
+  return {
+    available_seats: Math.max(0, capacity - occupied),
+    utilization_percent: capacity ? Math.round(occupied * 1000 / capacity) / 10 : null,
+  };
+}
+
+export function attendancePeriods(today: string) {
+  const week = new Date(today + "T00:00:00Z");
+  week.setUTCDate(week.getUTCDate() - (week.getUTCDay() + 6) % 7);
+  return [
+    { label: "Today", from: today, to: today },
+    { label: "Week to date", from: week.toISOString().slice(0, 10), to: today },
+    { label: "Month to date", from: today.slice(0, 7) + "-01", to: today },
+  ];
+}
 export function attendanceFrequencyPage(value:unknown) {
   return typeof value==="string"&&/^[1-9]\d{0,4}$/.test(value)?Math.min(10000,Number(value)):1;
 }

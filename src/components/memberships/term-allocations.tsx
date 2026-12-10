@@ -14,7 +14,7 @@ export async function TermAllocations({supabase,gym,termId,href,page}: {
 }) {
   const result=await readAdminTermAllocations(supabase,gym,termId,page);
   const entries=result.kind==="ready"?result.data.slice(0,billingPageSize):[];
-  const pageLink=(value:number)=>href+"?allocationsPage="+value+"#allocations";
+  const pageLink=(value:number)=>href+(href.includes("?")?"&":"?")+"allocationsPage="+value+"#allocations";
   return <Card id="allocations" className="mt-4 min-w-0 scroll-mt-24 space-y-3 p-4 sm:p-5">
     <h2 className="text-lg font-extrabold">Payment allocations and adjustments</h2>
     {result.kind!=="ready" ? <p className="text-sm" role="status">Allocations could not be loaded.</p> :

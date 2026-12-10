@@ -19,7 +19,7 @@ import { gymPortalHref } from "@/config/portals";
 import { readAttendanceClock } from "@/lib/attendance/read";
 import { requireGymRole } from "@/lib/auth/gym-access";
 import { defaultLedgerFilters,parseLedgerFilters,type LedgerFilters as LedgerSelection } from "@/lib/billing/model";
-import { attendanceFrequencyPage,parseReportRange,parseReportSelection,reportsHref,type GymReport,type ReportQuery,type ReportRange } from "@/lib/reports/model";
+import { attendanceFrequencyPage,attendancePeriods,parseReportRange,parseReportSelection,reportsHref,type GymReport,type ReportQuery,type ReportRange } from "@/lib/reports/model";
 import { readGymReport } from "@/lib/reports/read";
 
 export const metadata:Metadata={title:"Reports & reconciliation",robots:{index:false}};
@@ -55,7 +55,10 @@ function Filters({gymId,range,today,view,search,plan,plans,ledgerFilters}:{
       {view==="ledger"?<LedgerFilters filters={ledgerFilters} />:null}
       <Button type="submit">Apply filters</Button>
       <Button asChild variant="secondary"><Link prefetch={false} href={reportsHref(gymId,hrefParams)}>Last 30 days</Link></Button>
-      {today?<Button asChild variant="ghost"><Link prefetch={false} href={reportsHref(gymId,{...hrefParams,from:today.slice(0,7)+"-01",to:today})}>Month to date</Link></Button>:null}
+      {today && view === "attendance" ? attendancePeriods(today).map(({ label, from, to }) =>
+        <Button key={label} asChild variant="ghost"><Link prefetch={false} href={reportsHref(gymId,{...hrefParams,from,to})}
+          aria-current={range.from === from && range.to === to ? "true" : undefined}>{label}</Link></Button>
+      ) : today?<Button asChild variant="ghost"><Link prefetch={false} href={reportsHref(gymId,{...hrefParams,from:today.slice(0,7)+"-01",to:today})}>Month to date</Link></Button>:null}
     </form>
   </Card>;
 }
@@ -104,7 +107,10 @@ async function Content({params,searchParams}:Props) {
         </p>:
         report?.kind==="ready"?<section data-print-document aria-label="Report summary">
           <div className="mb-4 hidden print:block"><h2 className="text-xl font-extrabold">{gymName} · Report summary</h2>
-            <p>{report.from} through {report.to} · {report.timezone}</p></div>
+            <p>{report.from} through {report.to} · {report.timezone}</p>
+            <p>Membership plan · {report.plan
+              ? report.plan_options?.find(({ id }) => id === report.plan)?.name ?? "Selected plan"
+              : "All plans"}</p></div>
           <ReportOverview report={report} />
         </section>:
         ledger&&clock?.kind==="ready"&&from&&to?<ReportReconciliation supabase={access.supabase} gymId={gym} from={from} to={to}
