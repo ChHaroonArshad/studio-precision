@@ -101,6 +101,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   const assignmentRows = [];
   const assignmentState = { ready: false, calls: 0 };
   const trainerAssignments = [];
+  const trainerWorkloads = new Map();
   const trainerState = { ready: true, reads: 0, writes: 0, failure: false };
   const workouts = { exercises: [], workout_templates: [], workout_template_items: [], workout_assignments: [], workout_set_logs: [], calls: 0, pending: false };
   const classes = { types: [], sessions: [], bookings: [], calls: 0, requiresOccurrence: false, waitlist: null };
@@ -1148,6 +1149,26 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
         .map((row) => ({ ...row, gyms: { ...row.gyms, name: (returnStaleName ? undefined : gymNames.get(row.gym_id)) ?? row.gyms.name } })));
     }
 
+    if (uri.pathname === "/rest/v1/rpc/trainer_workload_report" && request.method === "POST") {
+      const { p_gym, p_from, p_to, p_trainer, p_offset } = body;
+      if (!managesGym(auth, p_gym)) return fail(403, "42501");
+      const timezone = "Asia/Karachi";
+      const today = calendarDateInZone(timezone);
+      const to = p_to ?? today;
+      const from = p_from ?? today.slice(0, 7) + "-01";
+      const rows = trainerRoster(p_gym).filter(row => !p_trainer || row.trainer_id === p_trainer)
+        .slice(p_offset, p_offset + 21).map(row => {
+          const recorded = trainerWorkloads.get(row.trainer_id);
+          return { ...row, current_members: row.trainer_status === "active" ? trainerAssignments.filter(assignment =>
+            assignment.gym_id === p_gym && assignment.trainer_id === row.trainer_id && !assignment.ended_at &&
+            directoryRows.some(member => member.gym_id === p_gym && member.id === assignment.member_id && member.status === "active")).length : 0,
+          scheduled: 0, completed: 0, cancelled: 0, scheduled_minutes: 0, completed_minutes: 0, capacity: 0, bookings: 0,
+          held: 0, workouts_issued: 0, workouts_completed: 0, assignments_started: 0, assignments_ended: 0, assignments_at_close: 0,
+          ...(recorded?.gym === p_gym && recorded.day >= from && recorded.day <= to ? recorded.metrics : {}) };
+        });
+      return send(200, p_trainer && !rows.length ? { kind: "trainer_unavailable" } : { kind: "ready", timezone, today, from, to, rows });
+    }
+
     if (uri.pathname.startsWith("/rest/v1/rpc/trainer_") && request.method === "GET") {
       trainerState.reads++;
       if (!trainerState.ready) return fail(404, "PGRST202");
@@ -1666,7 +1687,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   });
   origin = "http://127.0.0.1:" + await listen(server);
   return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests, settingsRows, planRows,
-    assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState, workouts, classes, billing, reports, platform, crm, retention, branding,
+    assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState, trainerWorkloads, workouts, classes, billing, reports, platform, crm, retention, branding,
     communicationInboxCalls, dashboardSummaryReads, trainerBriefReads, notifications,
     tenantId(name) { return tenantFixtures.get(tenantEmail(name)).id; },
     get recoveryLink() { return recoveryLink; },
@@ -2334,6 +2355,10 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       ends_at:new Date(at.getTime()+45*60000).toISOString(), cancelled_at:cancelled ? at.toISOString() : null,
     });
     try {
+      auth.trainerWorkloads.set(trainer, { gym: gymA.id, day, metrics: {
+        scheduled: 2, completed: 1, cancelled: 1, scheduled_minutes: 90, completed_minutes: 45, capacity: 8, bookings: 2,
+        held: 1, workouts_issued: 1, assignments_started: 1, assignments_at_close: 1,
+      } });
       auth.classes.sessions.push(
         seedSession(gymA.id,trainer,"Local midnight circuit",localStart),
         seedSession(gymA.id,trainer,"Cancelled workload class",localStart,true),
@@ -2353,6 +2378,8 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       assert.match(view.body.replaceAll("<!-- -->",""), /Today <span[^>]*>· 1/);
       assert.match(view.body, /Local midnight circuit/);
       assert.match(view.body, /Verified template activity/);
+      assert.match(view.body, /Historical workload report/);
+      assert.match(view.body, /Scheduled sessions/);
       assert.doesNotMatch(view.body, /Cancelled workload class|Other trainer workload class|Foreign workload class|Other template activity|Foreign template activity|Other gym fixture/);
       assert.match((await admin.request(path+"?month=2025-03")).body, /Earlier month circuit/);
       assert.doesNotMatch((await admin.request(path+"?month=2025-03")).body, /Local midnight circuit/);
@@ -2364,7 +2391,30 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       const revoked = await admin.request(trainers(gymA)+"/"+auth.tenantId("trainer-assignment-revoked"));
       assert.match(revoked.body, /Trainer access is revoked/);
       assert.match(revoked.body, /There are no recorded assignments from this trainer/);
+      const reportPath = portal(gymA, "admin") + "/reports";
+      const filters = "?view=trainer-workload&from=" + day + "&to=" + day;
+      const compare = await admin.request(reportPath + filters);
+      assert.match(compare.body, /Trainer comparison/);
+      assert.match(compare.body, /Filter to trainer/);
+      assert.match(compare.body, /No recorded activity in this period/);
+      const scoped = filters + "&trainer=" + trainer;
+      const single = await admin.request(reportPath + scoped);
+      assert.match(single.body, /Booking utilization/);
+      assert.match(single.body, /12\.5/);
+      assert.doesNotMatch(single.body, /Foreign workload class|Other template activity|Other gym fixture/);
+      const csv = await admin.request(reportPath + "/export" + scoped);
+      assert.equal(csv.status, 200);
+      assert.match(csv.headers.get("cache-control"), /private, no-store/);
+      assert.match(csv.body, /"Current assigned members",0/);
+      assert.match(csv.body, /"Completed session minutes",45/);
+      assert.match(csv.body, /"Booking utilization \(%\)",12\.5/);
+      assert.doesNotMatch(csv.body, /Other gym fixture|Foreign Trainer/);
+      assert.equal((await staff.request(reportPath + "/export" + scoped)).status, 403);
+      assert.equal((await admin.request(portal(gymB,"admin") + "/reports/export" + scoped)).status, 403);
+      assert.equal((await admin.request(reportPath + "/export" + scoped + "&trainer=" + other)).status, 400);
+      assert.equal((await admin.request(reportPath + "/export" + filters + "&trainer=" + auth.tenantId("trainer-assignment-foreign"))).status, 400);
     } finally {
+      auth.trainerWorkloads.delete(trainer);
       auth.workouts.workout_assignments.splice(workoutStart);
       auth.workouts.workout_templates.splice(templateStart);
       auth.classes.sessions.splice(classStart);

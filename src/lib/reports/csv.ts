@@ -1,4 +1,6 @@
 import { classCapacityMetrics, type GymReport } from "./model";
+import { trainerLabel } from "../trainers/routes";
+import { workloadMetrics, workloadPageSize, type TrainerWorkloadReport } from "../trainers/workload";
 
 type Cell = string | number | bigint;
 
@@ -11,6 +13,17 @@ export function encodeCsvCell(value: Cell) {
   const text = value.replace(/[\u0000-\u001f\u007f-\u009f]/g," ");
   const dangerous = /^[\s\p{Cf}]*[=+\-@]/u.test(text.normalize("NFKC"));
   return '"' + (dangerous ? "'" : "") + text.replaceAll('"','""') + '"';
+}
+
+export function buildTrainerWorkloadCsv(report: TrainerWorkloadReport) {
+  const rows: Cell[][] = [["Trainer", "Roster status", "From", "Through", "Timezone", "Metric", "Value"]];
+  for (const row of report.rows.slice(0, workloadPageSize)) {
+    for (const { label, value } of workloadMetrics(row)) {
+      rows.push([trainerLabel(row.trainer_name, row.trainer_id), row.trainer_status,
+        report.from, report.to, report.timezone, label, value ?? ""]);
+    }
+  }
+  return rows.map((item) => item.map(encodeCsvCell).join(",")).join("\r\n") + "\r\n";
 }
 
 export function buildReportCsv(report: GymReport) {

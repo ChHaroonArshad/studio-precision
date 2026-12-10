@@ -16,15 +16,37 @@ registerHooks({
 });
 
 const { parseLedgerFilters,ledgerEntryLabel }=await import("../src/lib/billing/model.ts");
-const { buildReportCsv,buildFrequencyCsv }=await import("../src/lib/reports/csv.ts");
+const { buildReportCsv,buildFrequencyCsv,buildTrainerWorkloadCsv }=await import("../src/lib/reports/csv.ts");
 const { parseReportSelection,attendanceFrequencyPage,attendancePeriods,classCapacityMetrics }=await import("../src/lib/reports/model.ts");
 const { parsePlatformDirectory,platformDirectorySearch }=await import("../src/lib/platform/model.ts");
 const { membershipRegisterSearch }=await import("../src/lib/memberships/register-navigation.ts");
 const { scheduleInput,templateInput,workoutBatchMembers }=await import("../src/lib/workouts/model.ts");
+const { parseTrainerWorkload,workloadMetrics,workloadMonthRange,workloadHref }=await import("../src/lib/trainers/workload.ts");
 
 const plan="5a9c96c7-c804-4db0-b909-911127a25f85";
 const member="9d857d05-3155-40d9-8284-19f56c3a939e";
 const from="2026-11-01", to="2026-11-30";
+
+test("Trainer workload bounds filters and month dates, and exports the same values as the report", () => {
+  assert.deepEqual(parseTrainerWorkload(from, to, member.toUpperCase(), undefined), { from, to, trainer: member, page: 1 });
+  assert.equal(parseTrainerWorkload(from, to, member, "2"), null);
+  assert.equal(parseTrainerWorkload(from, to, undefined, "1001"), null);
+  assert.equal(parseTrainerWorkload(from, to, [member], undefined), null);
+  assert.equal(parseTrainerWorkload(to, from, member, undefined), null);
+  assert.deepEqual(workloadMonthRange("2024-02-01", "2024-03-01"), { from: "2024-02-01", to: "2024-02-29" });
+  assert.deepEqual(workloadMonthRange(from, "2026-11-07"), { from, to: "2026-11-07" });
+  assert.equal(workloadMonthRange(from, "2026-10-31"), null);
+  assert.match(workloadHref(plan, { from, to, page: 2 }, true), /\/export\?view=trainer-workload&from=2026-11-01&to=2026-11-30&page=2$/);
+  const row = { trainer_id: member, trainer_name: "=1", trainer_status: "revoked", current_members: 0,
+    scheduled: 3, completed: 1, cancelled: 1, scheduled_minutes: 121, completed_minutes: 40,
+    capacity: 8, bookings: 2, held: 1, workouts_issued: 1, workouts_completed: 0,
+    assignments_started: 2, assignments_ended: 1, assignments_at_close: 1 };
+  assert.equal(workloadMetrics(row).find(metric => metric.label === "Booking utilization (%)").value, 12.5);
+  assert.equal(workloadMetrics({ ...row, capacity: 0 }).find(metric => metric.label === "Booking utilization (%)").value, null);
+  const csv = buildTrainerWorkloadCsv({ from, to, timezone: "Asia/Karachi", rows: [row] });
+  assert.match(csv, /"'=1","revoked","2026-11-01","2026-11-30","Asia\/Karachi","Booking utilization \(%\)",12\.5/);
+  assert.match(csv, /"Assignments at period close",1/);
+});
 
 test("payment filters validate exact values and preserve reversal semantics",()=>{
   assert.deepEqual(parseLedgerFilters({method:"cash",status:"reversed",sort:"oldest"}),

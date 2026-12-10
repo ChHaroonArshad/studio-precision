@@ -9,10 +9,12 @@ import type { AuthenticatedUser } from "@/lib/auth/require-user";
 import { classesHref, sessionDate, sessionTime } from "@/lib/classes/model";
 import { readStaffClassCalendar } from "@/lib/classes/read";
 import { calendarDateInZone } from "@/lib/memberships/dates";
-import type { TrainerRosterRow } from "@/lib/trainers/read";
+import { readTrainerWorkload, type TrainerRosterRow } from "@/lib/trainers/read";
+import { workloadHref, workloadMetrics, workloadMonthRange } from "@/lib/trainers/workload";
 import { readTrainerTemplateActivity } from "@/lib/workouts/read";
 
 const periodLabel = new Intl.DateTimeFormat("en", { month: "long", year: "numeric", timeZone: "UTC" });
+const number = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
 const linkStyle = "inline-flex min-h-10 items-center rounded-sm text-sm font-bold text-sage-deep underline underline-offset-4 focus-visible:outline-2";
 
 export async function TrainerWorkload({ gymId, trainer, supabase, month, base }: {
@@ -26,6 +28,9 @@ export async function TrainerWorkload({ gymId, trainer, supabase, month, base }:
   const zone = data?.timezone;
   const today = zone ? calendarDateInZone(zone) : null;
   const first = data?.first;
+  const period = first && today && !data?.invalid_trainer ? workloadMonthRange(first, today) : null;
+  const report = period ? await readTrainerWorkload(supabase, gymId, { ...period, trainer: trainer.trainer_id, page: 1 }) : null;
+  const summary = report?.kind === "ready" ? report.rows[0] : undefined;
   const sessions = data?.sessions.filter(row => !row.cancelled_at && !data.invalid_trainer) ?? [];
   const groups = [
     { label: "Today", rows: sessions.filter(row => row.day === today) },
@@ -56,6 +61,12 @@ export async function TrainerWorkload({ gymId, trainer, supabase, month, base }:
           <>
             <p className="text-sm font-bold text-sage-deep">{periodLabel.format(new Date(first + "T00:00:00Z"))} · {zone}</p>
             {trainer.trainer_status === "revoked" ? <p className="text-sm text-muted-foreground">Trainer access is revoked. Scheduled records remain visible to admins.</p> : null}
+            {summary ? <dl aria-label="Recorded workload through the reporting date" className="grid grid-cols-2 gap-2">
+              {workloadMetrics(summary).slice(1, 4).map(({ label, value }) => <div key={label} className="rounded-md bg-surface-muted p-2.5">
+                <dt className="text-xs font-semibold text-muted-foreground">{label}</dt>
+                <dd className="font-bold tabular-nums">{value === null ? "Unavailable" : number.format(value)}</dd>
+              </div>)}
+            </dl> : null}
             {data.sessions.length === 501 ? <p className="text-sm text-muted-foreground">This period exceeded the preview limit. Use the calendar’s day or week view for complete counts.</p> : null}
             {groups.map(({ label, rows }) => <div key={label} className="space-y-1 border-t border-border pt-2">
               <h3 className="text-sm font-bold">{label} <span className="text-muted-foreground tabular-nums">· {rows.length}</span></h3>
@@ -66,6 +77,7 @@ export async function TrainerWorkload({ gymId, trainer, supabase, month, base }:
               </ul> : <p className="text-sm text-muted-foreground">No sessions in this section.</p>}
             </div>)}
             <Link href={fullCalendar} prefetch={false} className={linkStyle}>Open trainer calendar</Link>
+            <div><Link href={workloadHref(gymId, { ...period, trainer: trainer.trainer_id })} prefetch={false} className={linkStyle}>Historical workload report</Link></div>
           </>}
       </Card>
       <Card className="min-w-0 space-y-3 p-4 sm:p-5">

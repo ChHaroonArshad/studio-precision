@@ -12,6 +12,7 @@ import { PortalShell } from "@/components/portal/portal-shell";
 import { ReportReconciliation } from "@/components/reports/reconciliation";
 import { AttendanceFrequency } from "@/components/reports/attendance-frequency";
 import { ReportOverview } from "@/components/reports/report-overview";
+import { TrainerWorkloadReportView } from "@/components/reports/trainer-workload-report";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -21,6 +22,7 @@ import { requireGymRole } from "@/lib/auth/gym-access";
 import { defaultLedgerFilters,parseLedgerFilters,type LedgerFilters as LedgerSelection } from "@/lib/billing/model";
 import { attendanceFrequencyPage,attendancePeriods,parseReportRange,parseReportSelection,reportsHref,type GymReport,type ReportQuery,type ReportRange } from "@/lib/reports/model";
 import { readGymReport } from "@/lib/reports/read";
+import { parseTrainerWorkload, workloadHref } from "@/lib/trainers/workload";
 
 export const metadata:Metadata={title:"Reports & reconciliation",robots:{index:false}};
 type Props={params:Promise<{gymId:string}>;searchParams:Promise<ReportQuery>};
@@ -69,6 +71,8 @@ async function Content({params,searchParams}:Props) {
   const access=await requireGymRole(gymId,"gym_admin");
   if(access.kind!=="authorized") return <PortalAccessMessage unavailable={access.kind==="unavailable"} />;
   const {gymId:gym,gymName}=access.membership;
+  if (query.view === "trainer-workload") return <TrainerWorkloadReportView gymId={gym} gymName={gymName} supabase={access.supabase}
+    selection={query.plan === undefined ? parseTrainerWorkload(query.from, query.to, query.trainer, query.page) : null} />;
   const view=query.view==="ledger"||query.view==="attendance"?query.view:undefined;
   const ledger=view==="ledger";
   const requested=parseReportSelection(query.from,query.to,ledger?undefined:query.plan);
@@ -97,6 +101,7 @@ async function Content({params,searchParams}:Props) {
         <Button variant={view?"secondary":"primary"} asChild><Link prefetch={false} aria-current={view?undefined:"page"} href={reportsHref(gym,{from,to,plan})}>Overview</Link></Button>
         <Button variant={view==="attendance"?"primary":"secondary"} asChild><Link prefetch={false} aria-current={view==="attendance"?"page":undefined} href={reportsHref(gym,{view:"attendance",from,to,plan})}>Attendance frequency</Link></Button>
         <Button variant={ledger?"primary":"secondary"} asChild><Link prefetch={false} aria-current={ledger?"page":undefined} href={reportsHref(gym,{view:"ledger",from,to})}>Payment reconciliation</Link></Button>
+        <Button variant="secondary" asChild><Link prefetch={false} href={workloadHref(gym, { from, to })}>Trainer workload</Link></Button>
       </nav>
       <Filters gymId={gym} range={{from,to}} today={today} view={view} search={search} plan={plan}
         plans={report?.kind==="ready"?report.plan_options:undefined} ledgerFilters={ledgerFilters??defaultLedgerFilters} />

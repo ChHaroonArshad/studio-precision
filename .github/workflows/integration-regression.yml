@@ -62,3 +62,7 @@ jobs:
           if-no-files-found: warn
           include-hidden-files: true
           retention-days: 7
+
+      - name: Synthetic production build
+        timeout-minutes: 10
+        run: node scripts/ci-production-build.mjs

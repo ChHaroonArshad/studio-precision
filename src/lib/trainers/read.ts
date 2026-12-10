@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
 
 import { trainerPageSize } from "./routes";
+import { trainerWorkloadSchema, workloadPageSize, type TrainerWorkloadSelection } from "./workload";
 
 type Supabase = AuthenticatedUser["supabase"];
 const timestamp = z.iso.datetime({ offset: true });
@@ -24,6 +25,25 @@ type ListResult<Row> = { kind: "ready"; rows: Row[] } | Failure;
 
 function readFailure(code?: string): Failure {
   return { kind: ["PGRST202", "42883", "42P01"].includes(code ?? "") ? "pending" : "unavailable" };
+}
+
+export async function readTrainerWorkload(client: Supabase, gymId: string, selection: TrainerWorkloadSelection) {
+  try {
+    const { data, error } = await client.rpc("trainer_workload_report", {
+      p_gym: gymId, p_from: selection.from ?? null, p_to: selection.to ?? null, p_trainer: selection.trainer ?? null,
+      p_offset: (selection.page - 1) * workloadPageSize,
+    });
+    if (error?.code === "22023") return { kind: "invalid" } as const;
+    if (error?.code === "42501") return { kind: "denied" } as const;
+    if (error) return readFailure(error.code);
+    const parsed = trainerWorkloadSchema.safeParse(data);
+    if (!parsed.success) return readFailure();
+    if (selection.trainer && parsed.data.kind === "ready" &&
+      (parsed.data.rows.length !== 1 || parsed.data.rows[0]?.trainer_id !== selection.trainer)) return readFailure();
+    return parsed.data;
+  } catch {
+    return readFailure();
+  }
 }
 
 export async function readTrainerRoster(supabase: Supabase, gymId: string, options: {
