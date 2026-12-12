@@ -16,6 +16,7 @@ import { TrainerAssignmentLoading, TrainerAssignmentPanel } from "@/components/t
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { localOnboardingOrigins } from "@/lib/auth/local-onboarding";
 import { memberProfileHref, membersDirectoryHref, parseDirectoryFilters, type DirectorySearchParams } from "@/lib/members/directory-filters";
 import { readMemberProfile } from "@/lib/members/profile";
 import { membershipHistoryPage } from "@/lib/memberships/read";
@@ -97,7 +98,10 @@ async function ProfileContent({ params, searchParams }: Props) {
       <OperationHeader compact={editing || query.membership === "manage"} gym={gym.gymName} title={member.full_name}
         emblem={<span className="text-lg font-extrabold sm:text-xl">{memberInitials(member.full_name)}</span>}
         detail={<span className="flex flex-wrap items-center gap-2.5"><span className="type-number [overflow-wrap:anywhere]">{member.member_number}</span><MemberStatus active={active} /></span>}
-        actions={active && !editing ? <Button asChild variant="secondary"><Link href={editHref + "#edit-member"} prefetch={false}><PencilLine aria-hidden="true" />Edit full name</Link></Button> : undefined} />
+        actions={active && !editing ? <>
+          {localOnboardingOrigins() ? <Button asChild variant="secondary"><Link href={`/gyms/${gym.gymId}/admin/invitations?member=${member.id}`} prefetch={false}>Invite this member</Link></Button> : null}
+          <Button asChild variant="secondary"><Link href={editHref + "#edit-member"} prefetch={false}><PencilLine aria-hidden="true" />Edit full name</Link></Button>
+        </> : undefined} />
       <nav aria-label="Member profile sections" className="mt-4 flex flex-wrap gap-2">
         {sections.map(value => <Button asChild key={value} variant={section===value ? "primary" : "secondary"}>
           <Link prefetch={false} aria-current={section===value ? "page" : undefined}

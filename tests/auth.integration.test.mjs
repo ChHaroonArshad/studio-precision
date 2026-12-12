@@ -91,6 +91,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   const accessTokens = new Map();
   const refreshTokens = new Map();
   const challenges = new Map();
+  const onboarding = { pending: new Map(), gyms: new Map(), invitations: new Map(), delivery: new Map() };
   const counts = { login: 0, refresh: 0, update: 0, logout: 0, membership: 0, members: 0,
     memberInserts: 0, memberProfiles: 0, memberUpdates: 0, authRequests: 0, dataRequests: 0, brandingReads: 0,
     settingsReads: 0, settingsWrites: 0, settingsDirectWrites: 0, planReads: 0, planInserts: 0, planUpdates: 0 };
@@ -119,7 +120,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
     factorId: randomUUID(), challenge: randomUUID(),
   };
   const attendanceRows = [];
-  const attendanceState = { ready: false, reads: 0, calls: 0, delayed: false, failure: false };
+  const attendanceState = { ready: false, reads: 0, calls: 0, delayed: false, failure: false, visitsEnabled: false, checkouts: 0 };
   function hasActivePlanName(gymId, name) {
     return planRows.some((row) => row.gym_id === gymId && row.status === "active"
       && row.name.trim().toLowerCase() === name.trim().toLowerCase());
@@ -152,6 +153,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   tenant("platform-invitee", []);
   tenant("platform-other", [], { platform_admin: true, aal: "aal2" });
   tenant("platform-tenant-admin", [[gymA, "gym_admin"]]);
+  tenant("onboarding-invitee", []);
   tenant("trainer-assignment-a", [[gymA, "trainer"]], { full_name: "Avery Trainer" });
   tenant("trainer-assignment-b", [[gymA, "trainer"]], { full_name: "Casey Trainer" });
   tenant("trainer-assignment-revoked", [[gymA, "trainer", "revoked"]], { full_name: "Revoked Trainer" });
@@ -323,6 +325,62 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
     const body = raw.length ? JSON.parse(Buffer.concat(raw).toString()) : {};
     const grant = uri.searchParams.get("grant_type");
     const auth = accessTokens.get(request.headers.authorization?.slice("Bearer ".length));
+
+    if (uri.pathname === "/studio-test/invitation" && request.method === "POST") {
+      const row = onboarding.invitations.get(body.id);
+      if (!row || row.email !== body.email || typeof body.path !== "string" || !/^\/signup\/join#[0-9a-f]{64}$/.test(body.path)
+        || createHash("sha256").update(body.path.split("#")[1]).digest("hex") !== row.digest) return fail(400,"invalid_synthetic_delivery");
+      onboarding.delivery.set(body.id, body.path);
+      return send(200, {});
+    }
+
+    if (uri.pathname === "/rest/v1/rpc/provision_verified_owner" && request.method === "POST") {
+      const tenant = tenantFixtures.get(auth?.user.email);
+      if (!tenant || !auth.user.email_confirmed_at || auth.user.is_anonymous) return fail(403,"42501");
+      const previous = onboarding.gyms.get(auth.user.id);
+      if (previous) return send(200,{kind:"ready",gym:previous.id});
+      if (tenant.rows.length || [...onboarding.gyms.values()].some(gym => gym.slug === body.p_slug)) return send(200,{kind:"conflict"});
+      if (!body.p_confirm || Object.keys(body).sort().join(",") !== "p_confirm,p_currency,p_name,p_owner,p_slug,p_timezone")
+        return send(200,{kind:"invalid"});
+      const gym = { id: randomUUID(), name: body.p_name, status: "active", slug: body.p_slug };
+      onboarding.gyms.set(auth.user.id,gym);
+      tenant.rows.push({ gym_id:gym.id,user_id:auth.user.id,role:"gym_admin",status:"active",gyms:gym });
+      return send(200,{kind:"ready",gym:gym.id});
+    }
+    if (uri.pathname === "/rest/v1/rpc/list_tenant_invitations" && request.method === "GET") {
+      const gym = uri.searchParams.get("p_gym");
+      if (!managesGym(auth,gym)) return fail(403,"42501");
+      return send(200,{kind:"ready",rows:[...onboarding.invitations.values()].filter(row=>row.gym===gym)
+        .map(({ id,email,role,member_id,expires_at,accepted_at,revoked_at })=>({
+          id,email,role,member_id,expires_at,disposition:accepted_at?"accepted":revoked_at?"revoked":Date.parse(expires_at)<=Date.now()?"expired":"pending",
+        }))});
+    }
+    if (uri.pathname === "/rest/v1/rpc/manage_tenant_invitation" && request.method === "POST") {
+      if (!managesGym(auth,body.p_gym)) return fail(403,"42501");
+      if (body.p_action!=="issue") return send(200,"conflict");
+      const linked = directoryRows.find(row=>row.id===body.p_member && row.gym_id===body.p_gym && row.status==="active" && !row.user_id);
+      if (!["trainer","member"].includes(body.p_role) || (body.p_member && (body.p_role!=="member" || !linked))) return send(200,"conflict");
+      if (onboarding.invitations.has(body.p_id)) return send(200,"unchanged");
+      onboarding.invitations.set(body.p_id,{ id:body.p_id,gym:body.p_gym,email:body.p_email,role:body.p_role,member_id:body.p_member,
+        digest:body.p_digest,expires_at:new Date(Date.now()+48*3600000).toISOString(),accepted_at:null,revoked_at:null });
+      return send(200,"issued");
+    }
+    if (uri.pathname === "/rest/v1/rpc/accept_tenant_invitation" && request.method === "POST") {
+      const tenant=tenantFixtures.get(auth?.user.email);
+      if (!tenant || auth.user.is_anonymous || !auth.user.email_confirmed_at) return fail(403,"42501");
+      const digest=createHash("sha256").update(body.p_token).digest("hex");
+      const invite=[...onboarding.invitations.values()].find(row=>row.email===auth.user.email && row.digest===digest);
+      if (!invite || invite.revoked_at) return send(200,"unavailable");
+      if (invite.accepted_at) return send(200,"already_accepted");
+      if (tenant.rows.some(row=>row.gym_id===invite.gym)) return send(200,"conflict");
+      const gym=[gymA,gymB].find(gym=>gym.id===invite.gym);
+      if (!gym) return send(200,"conflict");
+      tenant.rows.push({gym_id:gym.id,user_id:auth.user.id,role:invite.role,status:"active",gyms:gym});
+      const linked=directoryRows.find(row=>row.id===invite.member_id && row.gym_id===gym.id);
+      if (linked) linked.user_id=auth.user.id;
+      invite.accepted_at=new Date().toISOString();
+      return send(200,"accepted");
+    }
 
     if (uri.pathname === "/rest/v1/rpc/admin_member_directory") {
       const {p_gym:gym,p_filters:filters,p_page:page}=body;
@@ -1049,6 +1107,16 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       return send(200,"logged");
     }
 
+    if (uri.pathname === "/auth/v1/signup" && request.method === "POST") {
+      const redirect = new URL(uri.searchParams.get("redirect_to") ?? "http://invalid.example");
+      if (redirect.hostname !== "127.0.0.1" || redirect.pathname !== "/auth/verify-owner" || !body.code_challenge ||
+        body.email !== tenantEmail("onboarding-owner") || Object.keys(body.data ?? {}).join(",") !== "owner_onboarding_draft")
+        return fail(400,"invalid_synthetic_signup");
+      if (!tenantFixtures.has(body.email)) tenant("onboarding-owner", [], body.data);
+      onboarding.pending.set("owner-verify-fixture", { email:body.email, challenge:body.code_challenge });
+      return send(200,{ id:tenantFixtures.get(body.email).id,email:body.email,email_confirmed_at:null });
+    }
+
     if (uri.pathname === "/auth/v1/token" && grant === "password") {
       counts.login++;
       if (body.email === "offline@example.test") return fail(502, "unexpected_failure");
@@ -1083,6 +1151,12 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
 
     if (uri.pathname === "/auth/v1/token" && grant === "pkce") {
       const challenge = createHash("sha256").update(body.code_verifier ?? "").digest("base64url");
+      const pending=onboarding.pending.get(body.auth_code);
+      if (pending) {
+        if (pending.challenge!==challenge) return fail(400,"bad_code_verifier");
+        onboarding.pending.delete(body.auth_code);
+        return send(200,session(pending.email,"email"));
+      }
       if (challenges.get(body.auth_code) !== challenge) return fail(400, "bad_code_verifier");
       challenges.delete(body.auth_code);
       return send(200, session(accountEmail, body.auth_code === "ordinary-code" ? "password" : "recovery",
@@ -1568,6 +1642,30 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       return send(200, "recorded");
     }
 
+    if (uri.pathname === "/rest/v1/rpc/open_attendance_visits" && request.method === "GET") {
+      const gym = uri.searchParams.get("p_gym");
+      if (!managesGym(auth, gym)) return fail(403, "42501");
+      if (!attendanceState.visitsEnabled) return fail(404, "PGRST202");
+      const rows = attendanceRows.filter(row => row.gym_id === gym && row.session_tracked && !row.checked_out_at)
+        .map(({ member_id, attendance_date, checked_in_at, timezone }) => {
+          const member = directoryRows.find(row => row.id === member_id && row.gym_id === gym);
+          return { member_id, attendance_date, checked_in_at, timezone, full_name: member.full_name, member_number: member.member_number };
+        });
+      return send(200, { enabled: true, grace_days: 0, rows });
+    }
+
+    if (uri.pathname === "/rest/v1/rpc/close_attendance_visit" && request.method === "POST") {
+      const input = body;
+      if (!managesGym(auth, input.p_gym)) return fail(403, "42501");
+      if (Object.keys(input).sort().join() !== "p_day,p_expected_start,p_gym,p_member") return fail(400, "unexpected_checkout_scope");
+      attendanceState.checkouts++;
+      const row = attendanceRows.find(row => row.gym_id === input.p_gym && row.member_id === input.p_member
+        && row.attendance_date === input.p_day && row.checked_in_at === input.p_expected_start && row.session_tracked && !row.checked_out_at);
+      if (!row) return send(200, "stale");
+      row.checked_out_at = new Date().toISOString();
+      return send(200, "closed");
+    }
+
     if (uri.pathname === "/rest/v1/rpc/membership_term_balance" && request.method === "GET") {
       const gym = uri.searchParams.get("p_gym");
       if (!managesGym(auth,gym)) return fail(403,"42501");
@@ -1610,9 +1708,10 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       }
       const memberFilter = params.get("member_id")?.split("eq.")[1];
       const isLog = admin && !isCount && !memberFilter;
-      const projection = isCount ? "attendance_date"
-        : visitFields + (isLog ? ",member_id,member:members!attendance_member_fk!inner(full_name,member_number)" : "");
-      if (params.get("select") !== projection || (!admin && params.has("member_id")) || !request.headers.prefer?.includes("count=exact")) {
+      const logFields = isLog ? ",member_id,member:members!attendance_member_fk!inner(full_name,member_number)" : "";
+      const projection = isCount ? "attendance_date" : visitFields + logFields;
+      const extended = !isCount && params.get("select") === visitFields + ",session_tracked,checked_out_at" + logFields;
+      if ((!extended && params.get("select") !== projection) || (!admin && params.has("member_id")) || !request.headers.prefer?.includes("count=exact")) {
         return fail(400, "unexpected_attendance_projection_or_scope");
       }
       const search = params.get("member.or");
@@ -1631,6 +1730,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       if (attendanceState.delayed) await delay(450);
       return send(200, isCount ? null : matching.slice(start, start + Number(params.get("limit"))).map(({ row, identity }) => ({
         attendance_date: row.attendance_date, checked_in_at: row.checked_in_at, timezone: row.timezone,
+        ...(extended ? { session_tracked: Boolean(row.session_tracked), checked_out_at: row.checked_out_at ?? null } : {}),
         ...(isLog ? { member_id: row.member_id, member: { full_name: identity.full_name, member_number: identity.member_number } } : {}),
       })), { "Content-Range": "*/" + matching.length });
     }
@@ -1688,7 +1788,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   origin = "http://127.0.0.1:" + await listen(server);
   return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests, settingsRows, planRows,
     assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState, trainerWorkloads, workouts, classes, billing, reports, platform, crm, retention, branding,
-    communicationInboxCalls, dashboardSummaryReads, trainerBriefReads, notifications,
+    communicationInboxCalls, dashboardSummaryReads, trainerBriefReads, notifications, onboarding,
     tenantId(name) { return tenantFixtures.get(tenantEmail(name)).id; },
     get recoveryLink() { return recoveryLink; },
     revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; },
@@ -1855,7 +1955,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   diagnostics.emit("fixture_spawn");
   app = spawn(process.execPath, [require.resolve("next/dist/bin/next"), "dev", "--turbopack", "--hostname", "127.0.0.1", "--port", String(port)], {
     cwd: workspace,
-    env: { ...loopbackEnvironment(), NODE_ENV: "development", STUDIO_PAYMENT_SIMULATOR: "0", STUDIO_EXERCISE_MEDIA: "0",
+    env: { ...loopbackEnvironment(), NODE_ENV: "development", STUDIO_LOCAL_ONBOARDING: "1", STUDIO_PAYMENT_SIMULATOR: "0", STUDIO_EXERCISE_MEDIA: "0",
       NEXT_TELEMETRY_DISABLED: "1", APP_ORIGIN: origin,
       NEXT_FONT_GOOGLE_MOCKED_RESPONSES: fonts,
       NEXT_PUBLIC_SUPABASE_URL: auth.origin, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_loopback_test" },
@@ -2023,6 +2123,64 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     })), "/account");
     return visitor;
   }
+
+  await scenario("verifies a local owner before provisioning exactly one tenant", async () => {
+    const owner=browser(origin);
+    const ownerPath="/signup/owner";
+    const signup=await owner.request(ownerPath);
+    assert.match(signup.body,/Register your gym/);
+    const profile={owner:"Synthetic Owner",displayName:"Local Onboarding QA",slug:"local-onboarding-qa",timezone:"UTC",currency:"USD",confirm:"yes"};
+    const fields={...profile,email:tenantEmail("onboarding-owner"),password:fixturePassword};
+    const forged=formData(signup,fields);
+    forged.set("role","super_admin");
+    assert.match((await owner.request(ownerPath,forged)).body,/Enter a valid email/);
+    assert.equal(auth.onboarding.pending.size,0);
+    const requested=await owner.request(ownerPath,formData(signup,fields));
+    assert.match(requested.body,/open its verification link/);
+    assert.equal(auth.onboarding.gyms.size,0);
+    const foreignBrowser=browser(origin);
+    assertRedirect(await foreignBrowser.request("/auth/verify-owner?code=owner-verify-fixture"),ownerPath+"?verification=failed");
+    assertRedirect(await owner.request("/auth/verify-owner?code=owner-verify-fixture&next=https://example.test"),ownerPath+"/setup");
+    const setup=await owner.request(ownerPath+"/setup");
+    assert.match(setup.body,/Create your workspace/);
+    assert.match(setup.body,/name="displayName"[^>]*value="Local Onboarding QA"/);
+    assertRedirect(await owner.request(ownerPath+"/setup",formData(setup,profile)),"/account");
+    assertRedirect(await owner.request(ownerPath+"/setup",formData(setup,{...profile,slug:"discarded-on-replay"})),"/account");
+    assert.equal(auth.onboarding.gyms.size,1);
+    assert.match((await owner.request("/account")).body,/Local Onboarding QA/);
+    assertRedirect(await owner.request("/auth/verify-owner?code=owner-verify-fixture"),ownerPath+"?verification=failed");
+  });
+
+  await scenario("issues a tenant-bound invitation through the synthetic mailbox and explicitly links the intended member", async () => {
+    const admin=await signInTenant("gym-admin");
+    const foreign=await signInTenant("other-admin");
+    const invitee=await signInTenant("onboarding-invitee");
+    const invitations=portal(gymA,"admin")+"/invitations";
+    const path=invitations+"?member="+activeMember.id;
+    const page=await admin.request(path);
+    assert.match(page.body,/Tenant invitations/);
+    assert.match(page.body,/Link to/);
+    const fields={email:tenantEmail("onboarding-invitee"),role:"member",member:activeMember.id};
+    const hostile=formData(page,fields);
+    hostile.set("member",foreignMember.id);
+    assert.match((await admin.request(path,hostile)).body,/make sure the selected member is active and unlinked/);
+    assert.equal(auth.onboarding.invitations.size,0);
+    const issued=await admin.request(path,formData(page,fields));
+    assert.match(issued.body,/Invitation sent to the synthetic mailbox/);
+    assert.equal(auth.onboarding.delivery.size,1);
+    const raw=[...auth.onboarding.delivery.values()][0].split("#")[1];
+    const listing=await admin.request(invitations);
+    assert(!listing.body.includes(raw));
+    assert.doesNotMatch(listing.body,/token_digest/);
+    const joinPath="/signup/join";
+    const unrelated=await foreign.request(joinPath);
+    assert.match((await foreign.request(joinPath,formData(unrelated,{token:raw,name:"Wrong identity"}))).body,/invitation is unavailable/);
+    const join=await invitee.request(joinPath);
+    assertRedirect(await invitee.request(joinPath,formData(join,{token:raw,name:"Local Invitee"})),"/account");
+    assertRedirect(await invitee.request(joinPath,formData(join,{token:raw,name:"Local Invitee"})),"/account");
+    assert.equal(auth.directoryRows.find(row=>row.id===activeMember.id).user_id,auth.tenantId("onboarding-invitee"));
+    assert.match((await invitee.request("/account")).body,new RegExp(gymA.name));
+  });
 
   function assertDenied(result, inaccessibleGym) {
     assert.ok(result.body.includes("Workspace access denied"));
@@ -4237,6 +4395,45 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match(failure.body, /Attendance could not be loaded/);
     assert.doesNotMatch(failure.body, /fixture_private_attendance_error/);
     assert.deepEqual(auth.attendanceRows[1], historical, "Historical attendance remains intact");
+  });
+
+  await scenario("records a gym-scoped checkout and shows the saved duration to the linked member", async () => {
+    const priorRows = auth.attendanceRows.slice();
+    const previous = { ...auth.attendanceState };
+    const start = new Date(Date.now() - 3 * 3_600_000).toISOString();
+    const day = start.slice(0, 10);
+    const open = { gym_id: gymA.id, member_id: activeMember.id, attendance_date: day,
+      checked_in_at: start, timezone: "UTC", session_tracked: true, checked_out_at: null };
+    const other = { ...open, gym_id: gymB.id, member_id: foreignMember.id };
+    Object.assign(auth.attendanceState, { ready: true, visitsEnabled: true });
+    auth.attendanceRows.splice(0, auth.attendanceRows.length, open, other);
+    const ctx = auth.dashboardContexts.get(tenantEmail("dashboard-member") + gymA.id).context;
+    const priorLink = ctx.member_id;
+    ctx.member_id = activeMember.id;
+    try {
+      const admin = await signInTenant("attendance-admin");
+      const page = await admin.request(attendance(gymA, "?date=recent"));
+      assert.match(page.body, /Currently inside/);
+      assert.match(page.body, /Open visit/);
+      assert.doesNotMatch(page.body, new RegExp(foreignMember.id));
+      const ref = JSON.stringify({ member: activeMember.id, day, start });
+      const submit = () => formData(page, { visit: ref }, "Check out");
+      const member = await signInTenant("dashboard-member");
+      assert.match((await member.request(attendance(gymA), submit())).body, /Workspace access denied|Gym Admin access is required/);
+      assert.equal(auth.attendanceState.checkouts, previous.checkouts);
+      assert.match((await admin.request(attendance(gymA), submit())).body, /Checkout recorded/);
+      assert.match((await admin.request(attendance(gymA), submit())).body, /This visit has changed/);
+      assert.equal(auth.attendanceState.checkouts, previous.checkouts + 2);
+      assert.equal(other.checked_out_at, null);
+      const own = await member.request(portal(gymA, "member") + "/attendance");
+      assert.ok(own.body.includes(open.checked_out_at));
+      assert.match(own.body, /3 hr/);
+      assert.doesNotMatch(own.body, /Correct visit times/);
+    } finally {
+      auth.attendanceRows.splice(0, auth.attendanceRows.length, ...priorRows);
+      Object.assign(auth.attendanceState, previous);
+      ctx.member_id = priorLink;
+    }
   });
 
   await scenario("attendance portal denies unauthorized requests and shows only a Member’s own tenant-scoped visits", async () => {

@@ -16,6 +16,7 @@ import type { GymMembership } from "@/lib/auth/gym-access";
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
 import { classesHref } from "@/lib/classes/model";
 import { memberProfileHref, membersDirectoryHref } from "@/lib/members/directory-filters";
+import { localOnboardingOrigins } from "@/lib/auth/local-onboarding";
 import { studioMotion } from "@/lib/motion";
 import { readTrainerAssignments, readTrainerRoster, type TrainerAssignmentRow } from "@/lib/trainers/read";
 import { trainerDetailsHref, trainerLabel, trainerListingHref, trainerMemberHref, trainerPageSize, trainerRosterHref } from "@/lib/trainers/routes";
@@ -102,7 +103,8 @@ export async function TrainerRoster({ membership, supabase, page }: GymContext &
   const path = trainerRosterHref(gymId);
   const result = await readTrainerRoster(supabase, gymId, { offset: (page - 1) * trainerPageSize });
   return <PortalShell backHref={gymPortalHref(gymId, "gym_admin")} backLabel="Gym Admin" operational gymId={gymId}>
-    <OperationHeader gym={gymName} title="Trainers" detail="Review trainer access and manage member assignments." emblem={<UserRoundCog />} />
+    <OperationHeader gym={gymName} title="Trainers" detail="Review trainer access and manage member assignments." emblem={<UserRoundCog />}
+      actions={localOnboardingOrigins() ? <Button asChild variant="secondary"><Link href={gymPortalHref(gymId, "gym_admin") + "/invitations?role=trainer"} prefetch={false}>Invite trainer</Link></Button> : undefined} />
     {result.kind !== "ready" ? <ReadFailure kind={result.kind} retry={trainerListingHref(path, { page })} /> : (
       <section className="mt-6" aria-labelledby="trainer-roster-heading">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">

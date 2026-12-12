@@ -14,7 +14,10 @@ const visitSchema = z.object({
   attendance_date: z.iso.date(),
   checked_in_at: z.iso.datetime({ offset: true }),
   timezone: z.string().min(1),
+  session_tracked: z.boolean().optional(),
+  checked_out_at: z.iso.datetime({ offset: true }).nullable().optional(),
 });
+const sessionFields = visitFields + ",session_tracked,checked_out_at";
 const identitySchema = z.object({ id: z.uuid(), full_name: z.string().min(1), member_number: z.string().min(1) });
 const logSchema = visitSchema.extend({ member_id: z.uuid(), member: identitySchema.omit({ id: true }) });
 export type AttendanceVisit = z.infer<typeof visitSchema>;
@@ -22,6 +25,7 @@ export type AttendanceLogRow = z.infer<typeof logSchema>;
 export type AttendanceCandidate = z.infer<typeof identitySchema>;
 
 const unavailable = { kind: "unavailable" } as const;
+const missingVisitColumns = (code?: string) => ["42703", "PGRST204"].includes(code ?? "");
 function readFailure(code?: string) {
   return ["PGRST205", "42P01", "42501"].includes(code ?? "") ? { kind: "pending" } as const : unavailable;
 }
@@ -51,9 +55,23 @@ export async function findAttendanceCandidates(supabase: Supabase, gymId: string
   }
 }
 
-function adminAttendanceQuery(supabase: Supabase, gymId: string, date: string | null, search: string) {
+export async function readCandidateEligibility(supabase: Supabase, gymId: string, today: string, graceDays: number, members: readonly AttendanceCandidate[]) {
+  try {
+    const cutoff = new Date(today + "T00:00:00Z");
+    cutoff.setUTCDate(cutoff.getUTCDate() - graceDays);
+    const { data, error } = await supabase.from("membership_assignments").select("member_id")
+      .eq("gym_id", gymId).in("member_id", members.map(member => member.id))
+      .lte("starts_on", today).gt("ends_before", cutoff.toISOString().slice(0, 10));
+    if (error) return null;
+    return new Set(z.array(z.object({ member_id: z.uuid() })).parse(data).map(row => row.member_id));
+  } catch {
+    return null;
+  }
+}
+
+function adminAttendanceQuery(supabase: Supabase, gymId: string, date: string | null, search: string, fields = visitFields) {
   let log = supabase.from("attendance")
-    .select(visitFields + ",member_id,member:members!attendance_member_fk!inner(full_name,member_number)", { count: "exact" })
+    .select(fields + ",member_id,member:members!attendance_member_fk!inner(full_name,member_number)", { count: "exact" })
     .eq("gym_id", gymId);
   if (date) log = log.eq("attendance_date", date);
   if (search) log = log.or(memberSearchOrFilter(search), { referencedTable: "member" });
@@ -64,10 +82,12 @@ export async function readAdminAttendance(supabase: Supabase, gymId: string, tod
   const date = filters.date === "recent" ? null : filters.date || today;
   const start = (filters.page - 1) * attendancePageSize;
   try {
-    const selection = adminAttendanceQuery(supabase, gymId, date, filters.search).range(start, start + attendancePageSize - 1);
+    const selectPage = (fields: string) => adminAttendanceQuery(supabase, gymId, date, filters.search, fields)
+      .range(start, start + attendancePageSize - 1);
     const todayCount = date === today && !filters.search ? null : supabase.from("attendance")
       .select("attendance_date", { count: "exact", head: true }).eq("gym_id", gymId).eq("attendance_date", today);
-    const [page, daily] = await Promise.all([selection, todayCount]);
+    const [extended, daily] = await Promise.all([selectPage(sessionFields), todayCount]);
+    const page = missingVisitColumns(extended.error?.code) ? await selectPage(visitFields) : extended;
     if (page.error || daily?.error) return readFailure(page.error?.code ?? daily?.error?.code);
     const total = z.number().int().nonnegative().parse(page.count);
     return {
@@ -80,6 +100,26 @@ export async function readAdminAttendance(supabase: Supabase, gymId: string, tod
 }
 
 export const attendanceExportLimit = 500;
+
+const openVisitSchema = identitySchema.omit({ id: true }).extend({
+  member_id: z.uuid(), attendance_date: z.iso.date(),
+  checked_in_at: z.iso.datetime({ offset: true }), timezone: z.string().min(1),
+});
+export type OpenAttendanceVisit = z.infer<typeof openVisitSchema>;
+
+export async function readOpenAttendanceVisits(supabase: Supabase, gymId: string) {
+  try {
+    const { data, error } = await supabase.rpc("open_attendance_visits", { p_gym: gymId }, { get: true });
+    if (["PGRST202", "42883"].includes(error?.code ?? "")) return { kind: "pending" } as const;
+    if (error) return unavailable;
+    const { enabled, rows, grace_days: graceDays } = z.object({
+      enabled: z.boolean(), grace_days: z.number().int().min(0).max(7), rows: z.array(openVisitSchema).max(21),
+    }).parse(data);
+    return { kind: "ready", enabled, graceDays, rows: rows.slice(0, 20), hasMore: rows.length > 20 } as const;
+  } catch {
+    return unavailable;
+  }
+}
 
 export async function readAttendanceExport(supabase: Supabase, gymId: string, date: string | null, search: string) {
   try {
@@ -116,10 +156,14 @@ export function readAdminMemberAttendance(supabase: Supabase, gymId: string, mem
 async function readScopedVisits(supabase: Supabase, gymId: string, page: number, dates?: { from: string; to: string }, memberId?: string) {
   try {
     const start = (page - 1) * attendancePageSize;
-    let query = supabase.from("attendance").select(visitFields, { count: "exact" }).eq("gym_id", gymId);
-    if (memberId) query = query.eq("member_id", memberId);
-    if (dates) query = query.gte("attendance_date", dates.from).lte("attendance_date", dates.to);
-    const { data, error, count } = await query.order("attendance_date", { ascending: false }).range(start, start + attendancePageSize - 1);
+    const selectPage = (fields: string) => {
+      let query = supabase.from("attendance").select(fields, { count: "exact" }).eq("gym_id", gymId);
+      if (memberId) query = query.eq("member_id", memberId);
+      if (dates) query = query.gte("attendance_date", dates.from).lte("attendance_date", dates.to);
+      return query.order("attendance_date", { ascending: false }).range(start, start + attendancePageSize - 1);
+    };
+    let { data, error, count } = await selectPage(sessionFields);
+    if (missingVisitColumns(error?.code)) ({ data, error, count } = await selectPage(visitFields));
     if (error) return readFailure(error.code);
     const total = z.number().int().nonnegative().parse(count);
     return { kind: "ready", rows: z.array(visitSchema).parse(data), count: total, hasNext: start + attendancePageSize < total } as const;

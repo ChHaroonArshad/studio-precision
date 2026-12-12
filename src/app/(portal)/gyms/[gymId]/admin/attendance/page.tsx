@@ -5,6 +5,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 
 import { AttendanceLog, CheckInDesk } from "@/components/attendance/admin-attendance";
+import { OpenVisits } from "@/components/attendance/visit-actions";
 import { AttendanceDate } from "@/components/attendance/visit-time";
 import { OperationHeader, PanelHeading } from "@/components/operations/page-header";
 import { OperationReveal } from "@/components/operations/reveal";
@@ -15,11 +16,11 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { gymPortalHref } from "@/config/portals";
 import { attendanceHref, parseAttendanceFilters } from "@/lib/attendance/filters";
-import { findAttendanceCandidates, readAdminAttendance, readAttendanceClock } from "@/lib/attendance/read";
+import { findAttendanceCandidates, readAdminAttendance, readAttendanceClock, readCandidateEligibility, readOpenAttendanceVisits } from "@/lib/attendance/read";
 import { requireGymRole } from "@/lib/auth/gym-access";
 import { gymSettingsHref } from "@/lib/gyms/settings";
 import type { DirectorySearchParams } from "@/lib/members/directory-filters";
-import { recordCheckIn } from "./actions";
+import { checkOutVisit, recordCheckIn } from "./actions";
 
 export const metadata: Metadata = { title: "Attendance", robots: { index: false } };
 type Props = { params: Promise<{ gymId: string }>; searchParams: Promise<DirectorySearchParams> };
@@ -33,11 +34,16 @@ async function AttendanceContent({ params, searchParams }: Props) {
   const { gymId: gym, gymName } = access.membership;
   const clock = await readAttendanceClock(access.supabase, gym);
   const filters = parseAttendanceFilters(query);
-  const [log, candidates] = clock.kind === "ready" ? await Promise.all([
+  const [log, candidates, openVisits] = clock.kind === "ready" ? await Promise.all([
     readAdminAttendance(access.supabase, gym, clock.today, filters),
     findAttendanceCandidates(access.supabase, gym, filters.lookup),
-  ]) : [null, null];
+    readOpenAttendanceVisits(access.supabase, gym),
+  ]) : [null, null, null];
   const ready = clock.kind === "ready" && log?.kind === "ready" && candidates !== null;
+  const tracked = openVisits?.kind === "ready" && openVisits.enabled;
+  const eligibleMembers = tracked && clock.kind === "ready" && candidates?.kind === "ready" && candidates.members.length
+    ? await readCandidateEligibility(access.supabase, gym, clock.today, openVisits.graceDays, candidates.members)
+    : undefined;
 
   return (
     <PortalShell gymId={gym} backHref={gymPortalHref(gym, "gym_admin")} backLabel="Gym Admin" operational>
@@ -57,8 +63,12 @@ async function AttendanceContent({ params, searchParams }: Props) {
             </Card>
           </OperationReveal>
           <div className="mt-5 grid items-start gap-5 lg:grid-cols-[minmax(0,0.72fr)_minmax(0,1.28fr)]">
-            <OperationReveal delay={0.08}>
-              <CheckInDesk action={recordCheckIn.bind(null, gym, clock.today)} candidates={candidates} filters={filters} gymId={gym} />
+            <OperationReveal className="space-y-5" delay={0.08}>
+              <CheckInDesk action={recordCheckIn.bind(null, gym, clock.today)} candidates={candidates} filters={filters} gymId={gym}
+                verifyMembership={tracked} eligibleMembers={eligibleMembers} />
+              {openVisits?.kind === "ready" && (openVisits.enabled || openVisits.rows.length || openVisits.hasMore) ?
+                <OpenVisits action={checkOutVisit.bind(null, gym)} visits={openVisits.rows} hasMore={openVisits.hasMore} /> : null}
+              {openVisits?.kind === "unavailable" ? <p className="text-sm text-muted-foreground" role="status">Open visits could not be loaded.</p> : null}
             </OperationReveal>
             <OperationReveal delay={0.12}>
               <AttendanceLog filters={filters} gymId={gym} log={log} today={clock.today} />

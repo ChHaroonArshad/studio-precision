@@ -88,7 +88,9 @@ const scenarios = events.filter(({ event }) => event === "scenario_finish");
 const slowest = events.find(({ event }) => event === "suite_diagnostics")?.slowest ?? [];
 const parentAborted = events.some(({ event }) => event === "parent_abort");
 const ready = events.some(({ event }) => event === "fixture_ready");
-const expectedScenarios = 64;
+const suiteSource = readFileSync(join(repo, "tests", "auth.integration.test.mjs"), "utf8");
+const expectedScenarios = [...suiteSource.matchAll(/^  await scenario\("/gm)].length;
+assert(expectedScenarios >= 64, "The existing integration scenarios must be preserved.");
 const passed = ready && !spawnFailed && !stopReason && !egressDenied && !parentAborted && exitCode === 0 &&
   totals.tests === expectedScenarios + 1 && totals.pass === expectedScenarios + 1 &&
   totals.fail === 0 && totals.cancelled === 0 && totals.skipped === 0 &&

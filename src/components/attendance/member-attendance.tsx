@@ -11,7 +11,7 @@ import { memberAttendanceHref, parsePersonalAttendanceDates } from "@/lib/attend
 import { readMemberAttendance, readMemberAttendanceCount } from "@/lib/attendance/read";
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
 
-import { AttendanceDate, CheckInTime } from "./visit-time";
+import { AttendanceDate, CheckInTime, VisitOutcome } from "./visit-time";
 
 export async function MemberAttendance({ supabase, gymId, href, membershipPage, page, standalone, dates, month }: {
   supabase: AuthenticatedUser["supabase"]; gymId: string; href: string; membershipPage: number; page: number;
@@ -57,7 +57,10 @@ export async function MemberAttendance({ supabase, gymId, href, membershipPage, 
                   <span className="flex items-center gap-2 font-bold text-foreground">
                     <CalendarDays aria-hidden="true" className="size-4 shrink-0 text-sage-deep" /><AttendanceDate date={row.attendance_date} />
                   </span>
-                  <span className="text-muted-foreground"><CheckInTime timestamp={row.checked_in_at} timezone={row.timezone} /></span>
+                  <span className="grid gap-1 text-muted-foreground">
+                    <span>In <CheckInTime timestamp={row.checked_in_at} timezone={row.timezone} /></span>
+                    <span className="text-xs"><VisitOutcome visit={row} /></span>
+                  </span>
                 </li>
               ))}
             </ol> : <EmptyState className="rounded-xl px-4 py-5" icon={<ScanLine aria-hidden="true" className="size-4" />}

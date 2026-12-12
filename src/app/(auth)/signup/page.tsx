@@ -4,6 +4,7 @@ import Link from "next/link";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { SignupForm } from "@/components/auth/signup-form";
 import { Button } from "@/components/ui/button";
+import { localOnboardingOrigins } from "@/lib/auth/local-onboarding";
 
 export const metadata: Metadata = {
   title: "Request access",
@@ -26,6 +27,7 @@ export default function SignupPage() {
   }
   return (
     <AuthShell mode="signup">
+      {localOnboardingOrigins() ? <Link href="/signup/owner" className="mb-4 block text-sm font-bold text-sage-deep underline">Register a local test gym</Link> : null}
       <SignupForm />
     </AuthShell>
   );

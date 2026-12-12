@@ -16,6 +16,7 @@ import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { gymPortalHref } from "@/config/portals";
+import { localOnboardingOrigins } from "@/lib/auth/local-onboarding";
 import { readMembersDirectory } from "@/lib/members/directory";
 import {
   hasAdvancedDirectoryFilters, memberIntakeHref, membersDirectoryHref,
@@ -66,7 +67,10 @@ async function DirectoryContent({ params, searchParams }: Props) {
     <PortalShell gymId={gym.gymId} backHref={gymPortalHref(gym.gymId, "gym_admin")} backLabel="Gym Admin" operational>
       <OperationHeader compact={adding} gym={gym.gymName} title="Members directory" emblem={<UsersRound />}
         detail="Find member records and manage walk-ins."
-        actions={!adding ? <Button asChild size="lg" variant="secondary"><Link href={intakeHref} prefetch={false}><Plus aria-hidden="true" />Add member</Link></Button> : undefined} />
+        actions={!adding ? <>
+          {localOnboardingOrigins() ? <Button asChild variant="secondary"><Link href={gymPortalHref(gym.gymId, "gym_admin") + "/invitations"} prefetch={false}>Member invitations</Link></Button> : null}
+          <Button asChild size="lg" variant="secondary"><Link href={intakeHref} prefetch={false}><Plus aria-hidden="true" />Add member</Link></Button>
+        </> : undefined} />
         {adding ? (
           <OperationReveal className="mt-5" delay={0.055}>
           <Card className="scroll-mt-4 rounded-2xl border-gold/40 p-4 sm:p-6" id="add-member" tabIndex={-1}>

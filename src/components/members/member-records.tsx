@@ -1,7 +1,7 @@
 import { Activity, CalendarDays, Dumbbell, ReceiptText } from "lucide-react";
 import Link from "next/link";
 
-import { CheckInTime, AttendanceDate } from "@/components/attendance/visit-time";
+import { CheckInTime, AttendanceDate, VisitOutcome } from "@/components/attendance/visit-time";
 import { FormField } from "@/components/auth/form-field";
 import { PanelHeading } from "@/components/operations/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -127,7 +127,10 @@ export async function AdminMemberAttendance({ supabase, gymId, memberId, memberN
         {result.rows.length ? <ul aria-label="Recorded visits" className="divide-y divide-border rounded-lg border border-border">
           {result.rows.map(visit => <li key={visit.attendance_date} className="flex flex-wrap justify-between gap-2 px-4 py-3 text-sm">
             <AttendanceDate date={visit.attendance_date} />
-            <span><CheckInTime timestamp={visit.checked_in_at} timezone={visit.timezone} /> · {visit.timezone}</span>
+            <span className="grid gap-1">
+              <span>In <CheckInTime timestamp={visit.checked_in_at} timezone={visit.timezone} /></span>
+              <span className="text-xs text-muted-foreground"><VisitOutcome visit={visit} /></span>
+            </span>
           </li>)}
         </ul> : <p role="status">No check-ins match this period.</p>}
         <HistoryPages page={page} next={result.hasNext} href={next => sectionHref(profileHref,{section:"attendance",visitPage:next,...dates})} />

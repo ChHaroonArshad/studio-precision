@@ -13,17 +13,21 @@ import { attendanceExportHref, attendanceHref, type AttendanceFilters } from "@/
 import type { findAttendanceCandidates, readAdminAttendance } from "@/lib/attendance/read";
 import { memberSearchLimit } from "@/lib/members/directory-filters";
 import { cn } from "@/lib/utils";
+import { correctVisit } from "@/app/(portal)/gyms/[gymId]/admin/attendance/actions";
 
 import { CheckInForm, type CheckInAction } from "./check-in-form";
-import { AttendanceDate, CheckInTime } from "./visit-time";
+import { VisitCorrectionForm } from "./visit-actions";
+import { AttendanceDate, CheckInTime, VisitOutcome } from "./visit-time";
 
 const fieldClass = "motion-control h-11 w-full min-w-0 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-foreground placeholder:text-muted-foreground transition-colors hover:border-sage focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage-deep";
 
-export function CheckInDesk({ action, candidates, filters, gymId }: {
+export function CheckInDesk({ action, candidates, filters, gymId, verifyMembership, eligibleMembers }: {
   action: CheckInAction;
   candidates: Awaited<ReturnType<typeof findAttendanceCandidates>>;
   filters: AttendanceFilters;
   gymId: string;
+  verifyMembership?: boolean;
+  eligibleMembers?: Set<string> | null;
 }) {
   const href = attendanceHref(gymId);
   return (
@@ -45,7 +49,10 @@ export function CheckInDesk({ action, candidates, filters, gymId }: {
             <li className="p-2 sm:p-2.5" key={member.id}>
               <OperationReveal className="space-y-2.5 rounded-lg p-1.5" delay={Math.min(index, 4) * 0.055}>
               <MemberName name={member.full_name} number={member.member_number} />
-              <CheckInForm action={action} member={member.id} name={member.full_name} permalink={attendanceHref(gymId, filters)} />
+              {eligibleMembers?.has(member.id) ? <Badge variant="sage">Eligible term on file</Badge> : null}
+              {eligibleMembers && !eligibleMembers.has(member.id)
+                ? <p className="text-sm text-muted-foreground">No eligible term for today.</p>
+                : <CheckInForm action={action} member={member.id} name={member.full_name} permalink={attendanceHref(gymId, filters)} />}
               </OperationReveal>
             </li>
           ))}
@@ -54,6 +61,7 @@ export function CheckInDesk({ action, candidates, filters, gymId }: {
         <p className="rounded-lg border border-dashed border-border px-3.5 py-3 text-sm text-muted-foreground" role="status">No active members match this search.</p>
       ) : null}
       <p className="text-xs leading-relaxed text-muted-foreground">Each member can be checked in once per gym day.</p>
+      {verifyMembership ? <p className="text-xs leading-relaxed text-muted-foreground">Check-in also requires an eligible membership term.</p> : null}
     </Card>
   );
 }
@@ -135,11 +143,15 @@ export function AttendanceLog({ filters, gymId, log, today }: {
             <li className="min-w-0 px-4 py-3.5 sm:px-5" key={row.member_id + row.attendance_date}>
               <OperationReveal className="grid min-w-0 gap-2 min-[640px]:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] min-[640px]:items-center" delay={Math.min(index, 4) * 0.055}>
                 <MemberName name={row.member.full_name} number={row.member.member_number} />
-                <p className="flex flex-wrap gap-x-2 gap-y-1 pl-[2.875rem] text-xs text-muted-foreground min-[640px]:justify-end min-[640px]:pl-0">
-                  {recent ? <AttendanceDate date={row.attendance_date} /> : null}
-                  <span className="font-bold text-sage-deep"><CheckInTime timestamp={row.checked_in_at} timezone={row.timezone} /></span>
-                </p>
+                <div className="space-y-1 pl-[2.875rem] text-xs text-muted-foreground min-[640px]:pl-0 min-[640px]:text-right">
+                  <p>{recent ? <><AttendanceDate date={row.attendance_date} /> · </> : null}
+                    <span className="font-bold text-sage-deep"><CheckInTime timestamp={row.checked_in_at} timezone={row.timezone} /></span></p>
+                  <p><VisitOutcome visit={row} /></p>
+                </div>
               </OperationReveal>
+              {row.session_tracked ? <VisitCorrectionForm visit={row} action={correctVisit.bind(null, gymId, {
+                member: row.member_id, day: row.attendance_date, start: row.checked_in_at, end: row.checked_out_at,
+              })} /> : null}
             </li>
           ))}
         </ul>
