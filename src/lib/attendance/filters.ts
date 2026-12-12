@@ -1,4 +1,5 @@
 import { parseDirectoryFilters, type DirectorySearchParams } from "@/lib/members/directory-filters";
+import { publicMemberSearch } from "@/lib/members/search-privacy";
 import { isCalendarDate } from "@/lib/memberships/dates";
 
 export const attendancePageSize = 20;
@@ -7,30 +8,36 @@ export function attendancePage(value?: string | string[]) {
   return typeof value === "string" && /^[1-9][0-9]{0,5}$/.test(value) ? Number(value) : 1;
 }
 
-export function parseAttendanceFilters(query: DirectorySearchParams) {
+export function parseAttendanceFilters(query: DirectorySearchParams): AttendanceFilters {
   const date = typeof query.date === "string" && (query.date === "recent" || isCalendarDate(query.date))
     ? query.date : query.view === "recent" ? "recent" : "";
   return {
-    date, search: parseDirectoryFilters(query).search,
-    lookup: parseDirectoryFilters({ q: query.lookup }).search,
+    date, search: parseDirectoryFilters(query,true).search,
+    lookup: parseDirectoryFilters({ q: query.lookup },true).search,
+    candidate: typeof query.member === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(query.member)
+      ? query.member.toLowerCase() : undefined,
     page: attendancePage(query.page),
   };
 }
 
-export type AttendanceFilters = ReturnType<typeof parseAttendanceFilters>;
+export type AttendanceFilters = { date: string; search: string; lookup: string; candidate?: string; page: number };
 
 export function attendanceHref(gymId: string, filters?: Partial<AttendanceFilters>) {
   const search = new URLSearchParams();
   if (filters?.date) search.set("date", filters.date);
-  if (filters?.search) search.set("q", filters.search);
-  if (filters?.lookup) search.set("lookup", filters.lookup);
+  const query = publicMemberSearch(filters?.search ?? "");
+  const lookup = publicMemberSearch(filters?.lookup ?? "");
+  if (query) search.set("q", query);
+  if (lookup) search.set("lookup", lookup);
+  if (filters?.candidate) search.set("member", filters.candidate);
   if (filters?.page && filters.page > 1) search.set("page", String(filters.page));
   return "/gyms/" + gymId + "/admin/attendance" + (search.size ? "?" + search : "");
 }
 
 export function attendanceExportHref(gymId: string, date: string | null, search: string) {
   const params = new URLSearchParams({ date: date ?? "recent" });
-  if (search) params.set("q", search);
+  const query = publicMemberSearch(search);
+  if (query) params.set("q", query);
   return "/gyms/" + gymId + "/admin/attendance/export?" + params.toString();
 }
 

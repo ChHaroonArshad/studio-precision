@@ -80,6 +80,26 @@ export function StatusForm({ action, enable }: { action: Action; enable: boolean
   </form>;
 }
 
+export function AccountAccessForm({action,restore}:{action:Action;restore:boolean}) {
+  const [state,submit,pending]=useActionState(action,initialPlatformForm);
+  return <form action={submit} aria-busy={pending} className="mt-3 grid gap-2">
+    <p className="text-xs text-muted-foreground">{restore
+      ? "Restoring access does not recreate ended Trainer assignments or cancelled class bookings."
+      : "This suspends access in this gym. Existing revocation rules end Trainer assignments and release future class seats when applicable."}</p>
+    {restore ? <input type="hidden" name="reason" value="access_restored"/> :
+      <label className="grid gap-1.5 text-sm font-bold">Reason<select name="reason" className={fieldClass} disabled={pending}>
+        <option value="client_request">Client request</option><option value="policy_review">Policy review</option>
+      </select></label>}
+    <label className="flex items-center gap-2 text-sm font-semibold">
+      <input name="confirm" type="checkbox" value="yes" required disabled={pending} className="size-4 accent-sage-deep"/>Confirm this gym access change
+    </label>
+    <Feedback state={state}/>
+    <Button type="submit" className="w-fit" disabled={pending} variant="secondary">
+      {pending?"Saving…":restore?"Restore gym access":"Suspend gym access"}
+    </Button>
+  </form>;
+}
+
 export function InvitationForm({ action, request, id, email }: { action: Action; request: string; id: string; email?: string }) {
   const [state, submit, pending] = useActionState(action, initialPlatformForm);
   return <form action={submit} className="mt-3 grid gap-3" aria-busy={pending}>

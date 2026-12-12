@@ -1,11 +1,26 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { z } from "zod";
 
-import { attendanceHref } from "@/lib/attendance/filters";
+import { attendanceHref, parseAttendanceFilters } from "@/lib/attendance/filters";
 import { requireGymRole } from "@/lib/auth/gym-access";
 import { isCalendarDate } from "@/lib/memberships/dates";
+import { couldBeContactSearch } from "@/lib/members/search-privacy";
+
+export async function applyAttendanceFilters(gymId: string, panel: "check-in" | "attendance-log", data: FormData) {
+  const access = await requireGymRole(gymId, "gym_admin");
+  if (access.kind !== "authorized") redirect("/account");
+  const query = Object.fromEntries(["q","lookup","date","view","member"].flatMap(key => {
+    const value = data.get(key);
+    return typeof value === "string" ? [[key,value]] : [];
+  }));
+  const filters = parseAttendanceFilters(query);
+  const href = attendanceHref(access.membership.gymId, filters);
+  redirect(href + (panel === "check-in" && query.lookup && couldBeContactSearch(query.lookup.trim())
+    ? "#private-member-search" : "#" + panel));
+}
 
 export type CheckInState =
   | { status: "idle" }

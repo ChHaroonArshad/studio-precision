@@ -24,7 +24,7 @@ async function IntakeContent({ params, searchParams }: Props) {
   if (access.kind !== "authorized") return <PortalAccessMessage unavailable={access.kind === "unavailable"} />;
 
   const gym = access.membership;
-  const filters = parseDirectoryFilters(query);
+  const filters = parseDirectoryFilters(query,true);
   const directory = membersDirectoryHref(gym.gymId, filters);
   const permalink = memberIntakeHref(gym.gymId, filters);
   return <PortalShell backHref={directory} backLabel="Back to Members" operational gymId={gym.gymId}>

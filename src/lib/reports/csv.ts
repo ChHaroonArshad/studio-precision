@@ -1,4 +1,4 @@
-import { attendanceTotalRows, classCapacityMetrics, type AttendanceTotals, type GymReport } from "./model";
+import { attendanceTotalRows, classCapacityMetrics, recordedCardAmounts, type AttendanceTotals, type GymReport } from "./model";
 import { trainerLabel } from "../trainers/routes";
 import { workloadMetrics, workloadPageSize, type TrainerWorkloadReport } from "../trainers/workload";
 
@@ -61,8 +61,9 @@ export function buildReportCsv(report: GymReport) {
     rows.push(["Monthly collections (minor units)","net",month.month,"",month.currency,month.digits,BigInt(month.net)]);
   }
   for (const entry of report.money) {
+    const cards=recordedCardAmounts(report,entry);
     const amounts = {gross:entry.gross,reversed:entry.reversed,net:entry.net,cash:entry.cash,bank_transfer:entry.bank,
-      online:BigInt(entry.gross)-BigInt(entry.cash)-BigInt(entry.bank),
+      online:cards.online,external_card:cards.external,
       billed_through_date:entry.billed,outstanding_through_date:entry.outstanding};
     for (const [key,value] of Object.entries(amounts)) {
       rows.push(["Money (minor units)",key,report.from,report.to,entry.currency,entry.digits,BigInt(value)]);

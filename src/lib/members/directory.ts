@@ -25,7 +25,7 @@ export function memberSearchOrFilter(search: string) {
   return "full_name.imatch." + quoted + ",member_number.imatch." + quoted;
 }
 
-export async function readMembersDirectory(gymId: string, filters: DirectoryFilters) {
+export async function readMembersDirectory(gymId: string, filters: DirectoryFilters, contactLookup = false) {
   const access = await requireGymRole(gymId, "gym_admin");
   if (access.kind !== "authorized") return access;
 
@@ -55,14 +55,14 @@ export async function readMembersDirectory(gymId: string, filters: DirectoryFilt
       if (!parsed.success) return { kind: "load-failed", membership, grantMissing: false } as const;
       const { rows, plans, trainers, invalid_selection, needs_timezone, supports_contact } = parsed.data;
       const options = { plans, trainers, supportsContact: supports_contact === true };
-      if (filters.contact && !options.supportsContact) return { kind: "load-failed", membership, grantMissing: true } as const;
+      if ((filters.contact || contactLookup) && !options.supportsContact) return { kind: "load-failed", membership, grantMissing: true } as const;
       if (invalid_selection || needs_timezone) return {
         kind: "invalid-filters", membership, reason: needs_timezone ? "timezone" : "selection", options,
       } as const;
       return { kind: "ready", membership, members: rows.slice(0, membersPageSize), hasNext: rows.length>membersPageSize,
         profileAccessPending: false, options } as const;
     }
-    if (hasAdvancedDirectoryFilters(filters) || !["PGRST202","42883"].includes(advanceError.code ?? "")) {
+    if (contactLookup || hasAdvancedDirectoryFilters(filters) || !["PGRST202","42883"].includes(advanceError.code ?? "")) {
       return { kind: "load-failed", membership, grantMissing: ["PGRST202","42883","42501"].includes(advanceError.code ?? "") } as const;
     }
     const fields = "full_name,member_number,status";

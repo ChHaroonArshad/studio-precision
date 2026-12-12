@@ -10,7 +10,7 @@ import { Card } from "@/components/ui/card";
 import { attendanceHref, attendancePage, parsePersonalAttendanceDates } from "@/lib/attendance/filters";
 import { readAdminMemberAttendance } from "@/lib/attendance/read";
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
-import { billingHref, billingPageSize, paymentMethodName, receiptLabel } from "@/lib/billing/model";
+import { billingHref, billingPageSize, ledgerEntryLabel, paymentMethodName, receiptLabel } from "@/lib/billing/model";
 import { readAdminMemberFinance } from "@/lib/billing/read";
 import type { DirectorySearchParams } from "@/lib/members/directory-filters";
 import { activityLabels, readMemberActivity, readMemberWorkouts } from "@/lib/members/operations";
@@ -168,7 +168,9 @@ export async function AdminMemberPayments({ supabase, gymId, memberId, memberNum
             <Link href={register+"/"+entry.obligation_id} prefetch={false} className="text-sage-deep underline">{entry.plan_name}</Link>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant={entry.reversal_of || entry.reversed_by ? "gold" : "sage"}>{entry.reversal_of ? (entry.method==="online" ? "Refund" : "Reversal") : entry.reversed_by ? "Reversed" : "Recorded"}</Badge>
+            <Badge variant={entry.reversal_of||entry.reversed_by||entry.status==="partially_reversed"?"gold":"sage"}>
+              {entry.reversed_by?"Reversed":entry.reversal_of||entry.status==="partially_reversed"?ledgerEntryLabel(entry):"Recorded"}
+            </Badge>
             <Button asChild size="sm" variant="secondary"><Link href={receiptBase+"/"+entry.id} prefetch={false}>Receipt {receiptLabel(entry.receipt_number)}</Link></Button>
           </div>
         </li>)}

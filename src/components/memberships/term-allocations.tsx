@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { billingHref,billingPageSize,paymentMethodName,receiptLabel } from "@/lib/billing/model";
+import { billingHref,billingPageSize,ledgerEntryLabel,paymentMethodName,receiptLabel } from "@/lib/billing/model";
 import { readAdminTermAllocations } from "@/lib/billing/read";
 import { formatPlanPrice } from "@/lib/membership-plans/catalogue";
 import { formatMembershipDate } from "@/lib/memberships/dates";
@@ -30,7 +30,9 @@ export async function TermAllocations({supabase,gym,termId,href,page}: {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-bold tabular-nums">{entry.reversal_of?"−":""}{formatPlanPrice(entry.amount_minor,entry.currency,entry.currency_minor_digits)}</span>
-            <Badge variant={entry.reversal_of||entry.reversed_by?"gold":"sage"}>{entry.reversal_of?"Reversal":entry.reversed_by?"Reversed":"Recorded"}</Badge>
+            <Badge variant={entry.reversal_of||entry.reversed_by||entry.status==="partially_reversed"?"gold":"sage"}>
+              {entry.reversed_by?"Reversed":entry.reversal_of||entry.status==="partially_reversed"?ledgerEntryLabel(entry):"Recorded"}
+            </Badge>
           </div>
         </li>)}
       </ul> : <p className="text-sm text-muted-foreground">{page===1?"No payment entries are allocated to this term.":"No more allocations on this page."}</p>}

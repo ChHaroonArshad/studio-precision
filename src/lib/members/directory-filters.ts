@@ -1,4 +1,5 @@
 import { isCalendarDate } from "@/lib/memberships/dates";
+import { publicMemberSearch } from "./search-privacy";
 
 export const membersPageSize = 20;
 export const memberSearchLimit = 200;
@@ -22,7 +23,8 @@ export type DirectorySearchParams = Record<string, string | string[] | undefined
 
 const identifier = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-export function parseDirectoryFilters({ q, status, sort, page, plan, trainer, membership, contact, joinedFrom, joinedTo }: DirectorySearchParams): DirectoryFilters {
+export function parseDirectoryFilters({ q, status, sort, page, plan, trainer, membership, contact, joinedFrom, joinedTo }: DirectorySearchParams,
+  hideContactSearch = false): DirectoryFilters {
   const parsedPage = typeof page === "string" && /^[1-9]\d*$/.test(page) ? Number(page) : 1;
   const checked = (value: string | string[] | undefined, test: (value: string) => boolean) =>
     typeof value === "string" && test(value) ? value : undefined;
@@ -36,8 +38,9 @@ export function parseDirectoryFilters({ q, status, sort, page, plan, trainer, me
   const invalid = Boolean((joinedFrom && !from) || (joinedTo && !to) || (from && to && from > to)
     || (plan && !planID) || (trainer && !trainerID) || (membership && !term && membership !== "all")
     || (contact && !contactFilter));
+  const search = typeof q === "string" ? Array.from(q.replaceAll("\0", "").trim()).slice(0, memberSearchLimit).join("") : "";
   return {
-    search: typeof q === "string" ? Array.from(q.replaceAll("\0", "").trim()).slice(0, memberSearchLimit).join("") : "",
+    search: hideContactSearch ? publicMemberSearch(search) : search,
     status: status === "active" || status === "archived" ? status : "all",
     sort: sort === "name-desc" || sort === "number" ? sort : undefined,
     plan: planID, trainer: trainerID, membership: term, contact: contactFilter, joinedFrom: from, joinedTo: to, invalid,
@@ -53,7 +56,8 @@ function withDirectoryFilters(path: string, filters?: DirectoryFilters) {
   if (!filters) return path;
 
   const params = new URLSearchParams();
-  if (filters.search) params.set("q", filters.search);
+  const search = publicMemberSearch(filters.search);
+  if (search) params.set("q", search);
   if (filters.status !== "all") params.set("status", filters.status);
   if (filters.sort) params.set("sort", filters.sort);
   for (const key of ["plan", "trainer", "membership", "contact", "joinedFrom", "joinedTo"] as const) {

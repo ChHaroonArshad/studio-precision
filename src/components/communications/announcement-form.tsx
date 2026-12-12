@@ -5,7 +5,7 @@ import { useActionState, useState, type ReactNode } from "react";
 import { AuthFormNotice } from "@/components/auth/auth-form-notice";
 import { FormField } from "@/components/auth/form-field";
 import { Button } from "@/components/ui/button";
-import type { Announcement, AnnouncementState } from "@/lib/communications/announcements";
+import type { Announcement, AnnouncementGroup, AnnouncementState } from "@/lib/communications/announcements";
 
 type Action = (state: AnnouncementState, form: FormData) => Promise<AnnouncementState>;
 const input = "w-full min-h-11 rounded-md border border-control-border bg-surface-raised p-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage-deep";
@@ -14,8 +14,8 @@ function Feedback({ state }: { state: AnnouncementState }) {
   return <AuthFormNotice error={state.status === "error"} message={state.message} />;
 }
 
-export function AnnouncementForm({ action, row, today, plans }: {
-  action: Action; row?: Announcement; today: string; plans: { id: string; name: string }[] | null;
+export function AnnouncementForm({ action, row, today, plans,groups = [] }: {
+  action: Action; row?: Announcement; today: string; plans: { id: string; name: string }[] | null; groups?:Pick<AnnouncementGroup,"id"|"name">[];
 }) {
   const [state, submit, pending] = useActionState(action, { status: "idle" });
   const [audience, setAudience] = useState(row?.audience ?? "all");
@@ -25,6 +25,7 @@ export function AnnouncementForm({ action, row, today, plans }: {
   const [expires, setExpires] = useState(row?.expires_on ?? "");
   const [plan, setPlan] = useState(row?.plan_id ?? "");
   const [numbers, setNumbers] = useState(row?.member_numbers?.join("\n") ?? "");
+  const [group,setGroup]=useState("");
   const planOptions = plans ?? [];
   const existingPlan = row?.plan_id && !planOptions.some(option => option.id === row.plan_id) ? row.plan_id : null;
   const id = (name: string) => `announcement-${row?.id ?? "new"}-${name}`;
@@ -57,9 +58,34 @@ export function AnnouncementForm({ action, row, today, plans }: {
         <option value="">Choose a plan</option>{existingPlan && <option value={existingPlan}>Previously selected plan</option>}
         {planOptions.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
       </select>)}
-      {audience === "selected" && field("numbers", "Member numbers (one per line, up to 50)", <textarea {...attrs("numbers")} value={numbers} onChange={event => setNumbers(event.target.value)} maxLength={3050} rows={4} required />)}
+      {audience==="selected" && groups.length ? <label className="grid gap-2 text-sm font-bold">Saved audience group
+        <select className={input} name="group" value={group} onChange={event=>setGroup(event.target.value)}>
+          <option value="">Enter member numbers directly</option>{groups.map(option=><option value={option.id} key={option.id}>{option.name}</option>)}
+        </select>
+      </label> : null}
+      {audience === "selected" && !group && field("numbers", "Member numbers (one per line, up to 50)", <textarea {...attrs("numbers")} value={numbers} onChange={event => setNumbers(event.target.value)} maxLength={3050} rows={4} required />)}
+      {audience === "selected" && group ? <p className="text-sm text-muted-foreground">Saving copies the active member numbers into this draft.</p> : null}
       <Button type="submit" disabled={pending}>{pending ? "Saving…" : "Save draft"}</Button>
     </fieldset>
+    <Feedback state={state} />
+  </form>;
+}
+
+export function AnnouncementGroupForm({action,group}:{action:Action;group?:AnnouncementGroup}) {
+  const [state,submit,pending]=useActionState(action,{status:"idle"});
+  const [name,setName]=useState(group?.name??"");
+  const [numbers,setNumbers]=useState(group?.numbers.join("\n")??"");
+  return <form action={submit} aria-busy={pending} className="mt-3 space-y-3">
+    <FormField id={`group-name-${group?.id??"new"}`} name="name" label="Group name" value={name} maxLength={100} required
+      onChange={event=>setName(event.target.value)} disabled={pending} />
+    <label className="grid gap-2 text-sm font-bold">Member numbers, one per line
+      <textarea className={input} name="numbers" value={numbers} onChange={event=>setNumbers(event.target.value)}
+        maxLength={3050} rows={3} required disabled={pending} />
+    </label>
+    <div className="flex flex-wrap gap-2">
+      <Button disabled={pending} type="submit" name="intent" value="save">{pending?"Working…":"Save group"}</Button>
+      {group ? <Button disabled={pending} type="submit" name="intent" value="archive" variant="secondary" formNoValidate>Archive group</Button> : null}
+    </div>
     <Feedback state={state} />
   </form>;
 }

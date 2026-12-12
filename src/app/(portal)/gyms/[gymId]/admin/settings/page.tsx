@@ -6,6 +6,7 @@ import { Suspense } from "react";
 
 import { GymSettingsForm } from "@/components/gyms/gym-settings-form";
 import { GymSettingsActivity } from "@/components/gyms/gym-settings-activity";
+import { ReceiptProfile } from "@/components/gyms/receipt-profile";
 import { AttendanceSettingsPanel } from "@/components/attendance/settings-panel";
 import { OperationHeader } from "@/components/operations/page-header";
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
@@ -96,6 +97,7 @@ async function SettingsContent({ params }: { params: Promise<{ gymId: string }> 
       <Suspense fallback={<p className="mt-5 text-sm text-muted-foreground" role="status">Loading settings activity…</p>}>
         <GymSettingsActivity gymId={membership.gymId} supabase={supabase} timezone={settings?.timezone} />
       </Suspense>
+      <Suspense fallback={null}><ReceiptProfile gymId={membership.gymId} supabase={supabase} /></Suspense>
     </PortalShell>
   );
 }

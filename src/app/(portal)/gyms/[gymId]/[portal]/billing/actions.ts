@@ -4,13 +4,13 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { requireGymRole } from "@/lib/auth/gym-access";
-import { billingHref,paymentFields,precision,reversalFields } from "@/lib/billing/model";
+import { billingHref,paymentFields,precision,reversalFields,validExternalCardReference } from "@/lib/billing/model";
 import { parsePlanPrice } from "@/lib/membership-plans/catalogue";
 
 const identity={term:z.uuid(),request:z.uuid()};
 const command=z.discriminatedUnion("kind",[
   z.strictObject({kind:z.literal("payment"),...identity,digits:precision}),
-  z.strictObject({kind:z.literal("reverse"),...identity,entry:z.uuid()}),
+  z.strictObject({kind:z.literal("reverse"),...identity,entry:z.uuid(),digits:precision.optional()}),
   z.strictObject({kind:z.literal("recognize"),term:z.uuid()}),
 ]);
 type Command=z.infer<typeof command>;
@@ -29,7 +29,10 @@ const messages:Record<string,BillingFormState>={
   rate_limited:fail("Billing request limit reached. Try again in a minute."),
   not_found:fail("The selected membership or payment is unavailable."),
   already_reversed:fail("This receipt has already been reversed."),
+  excess_correction:fail("The correction exceeds the amount remaining on the original receipt."),
   request_conflict:fail("This request changed after it was submitted. Reload before trying again."),
+  duplicate_reference:fail("A payment with this external processor reference already exists in this gym."),
+  invalid_card_reference:fail("Enter the external processor’s receipt reference without card details or an internal note."),
   settings_required:fail("Configure the gym timezone in Gym Settings first."),
   invalid,
 };
@@ -55,11 +58,20 @@ export async function billingAction(gymId:string,requested:Command,_state:Billin
     if(!minor||(method==="bank_transfer"&&!reference)) {
       return fail("Enter a positive amount with the correct currency precision and a reference for bank transfers.");
     }
+    if(method==="external_card" && (!validExternalCardReference(reference)||memo)) return messages.invalid_card_reference;
     Object.assign(args,{p_amount:minor,p_method:method,p_reference:reference,p_memo:memo});
   } else if(op.kind==="reverse") {
     const fields=reversalFields.safeParse(values);
     if(!fields.success) return invalid;
     args.p_memo=fields.data.memo;
+    if(fields.data.amount) {
+      args.p_amount=op.digits===undefined ? null : parsePlanPrice(fields.data.amount,op.digits);
+      if(!args.p_amount) return fail("Enter a positive correction amount with the correct currency precision.");
+    }
+    if(fields.data.externalReference) {
+      if(!validExternalCardReference(fields.data.externalReference)) return messages.invalid_card_reference;
+      args.p_reference=fields.data.externalReference;
+    }
   } else if(entries.length!==1||values.confirm!=="yes"){
     return fail("Confirm that this membership term should be billed.");
   }

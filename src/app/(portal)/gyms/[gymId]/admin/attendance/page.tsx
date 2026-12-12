@@ -39,7 +39,7 @@ async function AttendanceContent({ params, searchParams }: Props) {
   const correction = z.object({ correctionMember: z.uuid(), correctionDate: z.iso.date() }).safeParse(query);
   const [log, candidates, openVisits] = clock.kind === "ready" ? await Promise.all([
     readAdminAttendance(access.supabase, gym, clock.today, filters),
-    findAttendanceCandidates(access.supabase, gym, filters.lookup),
+    findAttendanceCandidates(access.supabase, gym, filters.lookup, filters.candidate),
     readOpenAttendanceVisits(access.supabase, gym),
   ]) : [null, null, null];
   const ready = clock.kind === "ready" && log?.kind === "ready" && candidates !== null;

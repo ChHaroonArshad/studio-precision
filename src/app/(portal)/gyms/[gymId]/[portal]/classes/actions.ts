@@ -100,6 +100,7 @@ export async function classAction(gymId:string,role:string,requested:Command,_st
     if(error?.code==="42501") return denied;
     if(error?.code==="23514" && memberAction) return fail("The available seats changed. Refresh the schedule to see the current offers.");
     if(error?.code==="23P01") return fail("This instructor already has a class that overlaps the selected time.");
+    if(error?.code==="PAV01") return fail("Choose a time inside the instructor’s availability window for that day.");
     if(error?.code==="22008") return fail("Each class must fit inside the gym’s opening hours.");
     if(error?.code==="22007") return messages.invalid_time;
     if(error?.code==="P1301") return fail("This local time repeats when the clocks change. Choose the earlier or later occurrence and try again.");

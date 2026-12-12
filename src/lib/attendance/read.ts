@@ -3,7 +3,6 @@ import "server-only";
 import { z } from "zod";
 
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
-import { contactPhoneFragment } from "@/lib/members/contacts";
 import { memberSearchOrFilter } from "@/lib/members/directory";
 import { calendarDateInZone } from "@/lib/memberships/dates";
 
@@ -43,15 +42,12 @@ export async function readAttendanceClock(supabase: Supabase, gymId: string) {
   }
 }
 
-export async function findAttendanceCandidates(supabase: Supabase, gymId: string, search: string) {
-  if (!search) return { kind: "ready", members: [] } as const;
+export async function findAttendanceCandidates(supabase: Supabase, gymId: string, search: string, candidate?: string) {
+  if (!search && !candidate) return { kind: "ready", members: [] } as const;
   try {
-    const ordinary = memberSearchOrFilter(search);
-    const phone = contactPhoneFragment(search);
-    const find = (filter: string) => supabase.from("members").select("id,full_name,member_number")
-      .eq("gym_id", gymId).eq("status", "active").or(filter).order("full_name").order("member_number").limit(8);
-    const response = await find(phone ? ordinary + ",contact_phone.imatch." + phone : ordinary);
-    const { data, error } = phone && missingVisitColumns(response.error?.code) ? await find(ordinary) : response;
+    const query = supabase.from("members").select("id,full_name,member_number").eq("gym_id", gymId).eq("status", "active");
+    const { data, error } = await (candidate ? query.eq("id",candidate) : query.or(memberSearchOrFilter(search)))
+      .order("full_name").order("member_number").limit(8);
     if (error) return unavailable;
     return { kind: "ready", members: z.array(identitySchema).parse(data) } as const;
   } catch {

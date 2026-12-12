@@ -23,6 +23,8 @@ import { trainerDetailsHref, trainerLabel, trainerListingHref, trainerMemberHref
 import { workoutsHref } from "@/lib/workouts/model";
 import { TrainerBrief } from "./trainer-brief";
 import { TrainerWorkload } from "./trainer-workload";
+import { TrainerProfessionalProfile } from "./trainer-profile";
+import { readTrainerSpecialties } from "@/lib/trainers/profile";
 
 type GymContext = { membership: GymMembership; supabase: AuthenticatedUser["supabase"] };
 const timestamp = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
@@ -102,6 +104,8 @@ export async function TrainerRoster({ membership, supabase, page }: GymContext &
   const { gymId, gymName } = membership;
   const path = trainerRosterHref(gymId);
   const result = await readTrainerRoster(supabase, gymId, { offset: (page - 1) * trainerPageSize });
+  const specialties = result.kind === "ready"
+    ? await readTrainerSpecialties(supabase,gymId,result.rows.slice(0,trainerPageSize).map(row=>row.trainer_id)) : new Map<string,string>();
   return <PortalShell backHref={gymPortalHref(gymId, "gym_admin")} backLabel="Gym Admin" operational gymId={gymId}>
     <OperationHeader gym={gymName} title="Trainers" detail="Review trainer access and manage member assignments." emblem={<UserRoundCog />}
       actions={localOnboardingOrigins() ? <Button asChild variant="secondary"><Link href={gymPortalHref(gymId, "gym_admin") + "/invitations?role=trainer"} prefetch={false}>Invite trainer</Link></Button> : undefined} />
@@ -116,7 +120,8 @@ export async function TrainerRoster({ membership, supabase, page }: GymContext &
             {/* // MOTION: Stagger the roster cards slightly and reuse the workspace card hover and press feedback. */}
             <OperationReveal className="h-full" delay={Math.min(index, 4) * studioMotion.stagger}>
               <WorkspaceLink href={trainerDetailsHref(gymId, row.trainer_id)} title={trainerLabel(row.trainer_name, row.trainer_id)}
-                description={`${row.trainer_status === "active" ? "Active" : "Revoked"} · ${number.format(row.member_count)} assigned ${row.member_count === 1 ? "member" : "members"}`}
+                description={[`${row.trainer_status === "active" ? "Active" : "Revoked"} · ${number.format(row.member_count)} assigned ${row.member_count === 1 ? "member" : "members"}`,
+                  specialties.get(row.trainer_id)].filter(Boolean).join(" · ")}
                 gold={row.trainer_status === "revoked"} icon={<UserRoundCheck />} />
             </OperationReveal>
           </li>)}
@@ -140,6 +145,7 @@ export async function AdminTrainerDetails({ membership, supabase, trainerId, his
         <span className="tabular-nums">{number.format(trainer.member_count)} assigned {trainer.member_count === 1 ? "member" : "members"}</span></span> : "Review the trainer’s current and ended assignments."} />
     {roster.kind !== "ready" ? <ReadFailure kind={roster.kind} retry={base} /> : !trainer ? <TrainerNotice title="Trainer not found" message="Return to the trainer roster to choose a trainer from this gym." /> : (
       <>
+      <TrainerProfessionalProfile supabase={supabase} gymId={gymId} trainerId={trainerId} editable={trainer.trainer_status==="active"} />
       <TrainerWorkload gymId={gymId} trainer={trainer} supabase={supabase} month={month} base={trainerListingHref(base, { history, page })} />
       <section aria-labelledby="trainer-members-heading" className="mt-6" id="trainer-members">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -176,7 +182,8 @@ export async function TrainerWorkspace({ membership, supabase, firstName, search
   return <PortalShell operational gymId={gymId}>
     <OperationHeader gym={gymName} title={firstName ? `Good to see you, ${firstName}` : "Welcome back"} headingId="role-heading" emblem={<UserRoundCheck />}
       detail="Trainer workspace · Find the members currently assigned to you."
-      actions={<><Button variant="secondary" asChild><Link href={workoutsHref(gymId,"trainer")} prefetch={false}><Dumbbell aria-hidden="true" />Workouts</Link></Button>
+      actions={<><Button variant="secondary" asChild><Link href={base+"/members"} prefetch={false}><UsersRound aria-hidden="true" />Member roster</Link></Button>
+        <Button variant="secondary" asChild><Link href={workoutsHref(gymId,"trainer")} prefetch={false}><Dumbbell aria-hidden="true" />Workouts</Link></Button>
         <Button variant="secondary" asChild><Link href={classesHref(gymId,"trainer")} prefetch={false}><CalendarDays aria-hidden="true" />Class schedule</Link></Button>
         <Button variant="secondary" asChild><Link href={gymPortalHref(gymId, "trainer") + "/notifications"} prefetch={false}>Notifications</Link></Button>
         <Button variant="secondary" asChild><Link href={gymPortalHref(gymId, "trainer") + "/nutrition"} prefetch={false}>Nutrition</Link></Button>

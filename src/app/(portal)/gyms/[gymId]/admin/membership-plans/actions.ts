@@ -29,6 +29,35 @@ export type CreatePlanState =
   | { status: "error"; message: string; errors?: Partial<CreatePlanValues>; values?: CreatePlanValues }
   | { status: "success"; message: string };
 export type PlanStatusState = { status: "idle" } | { status: "error" | "success"; message: string };
+export type PlanPresentation = { name:string; description:string };
+
+export async function editMembershipPlan(gymId:string,planId:string,updatedAt:string,
+  _state:PlanStatusState,form:FormData):Promise<PlanStatusState> {
+  refresh();
+  const access=await requireGymRole(gymId,"gym_admin");
+  if (access.kind!=="authorized") return {status:"error",message:"Gym Admin access is required to edit a plan."};
+  const fields=["name","description"] as const;
+  if (!z.uuid().safeParse(planId).success || !z.iso.datetime({offset:true}).safeParse(updatedAt).success
+    || fields.some(key=>form.getAll(key).length!==1)
+    || [...form.keys()].some(key=>!fields.some(field=>field===key) && !key.startsWith("$ACTION_"))) {
+    return {status:"error",message:"Reopen the catalogue and try again."};
+  }
+  const input=creationSchema.pick({name:true,description:true})
+    .safeParse(Object.fromEntries(fields.map(field=>[field,form.get(field)])));
+  if (!input.success) return {status:"error",message:input.error.issues[0]?.message??"Review the plan details."};
+  const gym=access.membership.gymId;
+  try {
+    const {count,error}=await access.supabase.from("membership_plans").update({
+      name:input.data.name,description:input.data.description||null,
+    },{count:"exact"}).eq("gym_id",gym).eq("id",planId).eq("updated_at",updatedAt);
+    if(error?.code==="23505") return {status:"error",message:"An active plan already uses this name."};
+    if(error || count!==1) return {status:"error",message:"The plan changed or could not be saved. Reload the catalogue before trying again."};
+  } catch {
+    return {status:"error",message:"The plan change could not be confirmed. Reload the catalogue before trying again."};
+  }
+  revalidatePath(membershipPlansHref(gym));
+  return {status:"success",message:"Plan details saved. Existing membership terms keep their original plan name."};
+}
 
 export async function createMembershipPlan(gymId: string, _previous: CreatePlanState, formData: FormData): Promise<CreatePlanState> {
   function fail(message: string, details?: { errors?: Partial<CreatePlanValues>; values?: CreatePlanValues }): CreatePlanState {

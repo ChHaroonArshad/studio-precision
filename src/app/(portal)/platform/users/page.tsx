@@ -6,6 +6,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 
 import { OperationHeader } from "@/components/operations/page-header";
+import { AccountAccessForm,MfaForm } from "@/components/platform/forms";
 import { PortalShell } from "@/components/portal/portal-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,7 @@ import { Card } from "@/components/ui/card";
 import { requireAuthenticatedUser } from "@/lib/auth/require-user";
 import { readPlatformAccess } from "@/lib/platform/access";
 import { platformAccountStatus, platformFieldClass, platformTenantRole, platformUsersSchema } from "@/lib/platform/model";
+import { changeTenantAccountAccess,refreshAccountAccessMfa } from "../actions";
 
 export const metadata: Metadata = { title: "Platform user directory", robots: { index: false, follow: false } };
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
@@ -44,8 +46,14 @@ async function Users({ searchParams }: Props) {
     } catch { /* Show the same safe unavailable state for transport and response failures. */ }
   }
   const pageHref = (n: number) => "/platform/users?" + new URLSearchParams({ q: search, status, role, gym, page: String(n) });
+  const manage=access.permissions.includes("account_access");
 
   return <div className="mt-5 space-y-4">
+    {manage ? <Card className="p-4 sm:p-5"><details>
+      <summary className="cursor-pointer rounded-sm font-bold text-sage-deep focus-visible:outline-2">Refresh authenticator verification</summary>
+      <p className="mb-3 mt-2 text-sm text-muted-foreground">Verify a security code within ten minutes of changing gym access.</p>
+      <MfaForm action={refreshAccountAccessMfa}/>
+    </details></Card> : null}
     <Card className="p-4 sm:p-5">
       <form action="/platform/users" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label className="grid gap-1.5 text-sm font-bold">Name or email<input name="q" type="search" maxLength={100} defaultValue={search} className={platformFieldClass} /></label>
@@ -73,7 +81,12 @@ async function Users({ searchParams }: Props) {
             <div><h3 className="text-xs font-bold text-muted-foreground">Tenant memberships ({account.membership_count})</h3>
               <ul className="mt-1 space-y-1 text-sm">{account.memberships.map(m => <li key={m.gym_id} className="[overflow-wrap:anywhere]">
                 <Link href={`/platform/gyms/${m.gym_id}`} prefetch={false} className="rounded-sm font-bold text-sage-deep underline-offset-4 hover:underline focus-visible:outline-2">{m.gym_name}</Link>
-                <span> · {labels[m.role]} · {m.status}{m.gym_status === "suspended" ? " · Gym suspended" : ""}</span>
+                <span> · {labels[m.role]} · {m.suspension_revision ? "Application suspended" : m.status}{m.gym_status === "suspended" ? " · Gym suspended" : ""}</span>
+                {manage && account.id!==user.id && (m.status==="active" || m.suspension_revision) ? <details className="my-2 rounded-lg border border-border p-3">
+                  <summary className="cursor-pointer font-semibold text-sage-deep">{m.suspension_revision?"Review restoration":"Review suspension"}</summary>
+                  <AccountAccessForm action={changeTenantAccountAccess.bind(null,m.gym_id,account.id,m.suspension_revision??null)}
+                    restore={Boolean(m.suspension_revision)}/>
+                </details> : null}
               </li>)}</ul>
               {account.membership_count > account.memberships.length && <p className="mt-1 text-xs">Showing the first {account.memberships.length} memberships.</p>}
             </div>

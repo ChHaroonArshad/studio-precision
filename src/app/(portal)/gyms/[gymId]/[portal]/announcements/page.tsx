@@ -6,7 +6,7 @@ import { connection } from "next/server";
 import { randomUUID } from "node:crypto";
 import { Suspense } from "react";
 
-import { AnnouncementConfirmation, AnnouncementForm } from "@/components/communications/announcement-form";
+import { AnnouncementConfirmation, AnnouncementForm, AnnouncementGroupForm } from "@/components/communications/announcement-form";
 import { OperationHeader } from "@/components/operations/page-header";
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
 import { PortalShell } from "@/components/portal/portal-shell";
@@ -15,12 +15,12 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { gymPortalHref, roleForPortal } from "@/config/portals";
 import { requireGymRole } from "@/lib/auth/gym-access";
-import { announcementBoard, announcementStatus } from "@/lib/communications/announcements";
+import { announcementBoard, announcementGroups, announcementStatus } from "@/lib/communications/announcements";
 import { calendarDateInZone, formatMembershipDate } from "@/lib/memberships/dates";
 import { readAssignmentPlanOptions } from "@/lib/memberships/read";
 import { platformFieldClass } from "@/lib/platform/model";
 
-import { changeAnnouncement } from "./actions";
+import { changeAnnouncement,saveAnnouncementGroup } from "./actions";
 
 export const metadata: Metadata = { title: "Announcements", robots: { index: false } };
 type Props = {
@@ -42,11 +42,13 @@ async function Content({ params, searchParams }: Props) {
   const status = admin ? announcementStatus.safeParse(query.status).data ?? "all" : "published";
   const search = typeof query.q === "string" ? Array.from(query.q.replaceAll("\0", "").trim()).slice(0, 100).join("") : "";
   const page = typeof query.page === "string" && /^[1-9]\d{0,2}$/.test(query.page) ? Math.min(101, Number(query.page)) : 1;
-  const [board, plans] = await Promise.all([
+  const [board, plans, groupResult] = await Promise.all([
     access.supabase.rpc("announcement_board", { p_gym: gym, p_role: role, p_search: search, p_status: status, p_page: page }),
     admin ? readAssignmentPlanOptions(access.supabase, gym) : null,
+    admin ? access.supabase.rpc("announcement_groups",{p_gym:gym,p_group:null}) : null,
   ]);
   const result = board.error ? undefined : announcementBoard.safeParse(board.data).data;
+  const groups=groupResult&&!groupResult.error ? announcementGroups.safeParse(groupResult.data).data : undefined;
   const today = result?.timezone ? calendarDateInZone(result.timezone) : null;
   const pageHref = (next: number) => path + "?" + new URLSearchParams({ q: search, status, page: String(next) });
 
@@ -60,9 +62,21 @@ async function Content({ params, searchParams }: Props) {
           {today ? <details>
             <summary className="cursor-pointer rounded-sm font-bold text-sage-deep focus-visible:outline-2">Create announcement</summary>
             <p className="mt-2 text-sm text-muted-foreground">Dates use {result.timezone}. Publication begins at local midnight or immediately if the start date has arrived. Expiry starts at local midnight on the selected date.</p>
-            <AnnouncementForm action={changeAnnouncement.bind(null, gym, randomUUID(), "create", null)} today={today} plans={plans} />
+            <AnnouncementForm action={changeAnnouncement.bind(null, gym, randomUUID(), "create", null)} today={today} plans={plans}
+              groups={groups?.map(({id,name})=>({id,name}))} />
           </details> : <p role="status">Set the gym timezone before editing drafts.</p>}
         </Card>}
+        {admin && groups ? <Card className="p-4 sm:p-5"><details>
+          <summary className="cursor-pointer rounded-sm font-bold text-sage-deep focus-visible:outline-2">Saved audience groups</summary>
+          <p className="mt-2 text-sm text-muted-foreground">Use groups to prepare selected-member drafts. Publishing still checks consent and current eligibility.</p>
+          {groups.map(group=><details className="mt-3 rounded-lg border border-border p-3" key={group.id}>
+            <summary className="cursor-pointer text-sm font-semibold">{group.name} · {group.numbers.length} members</summary>
+            <AnnouncementGroupForm group={group} action={saveAnnouncementGroup.bind(null,gym,group.id,group.revision)} />
+          </details>)}
+          <div className="mt-4 border-t border-border pt-3"><p className="font-semibold">New audience group</p>
+            <AnnouncementGroupForm action={saveAnnouncementGroup.bind(null,gym,randomUUID(),null)} />
+          </div>
+        </details></Card> : null}
         <Card className="p-4">
           <form action={path} className="flex flex-wrap items-end gap-3">
             <label className="grid min-w-0 flex-1 basis-48 gap-1 text-sm font-bold">Search titles<input type="search" maxLength={100} name="q" defaultValue={search} className={platformFieldClass} /></label>
@@ -92,7 +106,8 @@ async function Content({ params, searchParams }: Props) {
             {admin && row.archived_at && <p className="text-xs text-muted-foreground">Archived <time dateTime={row.archived_at}>{new Date(row.archived_at).toLocaleString("en", { timeZone: row.timezone })}</time></p>}
             {admin && row.revision !== null && row.status !== "archived" && <div className="grid gap-3 sm:grid-cols-2">
               {row.status === "draft" && today && <details className="sm:col-span-2"><summary className="cursor-pointer rounded-sm text-sm font-bold text-sage-deep focus-visible:outline-2">Edit draft</summary>
-                <AnnouncementForm key={row.revision} row={row} today={today} plans={plans} action={changeAnnouncement.bind(null, gym, row.id, "edit", row.revision)} />
+                <AnnouncementForm key={row.revision} row={row} today={today} plans={plans} groups={groups?.map(({id,name})=>({id,name}))}
+                  action={changeAnnouncement.bind(null, gym, row.id, "edit", row.revision)} />
               </details>}
               {row.status === "draft" && <details><summary className="cursor-pointer rounded-sm text-sm font-bold text-sage-deep focus-visible:outline-2">Review publication</summary>
                 <AnnouncementConfirmation action={changeAnnouncement.bind(null, gym, row.id, "publish", row.revision)} label="Publish"

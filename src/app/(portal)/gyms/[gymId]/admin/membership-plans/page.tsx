@@ -3,8 +3,10 @@ import Link from "next/link";
 import { CalendarRange, ListChecks, Plus, TicketPlus } from "lucide-react";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { z } from "zod";
 
 import { CreatePlanForm, PlanStatusForm } from "@/components/membership-plans/plan-forms";
+import { PlanPresentationForm } from "@/components/membership-plans/plan-presentation-form";
 import { OperationHeader, PanelHeading } from "@/components/operations/page-header";
 import { OperationReveal } from "@/components/operations/reveal";
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
@@ -19,13 +21,13 @@ import { requireGymRole } from "@/lib/auth/gym-access";
 import { gymSettingsHref } from "@/lib/gyms/settings";
 import { cataloguePage, formatPlanPrice, membershipPlansHref } from "@/lib/membership-plans/catalogue";
 import { readPlanCurrency, readPlanPage } from "@/lib/membership-plans/read";
-import { changeMembershipPlanStatus, createMembershipPlan } from "./actions";
+import { changeMembershipPlanStatus, createMembershipPlan,editMembershipPlan } from "./actions";
 
 export const metadata: Metadata = { title: "Membership Plans", robots: { index: false } };
 
 type PageProps = {
   params: Promise<{ gymId: string }>;
-  searchParams: Promise<{ page?: string | string[] }>;
+  searchParams: Promise<{ page?: string | string[];edit?:string }>;
 };
 
 async function Catalogue({ params, searchParams }: PageProps) {
@@ -39,16 +41,26 @@ async function Catalogue({ params, searchParams }: PageProps) {
   const settingsHref = gymSettingsHref(authorizedGym);
   const page = cataloguePage(query.page);
   const currentHref = membershipPlansHref(authorizedGym, page);
+  const editId=z.uuid().safeParse(query.edit);
+  const editHref=(id:string)=>currentHref+(page>1?"&":"?")+"edit="+id;
   const [catalogue, currency] = await Promise.all([
     readPlanPage(access.supabase, authorizedGym, page),
     readPlanCurrency(access.supabase, authorizedGym),
   ]);
+  const editable=editId.success && catalogue.kind==="ready" ? catalogue.plans.find(plan=>plan.id===editId.data) : undefined;
 
   return (
     <PortalShell gymId={authorizedGym} backHref={adminHref} backLabel="Gym Admin" operational>
       <OperationHeader gym={gymName} title="Membership Plans" emblem={<ListChecks />}
         detail="Set prices and durations for the memberships your gym offers."
         actions={catalogue.kind === "ready" && currency.kind === "ready" ? <Button asChild variant="secondary" size="lg"><a href="#new-plan"><Plus aria-hidden="true" />New plan</a></Button> : undefined} />
+      {editId.success ? <Card className="mt-5 space-y-4 rounded-2xl p-4 sm:p-6" id="edit-plan">
+        <PanelHeading title="Edit plan details" detail="Edit the catalogue name and description. Purchased terms retain their original plan name." icon={<ListChecks aria-hidden="true"/>} />
+        {editable ? <PlanPresentationForm key={editable.id} action={editMembershipPlan.bind(null,authorizedGym,editable.id,editable.updated_at)}
+          initial={{name:editable.name,description:editable.description??""}}
+          permalink={editHref(editable.id)} back={currentHref} />
+          : <p role="status" className="text-sm text-muted-foreground">Plan editing is currently unavailable. Return to the catalogue and choose an available plan.</p>}
+      </Card> : null}
       {catalogue.kind !== "ready" ? (
         <Card className="mt-6 space-y-3 rounded-2xl p-5 sm:p-7" role="status">
           <h2 className="text-base font-bold">{catalogue.kind === "pending" ? "Catalogue activation pending" : "Catalogue could not be loaded"}</h2>
@@ -84,6 +96,7 @@ async function Catalogue({ params, searchParams }: PageProps) {
                       </div>
                       {plan.description ? <p className="px-4 pt-4 whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground sm:px-5">{plan.description}</p> : null}
                       <div className="mt-auto px-4 pt-4 pb-4 sm:px-5">
+                        <Button asChild size="sm" variant="ghost" className="mb-2"><Link href={editHref(plan.id)+"#edit-plan"} prefetch={false}>Edit details</Link></Button>
                         <PlanStatusForm action={changeMembershipPlanStatus.bind(null, authorizedGym, plan.id, plan.status, plan.updated_at)}
                           name={plan.name} permalink={currentHref} status={plan.status} />
                       </div>

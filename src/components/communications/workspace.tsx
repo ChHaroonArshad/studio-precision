@@ -139,7 +139,7 @@ function Delivery({ gym, role, delivery, failed, base }: Scope & { delivery: Del
             <label className="text-sm font-semibold">Class lead minutes <input className={inputClass} name="class_minutes"
               defaultValue={rules.class_minutes.join(", ")} maxLength={42} aria-describedby="reminder-ranges" /></label>
           </div>
-          <p id="reminder-ranges" className="text-xs text-muted-foreground">Use comma-separated values. Membership lead days: 1–30. Class lead minutes: 15–2,880.</p>
+          <p id="reminder-ranges" className="text-xs text-muted-foreground">Use comma-separated values. Membership lead days are 0–30, with 0 for expiry day. Class lead minutes are 15–2,880.</p>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-sm font-semibold">Quiet hours begin <input className={inputClass} name="quiet_start" type="time" defaultValue={rules.quiet_start.slice(0, 5)} required /></label>
             <label className="text-sm font-semibold">Quiet hours end <input className={inputClass} name="quiet_end" type="time" defaultValue={rules.quiet_end.slice(0, 5)} required /></label>

@@ -6,7 +6,7 @@ import { OperationReveal } from "@/components/operations/reveal";
 import { Card } from "@/components/ui/card";
 import { paymentMethodName } from "@/lib/billing/model";
 import { formatMembershipDate } from "@/lib/memberships/dates";
-import { classCapacityMetrics,formatReportMoney,type GymReport } from "@/lib/reports/model";
+import { classCapacityMetrics,formatReportMoney,recordedCardAmounts,type GymReport } from "@/lib/reports/model";
 
 const whole = new Intl.NumberFormat("en");
 const number = (value: number) => whole.format(value);
@@ -168,6 +168,7 @@ export function ReportOverview({report}:{report:GymReport}) {
       <Panel id="finance-report" title="Collections and obligations" detail="Collections are ledger entries recorded during the period. Balances include terms begun by period close." icon={<CircleDollarSign aria-hidden="true" />}>
         {report.money.map(entry => {
           const amount = (value:string) => formatReportMoney(value,entry.currency,entry.digits);
+          const cards=recordedCardAmounts(report,entry);
           return <section key={entry.currency+":"+entry.digits} className="space-y-3 border-t border-border pt-4" aria-label={entry.currency+" amounts"}>
             <h3 className="text-base font-extrabold">{entry.currency}</h3>
             <dl className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
@@ -176,7 +177,7 @@ export function ReportOverview({report}:{report:GymReport}) {
               <Metric label="Net recorded collections" value={amount(entry.net)} />
               <Metric label="Outstanding obligations" value={amount(entry.outstanding)} />
               <Metric label="Cash recorded" value={amount(entry.cash)} /><Metric label="Bank transfers recorded" value={amount(entry.bank)} />
-              <Metric label="Online collections" value={amount(String(BigInt(entry.gross)-BigInt(entry.cash)-BigInt(entry.bank)))} />
+              <Metric label="Online collections" value={amount(cards.online)} /><Metric label="External card recorded" value={amount(cards.external)} />
               <Metric label="Billed through period close" value={amount(entry.billed)} />
               <Metric label="Partially paid terms" value={number(entry.partial)} note={number(entry.settled)+" settled of "+number(entry.terms)+" terms"} />
             </dl>

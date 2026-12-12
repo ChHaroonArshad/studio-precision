@@ -73,9 +73,10 @@ function BalanceCard({term,gymId,admin}:{term:Obligation;gymId:string;admin:bool
         <BillingForm label="Save payment" action={billingAction.bind(null,gymId,{kind:"payment",term:term.id,request:randomUUID(),digits:term.currency_minor_digits})}>
           <div className="grid gap-3 sm:grid-cols-2">
             <BillingField label={"Amount · "+term.currency}><input name="amount" inputMode="decimal" className={billingInput} required maxLength={24} /></BillingField>
-            <BillingField label="Method"><select name="method" className={billingInput}><option value="cash">Cash</option><option value="bank_transfer">Bank transfer</option></select></BillingField>
+            <BillingField label="Method"><select name="method" className={billingInput}><option value="cash">Cash</option><option value="bank_transfer">Bank transfer</option><option value="external_card">External card</option></select></BillingField>
           </div>
-          <BillingField label="Reference (required for bank transfer)"><input name="reference" className={billingInput} maxLength={120} /></BillingField>
+          <BillingField label="Reference for bank transfer or external card"><input name="reference" className={billingInput} maxLength={120} autoComplete="off" /></BillingField>
+          <p className="text-xs text-muted-foreground">For an external card payment, use the processor’s receipt reference and leave the note blank. This records a payment already made outside Studio Precision.</p>
           <BillingField label="Internal note"><textarea name="memo" className={billingInput} rows={2} maxLength={500} /></BillingField>
         </BillingForm>
       </div>
@@ -91,7 +92,7 @@ function EntryList({entries,gymId,role,query}:{entries:LedgerEntry[];gymId:strin
         <p className="font-extrabold [overflow-wrap:anywhere]">{receiptLabel(entry.receipt_number)} · {entry.plan_name}</p>
         <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{role==="gym_admin"?entry.full_name+" · ":""}{date(entry.recorded_on)} · {methodName(entry.method)}</p>
       </div>
-      <div className="flex flex-wrap items-center gap-2"><Badge className="rounded-full" variant={entry.reversal_of||entry.status==="reversed"?"gold":"sage"}>{ledgerEntryLabel(entry)}</Badge>
+      <div className="flex flex-wrap items-center gap-2"><Badge className="rounded-full" variant={entry.reversal_of||entry.status==="reversed"||entry.status==="partially_reversed"?"gold":"sage"}>{ledgerEntryLabel(entry)}</Badge>
         <strong className="text-sm tabular-nums">{entry.reversal_of?"−":""}{amount(entry.amount_minor,entry)}</strong></div>
       <Button size="sm" variant="secondary" asChild><Link prefetch={false} href={paymentReceiptHref(gymId,role,entry.id,query)}>Open receipt<ArrowUpRight aria-hidden="true" /></Link></Button>
     </li>)}</ul>
@@ -203,14 +204,18 @@ export async function BillingReceipt({membership,supabase,entryId,query}:Context
     <div className="mt-5 max-w-2xl">
       {result.kind!=="ready"?<Failure kind={result.kind} />:entry?<Card id="print-payment-receipt" data-print-document className="space-y-4 rounded-2xl p-4 sm:p-6">
         <div className="hidden print:block">
-          <p className="font-bold">{gymName}</p>
+          <p className="font-bold">{entry.issuer_name??gymName}</p>
           <h1 className="text-xl font-extrabold">{receiptLabel(entry.receipt_number)}</h1>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-2xl font-extrabold tracking-tight text-sage-deep tabular-nums">{entry.reversal_of?"−":""}{amount(entry.amount_minor,entry)}</p>
-          <Badge variant={entry.reversal_of||entry.reversed_by?"gold":"sage"} className="rounded-full">{entry.reversal_of?"Reversal":entry.reversed_by?"Reversed":"Recorded"}</Badge>
+          <Badge variant={entry.reversal_of||entry.reversed_by||entry.status==="partially_reversed"?"gold":"sage"} className="rounded-full">
+            {entry.reversed_by?"Reversed":entry.status==="partially_reversed"||entry.reversal_of?ledgerEntryLabel(entry):"Recorded"}
+          </Badge>
         </div>
         <dl className="grid gap-4 border-y border-border py-4 text-sm sm:grid-cols-2">
+          <div><dt className="text-xs font-bold text-muted-foreground">Receipt issuer</dt><dd className="font-semibold [overflow-wrap:anywhere]">{entry.issuer_name??"Issuer details were not captured"}</dd>
+            {entry.issuer_premises ? <dd className="whitespace-pre-line break-words">{entry.issuer_premises}</dd> : null}</div>
           <div><dt className="text-xs font-bold text-muted-foreground">Membership</dt><dd className="font-semibold [overflow-wrap:anywhere]">{entry.plan_name}</dd></div>
           <div><dt className="text-xs font-bold text-muted-foreground">Member</dt><dd className="font-semibold [overflow-wrap:anywhere]">{entry.full_name} · {entry.member_number}</dd></div>
           <div><dt className="text-xs font-bold text-muted-foreground">Method</dt><dd className="font-semibold">{methodName(entry.method)}</dd></div>
@@ -220,14 +225,29 @@ export async function BillingReceipt({membership,supabase,entryId,query}:Context
           {entry.reference?<div><dt className="text-xs font-bold text-muted-foreground">Reference</dt><dd className="font-semibold [overflow-wrap:anywhere]">{entry.reference}</dd></div>:null}
           {entry.memo?<div className="print:hidden"><dt className="text-xs font-bold text-muted-foreground">Internal note</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{entry.memo}</dd></div>:null}
         </dl>
+        {entry.corrections?.length ? <section aria-label="Recorded corrections" className="space-y-2">
+          <p className="text-sm font-semibold">Total corrected {amount(entry.reversed_minor??"0",entry)}</p>
+          <ul className="divide-y divide-border">
+            {entry.corrections.map(correction=><li key={correction.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+              <span>{date(correction.recorded_on)} · {amount(correction.amount_minor,entry)}{correction.reference ? " · External refund recorded":""}</span>
+              <Link className="font-semibold text-sage-deep underline-offset-4 hover:underline print:hidden" prefetch={false}
+                href={paymentReceiptHref(gymId,role,correction.id,{...returnQuery,source:fromReport?"reconciliation":undefined})}>
+                {entry.reversed_by===correction.id?"Open reversal receipt":"Correction receipt"}
+              </Link>
+            </li>)}
+          </ul>
+          {entry.corrections.length===12 ? <p className="text-xs text-muted-foreground">Showing the latest 12 corrections. See payment history for older entries.</p> : null}
+        </section> : null}
         <PrintReceiptButton />
-        {relatedEntry?<Button variant="secondary" className="ms-2 print:hidden" asChild><Link prefetch={false}
+        {relatedEntry&&(!entry.corrections?.length || entry.reversal_of)?<Button variant="secondary" className="ms-2 print:hidden" asChild><Link prefetch={false}
           href={paymentReceiptHref(gymId,role,relatedEntry,{...returnQuery,source:fromReport?"reconciliation":undefined})}>
           {entry.reversal_of?"Open original receipt":"Open reversal receipt"}</Link></Button>:null}
         {role==="gym_admin"&&entry.method!=="online"&&!entry.reversal_of&&!entry.reversed_by?<details className="rounded-xl border border-border p-3 print:hidden">
-          <summary className="cursor-pointer text-sm font-bold">Record a full reversal</summary>
-          <p className="my-3 text-sm text-muted-foreground">Confirm the offline correction first. The ledger will preserve this receipt and record an equal reversal.</p>
-          <BillingForm label="Confirm reversal" action={billingAction.bind(null,gymId,{kind:"reverse",term:entry.obligation_id,entry:entry.id,request:randomUUID()})}>
+          <summary className="cursor-pointer text-sm font-bold">Record a payment correction</summary>
+          <p className="my-3 text-sm text-muted-foreground">The original receipt stays in history. Leave the amount blank to correct the remaining amount. Record an external refund only after it has been confirmed outside Studio Precision.</p>
+          <BillingForm label="Confirm reversal" action={billingAction.bind(null,gymId,{kind:"reverse",term:entry.obligation_id,entry:entry.id,request:randomUUID(),digits:entry.currency_minor_digits})}>
+            <BillingField label={`Correction amount · ${entry.currency} (optional)`}><input name="amount" inputMode="decimal" className={billingInput} maxLength={24}/></BillingField>
+            <BillingField label="Confirmed external refund reference (optional)"><input name="externalReference" autoComplete="off" className={billingInput} maxLength={80}/></BillingField>
             <BillingField label="Reason"><textarea name="memo" rows={3} required maxLength={500} className={billingInput} /></BillingField>
           </BillingForm>
         </details>:null}

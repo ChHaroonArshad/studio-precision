@@ -19,11 +19,11 @@ type Command = z.infer<typeof command>;
 const clock = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 const errorMessage = (message: string) => ({ status: "error", message } as const);
 
-function intervals(value: FormDataEntryValue | null, min: number, max: number) {
+function intervals(value: FormDataEntryValue | null, min: number, max: number, limit = 6) {
   if (typeof value !== "string" || value.length > 42) return null;
   if (!value.trim()) return [];
   const tokens = value.split(",").map(token => token.trim());
-  if (tokens.length > 6 || tokens.some(token => !/^\d{1,4}$/.test(token) || Number(token) < min || Number(token) > max)) return null;
+  if (tokens.length > limit || tokens.some(token => !/^\d{1,4}$/.test(token) || Number(token) < min || Number(token) > max)) return null;
   return tokens.map(Number);
 }
 
@@ -60,12 +60,12 @@ export async function communicationAction(gym: string, role: GymRole, intent: Co
       revalidatePath(path);
       return { status: "success", message: "Resend queued for the original recipient." };
     }
-    const days = intervals(form.get("membership_days"), 1, 30);
+    const days = intervals(form.get("membership_days"), 0, 30, 7);
     const minutes = intervals(form.get("class_minutes"), 15, 2880);
     const start = clock.safeParse(form.get("quiet_start"));
     const end = clock.safeParse(form.get("quiet_end"));
-    if (!days || !minutes || !start.success || !end.success) {
-      return errorMessage("Enter up to six comma-separated intervals in each range and provide both quiet-hour times.");
+    if (!days || days.filter(day=>day!==0).length>6 || !minutes || !start.success || !end.success) {
+      return errorMessage("Enter up to six advance intervals per reminder type, an optional 0 for expiry day, and both quiet-hour times.");
     }
     const { data, error } = await supabase.rpc("communication_save_rules", {
       p_gym, p_days: days, p_minutes: minutes, p_billing: form.get("billing_reminders") === "on", p_start: start.data, p_end: end.data,

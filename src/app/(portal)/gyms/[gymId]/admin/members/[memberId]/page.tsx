@@ -3,7 +3,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { z } from "zod";
 
+import { ArchiveMemberForm } from "@/components/members/archive-member-form";
 import { EditMemberForm } from "@/components/members/edit-member-form";
 import { MemberContactPanel } from "@/components/members/member-contact-panel";
 import { memberInitials, MemberStatus } from "@/components/members/member-identity";
@@ -23,6 +25,7 @@ import { readMemberProfile } from "@/lib/members/profile";
 import { membershipHistoryPage } from "@/lib/memberships/read";
 
 import { editMemberContact, editMemberName } from "./actions";
+import { archiveMember } from "./archive-actions";
 
 export const metadata: Metadata = { title: "Member profile", robots: { index: false } };
 
@@ -37,6 +40,16 @@ function MemberTimestamp({ value }: { value: string }) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "Unavailable";
   return <time dateTime={date.toISOString()}>{utcFormatter.format(date)} UTC</time>;
+}
+
+async function ArchiveDetails({profile}:{profile:Extract<Awaited<ReturnType<typeof readMemberProfile>>,{ kind:"ready" }>}) {
+  const {data,error}=await profile.supabase.rpc("member_archive_details",{p_gym:profile.membership.gymId,p_member:profile.member.id});
+  if (error || !data) return null;
+  const event=z.object({reason:z.string(),archived_at:z.iso.datetime({offset:true})}).safeParse(data);
+  return event.success ? <dl className="mt-4 space-y-2 text-sm [overflow-wrap:anywhere]">
+    <div><dt className="font-semibold">Archived</dt><dd><MemberTimestamp value={event.data.archived_at} /></dd></div>
+    <div><dt className="font-semibold">Archive reason</dt><dd>{event.data.reason}</dd></div>
+  </dl> : null;
 }
 
 function ProfileLoading() {
@@ -54,7 +67,7 @@ function ProfileLoading() {
 async function ProfileContent({ params, searchParams }: Props) {
   await connection();
   const [{ gymId, memberId }, query] = await Promise.all([params, searchParams]);
-  const filters = parseDirectoryFilters(query);
+  const filters = parseDirectoryFilters(query,true);
   const result = await readMemberProfile(gymId, memberId);
   if (result.kind === "forbidden" || result.kind === "unavailable") {
     return <PortalAccessMessage unavailable={result.kind === "unavailable"} />;
@@ -139,7 +152,10 @@ async function ProfileContent({ params, searchParams }: Props) {
               <dd className="mt-1 tabular-nums text-foreground"><MemberTimestamp value={member.updated_at} /></dd>
             </div>
           </dl>
-          {!active ? <p className="mt-5 border-t border-border pt-4 text-sm text-muted-foreground">Archived members are read-only.</p> : null}
+          {active ? <ArchiveMemberForm action={archiveMember.bind(null,gym.gymId,member.id,member.updated_at)} permalink={profileHref} /> : <>
+            <p className="mt-5 border-t border-border pt-4 text-sm text-muted-foreground">Archived members are read-only.</p>
+            <Suspense fallback={null}><ArchiveDetails profile={result} /></Suspense>
+          </>}
         </section>
       </Card>
       </OperationReveal>

@@ -910,8 +910,12 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       if(billingOperation==="payment_receipt"){
         const entry=gym===gymA.id&&(admin||owner)?billing.entries.find(row=>row.id===input.p_entry):null;
         if(!entry) return fail(403,"42501");
+        const corrections=billing.entries.filter(row=>row.reversal_of===entry.id);
+        const reversed=corrections.reduce((sum,row)=>sum+BigInt(row.amount_minor),0n);
         return send(200,{...entry,memo:admin?entry.memo:null,recorder_label:admin?"Fixture Recorder":"Gym staff",
-          reversed_by:billing.entries.find(row=>row.reversal_of===entry.id)?.id??null});
+          status:entry.reversal_of?"reversal":reversed===BigInt(entry.amount_minor)?"reversed":reversed>0n?"partially_reversed":"recorded",
+          reversed_by:reversed===BigInt(entry.amount_minor)?corrections.at(-1)?.id??null:null,reversed_minor:reversed.toString(),
+          corrections:corrections.map(({id,amount_minor,recorded_on,reference})=>({id,amount_minor,recorded_on,reference}))});
       }
       billing.calls++;
       if(!admin) return fail(403,"42501");
@@ -924,7 +928,11 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       if(!billing.recognized) return send(200,"recognition_required");
       if(billing.entries.some(e=>e.request===input.p_request)) return send(200,"unchanged");
       const original=input.p_reversal?billing.entries.find(e=>e.id===input.p_reversal&&!e.reversal_of):null;
-      const amount=original?.amount_minor??input.p_amount;
+      if(input.p_reversal && !original) return send(200,"not_found");
+      const remaining=original ? BigInt(original.amount_minor)-billing.entries.reduce((sum,row)=>sum+(row.reversal_of===original.id?BigInt(row.amount_minor):0n),0n) : null;
+      const amount=input.p_amount??remaining?.toString();
+      if(original && remaining===0n) return send(200,"already_reversed");
+      if(remaining!==null && BigInt(amount)>remaining) return send(200,"excess_correction");
       if(!original&&BigInt(amount)>owing) return send(200,"overpayment");
       billing.entries.push({...term,id:randomUUID(),obligation_id:term.id,receipt_number:String(billing.entries.length+1),
         amount_minor:amount,method:original?.method??input.p_method,reference:input.p_reference||null,reversal_of:input.p_reversal,
@@ -1827,6 +1835,11 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       const params = uri.searchParams;
       const gymId = params.get("gym_id")?.split("eq.")[1];
       const projection = params.get("select");
+      if (projection === "id,full_name,member_number" && params.has("id")) {
+        if (!managesGym(auth, gymId) || params.get("status") !== "eq.active") return fail(403,"42501");
+        return send(200,directoryRows.filter(row=>row.gym_id===gymId && row.status==="active" && params.get("id")==="eq."+row.id)
+          .map(({id,full_name,member_number})=>({id,full_name,member_number})));
+      }
       if (projection === "contact_email,contact_phone") {
         if (!managesGym(auth, gymId)) return fail(403, "42501");
         if (auth.user.email !== tenantEmail("directory-advanced")) return fail(400, "42703");
@@ -1865,12 +1878,11 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       }
       const status = params.get("status")?.split("eq.")[1];
       const rawSearch = params.get("or");
-      const quoted = rawSearch && /^\(full_name\.imatch\."((?:[^"\\]|\\.)*)",member_number\.imatch\."\1"(?:,contact_phone\.imatch\.([0-9]{3,15}))?\)$/.exec(rawSearch);
-      if (rawSearch && (!quoted || (quoted[2] && !candidateLookup))) return fail(400, "unsafe_search_grammar");
+      const quoted = rawSearch && /^\(full_name\.imatch\."((?:[^"\\]|\\.)*)",member_number\.imatch\."\1"\)$/.exec(rawSearch);
+      if (rawSearch && !quoted) return fail(400, "unsafe_search_grammar");
       const search = quoted && new RegExp(quoted[1].replace(/\\(.)/g, "$1"), "iu");
       return send(200, directoryRows.filter((row) => row.gym_id === gymId && (!status || row.status === status)
-        && (!search || search.test(row.full_name) || search.test(row.member_number)
-          || quoted[2] && row.contact_phone?.includes(quoted[2])))
+        && (!search || search.test(row.full_name) || search.test(row.member_number)))
         .sort((a, b) => (order === "member_number.asc" ? 0 : (order?.startsWith("full_name.desc") ? -1 : 1)
           * a.full_name.localeCompare(b.full_name)) || a.member_number.localeCompare(b.member_number))
         .slice(offset, offset + (candidateLookup ? 8 : 21))
@@ -2999,6 +3011,40 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal(auth.billing.entries[0].amount_minor,"333");
   });
 
+  await scenario("records a partial correction without replacing the paid receipt", async () => {
+    const admin=await signInTenant("billing-admin");
+    const member=await signInTenant("billing-member");
+    const path=portal(gymA,"admin")+"/billing";
+    const memberPath=portal(gymA,"member")+"/billing";
+    const existing=auth.billing.entries.splice(0);
+    const recognized=auth.billing.recognized;
+    auth.billing.recognized=true;
+    try {
+      const balances=await admin.request(path);
+      const payment={amount:"5.00",method:"external_card",reference:"EXT-QA-TEST",memo:""};
+      assert.ok((await admin.request(path,formData(balances,payment))).body.includes("Payment recorded"));
+      const original=auth.billing.entries[0];
+      assert.equal(original.amount_minor,"500");
+      const receiptPath=path+"/"+original.id;
+      const saved=await admin.request(receiptPath);
+      const reversal={memo:"Correction review",amount:"2.00",externalReference:"EXT-QA-REFUND"};
+      assert.ok((await admin.request(receiptPath,formData(saved,reversal))).body.includes("Reversal recorded"));
+      assert.equal(auth.billing.entries[1].amount_minor,"200");
+      assert.equal(auth.billing.entries[1].reversal_of,original.id);
+      const after=await admin.request(receiptPath);
+      assert.ok(after.body.includes("Partially reversed") && after.body.includes("Total corrected"));
+      const excess=await admin.request(receiptPath,formData(after,{...reversal,amount:"3.01"}));
+      assert.ok(excess.body.includes("exceeds the amount remaining"));
+      const memberReceipt=await member.request(memberPath+"/"+original.id);
+      assert.ok(memberReceipt.body.includes("Partially reversed") && !memberReceipt.body.includes("Correction review"));
+      assert.equal(auth.billing.entries.length,2);
+      assert.equal(original.amount_minor,"500");
+    } finally {
+      auth.billing.entries.splice(0,auth.billing.entries.length,...existing);
+      auth.billing.recognized=recognized;
+    }
+  });
+
   await scenario("gates online payment routes and keeps the simulator off by default", async () => {
     const admin = await signInTenant("billing-admin");
     const member = await signInTenant("billing-member");
@@ -3872,9 +3918,16 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       assert.equal(record.user_id ?? null, null);
       assert.equal(record.contact_email, "qa.contact@example.test");
       assert.equal(record.contact_phone, "+442079460876");
-      const search = await admin.request(directory(gymA) + "?contact=provided&q=" + encodeURIComponent("(20) 7946-0876"));
-      assert.match(search.body, /Synthetic Contact Member/);
-      assert.match(search.body, /qa\.contact@example\.test/);
+      const directoryPath = directory(gymA)+"?contact=provided";
+      const directoryPage = await admin.request(directoryPath);
+      const search = await admin.request(directoryPath,formData(directoryPage,{contactSearch:"(20) 7946-0876"}));
+      assert.ok(search.body.includes("1 matches on this page") && search.body.includes("Synthetic Contact Member"),
+        "Private directory lookup must render an authorized result");
+      const legacy = await admin.request(directoryPath+"&q="+encodeURIComponent("qa.contact@example.test"));
+      assertRedirect(legacy,directoryPath);
+      assert.doesNotMatch(legacy.headers.get("location")??"",/qa\.contact|%40/);
+      const postedToWrongField = await admin.request(directoryPath,formData(directoryPage,{q:"qa.contact@example.test"},"Apply filters"));
+      assertRedirect(postedToWrongField,directory(gymA));
       const path = profile(gymA, record);
       const details = await admin.request(path);
       assert.match(details.body, /Operational contact/);
@@ -3887,8 +3940,15 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       assertDenied(await trainer.request(path), gymA);
       auth.settingsRows.set(gymA.id, { ...previousSettings, timezone:"UTC" });
       auth.attendanceState.ready = true;
-      const attendance = portal(gymA,"admin")+"/attendance?lookup="+encodeURIComponent("7946-0876");
-      assert.match((await admin.request(attendance)).body, /Synthetic Contact Member/);
+      const attendance = portal(gymA,"admin")+"/attendance";
+      const attendancePage = await admin.request(attendance);
+      const matches = await admin.request(attendance,formData(attendancePage,{contactSearch:"7946-0876"}));
+      assert.ok(matches.body.includes("1 matches on this page") && matches.body.includes("Synthetic Contact Member"),
+        "Private phone lookup must render an authorized result");
+      assert.ok(!/7946-0876|79460876/.test(matches.body),"Submitted phone fragment must not be echoed");
+      assert.ok(decodeAttribute(matches.body).includes(attendance+"?member="+record.id+"#check-in"));
+      assert.match((await admin.request(attendance+"?member="+record.id)).body,/Mark present for Synthetic Contact Member/);
+      assertRedirect(await admin.request(attendance+"?lookup=7946-0876"),attendance);
     } finally {
       if (previousSettings) auth.settingsRows.set(gymA.id, previousSettings);
       else auth.settingsRows.delete(gymA.id);

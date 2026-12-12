@@ -51,7 +51,7 @@ export const reportSchema = z.discriminatedUnion("kind", [
     registrations:count.nullable().optional(),
     sold:count.optional(),
     methods:z.array(z.object({
-      method:z.enum(["cash","bank_transfer","online"]),currency:money.shape.currency,digits:money.shape.digits,
+      method:z.enum(["cash","bank_transfer","online","external_card"]),currency:money.shape.currency,digits:money.shape.digits,
       gross:unsignedMinor,reversed:unsignedMinor,net:signedMinor,
     })).optional(),
     monthly:z.array(z.object({month:date,currency:money.shape.currency,digits:money.shape.digits,net:signedMinor})).optional(),
@@ -59,6 +59,13 @@ export const reportSchema = z.discriminatedUnion("kind", [
 ]);
 
 export type GymReport = Extract<z.infer<typeof reportSchema>, {kind: "ready"}>;
+export function recordedCardAmounts(report:GymReport,entry:GymReport["money"][number]) {
+  const matching=report.methods?.filter(row=>row.currency===entry.currency && row.digits===entry.digits);
+  const external=matching?.find(row=>row.method==="external_card")?.gross??"0";
+  const online=matching?.find(row=>row.method==="online")?.gross
+    ?? String(BigInt(entry.gross)-BigInt(entry.cash)-BigInt(entry.bank)-BigInt(external));
+  return {external,online};
+}
 export type ReportRange = {from?: string; to?: string};
 export type ReportSelection = ReportRange & {plan?: string};
 export type ReportQuery = Record<string,string|string[]|undefined>;

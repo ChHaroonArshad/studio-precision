@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { homeWorkspace } from "@/lib/auth/home-workspace";
+import { couldBeContactSearch } from "@/lib/members/search-privacy";
 import { configuredOrigin } from "@/lib/supabase/env";
 import { createCookieSupabaseClient } from "@/lib/supabase/session-client";
 
@@ -8,6 +9,18 @@ export async function proxy(request: NextRequest) {
   const authHeaders = new Headers();
   const writtenCookies = new NextResponse();
   let destination: URL | null = null;
+  const { pathname, searchParams } = request.nextUrl;
+  const legacyContact = (request.method === "GET" || request.method === "HEAD")
+    && /^\/gyms\/[a-f0-9-]+\/admin\/(?:members(?:\/[^/]+)?|attendance(?:\/export)?)\/?$/i.test(pathname)
+    && ["q","lookup"].filter(key => searchParams.getAll(key).some(text => couldBeContactSearch(text.trim())));
+  if (legacyContact && legacyContact.length > 0) {
+    const clean = request.nextUrl.clone();
+    for (const key of legacyContact) clean.searchParams.delete(key);
+    const response = NextResponse.redirect(clean);
+    response.headers.set("Cache-Control","private, no-store");
+    response.headers.set("Referrer-Policy","no-referrer");
+    return response;
+  }
 
   try {
     const supabase = createCookieSupabaseClient({

@@ -127,8 +127,19 @@ export async function verifyInvitationEmail(invitation: string, _state: Platform
 }
 
 export async function verifyPlatformMfa(_state: PlatformFormState, form: FormData): Promise<PlatformFormState> {
+  return verifyOperatorCode(form,false);
+}
+
+export async function refreshAccountAccessMfa(_state: PlatformFormState,form:FormData):Promise<PlatformFormState> {
+  return verifyOperatorCode(form,true);
+}
+
+async function verifyOperatorCode(form:FormData,renew:boolean):Promise<PlatformFormState> {
   const user = await requireAuthenticatedUser();
-  if (user.kind !== "authenticated" || (await readPlatformAccess(user)).kind !== "step_up") return denied;
+  if(user.kind!=="authenticated") return denied;
+  const access=await readPlatformAccess(user);
+  if(renew ? access.kind!=="ready" || !access.permissions.includes("account_access") || !access.permissions.includes("identity_directory")
+    : access.kind!=="step_up") return denied;
   const code = z.string().trim().regex(/^\d{6}$/).safeParse(form.get("code"));
   if (!code.success) return { status: "error", message: "Enter the six-digit code from your authenticator.", fields: { code: "Use six digits." } };
   try {
@@ -144,5 +155,32 @@ export async function verifyPlatformMfa(_state: PlatformFormState, form: FormDat
   } catch {
     return unavailable;
   }
-  redirect("/platform");
+  redirect(renew?"/platform/users":"/platform");
+}
+
+export async function changeTenantAccountAccess(gym:string,target:string,revision:number|null,_previous:PlatformFormState,form:FormData):Promise<PlatformFormState> {
+  refresh();
+  const operator=await requirePlatformPermission("account_access");
+  if(!operator || target===operator.id) return denied;
+  const reason=form.get("reason");
+  if(!z.uuid().safeParse(gym).success || !z.uuid().safeParse(target).success || form.getAll("reason").length!==1
+    || form.getAll("confirm").length!==1 || form.get("confirm")!=="yes"
+    || (revision===null ? !["policy_review","client_request"].includes(String(reason))
+      : !z.number().int().positive().safeParse(revision).success || reason!=="access_restored")) {
+    return {status:"error",message:"Confirm the selected access change and reason."};
+  }
+  try {
+    const {data,error}=await operator.supabase.rpc("platform_account_access",{
+      p_gym:gym,p_user:target,p_suspend:revision===null,p_expected:revision,p_reason:reason,
+    });
+    if(error?.code==="42501") return denied;
+    if(!error && data==="updated") return {status:"success",message:revision===null?"Gym access suspended.":"Gym access restored."};
+    if(data==="step_up") return {status:"error",message:"Verify a current authenticator code above, then review the account and try again."};
+    if(data==="last_admin") return {status:"error",message:"This gym needs another active Gym Admin before suspending this account."};
+    if(data==="protected") return {status:"error",message:"This account requires the separate operator access process."};
+    if(data==="stale") return {status:"error",message:"The membership or suspension changed. Reload the directory to review its latest state."};
+    return unavailable;
+  } catch {
+    return unavailable;
+  }
 }

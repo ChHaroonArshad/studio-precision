@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { hasAdvancedDirectoryFilters, memberSearchLimit, membersDirectoryHref, type DirectoryFilters } from "@/lib/members/directory-filters";
 import type { DirectoryOptions } from "@/lib/members/directory";
 import { formatMembershipDate } from "@/lib/memberships/dates";
+import { applyMemberDirectoryFilters } from "@/app/(portal)/gyms/[gymId]/admin/members/search-actions";
 
 const controlClass = "motion-control h-11 w-full min-w-0 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-foreground shadow-sm transition-[border-color,box-shadow] placeholder:text-muted-foreground hover:border-sage focus-visible:border-sage-deep focus-visible:ring-2 focus-visible:ring-sage/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage-deep";
 
@@ -25,10 +26,9 @@ export function DirectoryFiltersForm({ gymId, filters, options }: { gymId: strin
   ] satisfies (false | "" | undefined | [string, string, Partial<DirectoryFilters>])[];
   return (
     <Form
-      action={membersDirectoryHref(gymId)}
+      action={applyMemberDirectoryFilters.bind(null,gymId)}
       className="grid items-end gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.3fr)_minmax(8rem,0.55fr)_minmax(9rem,0.55fr)_auto]"
       key={JSON.stringify(filters)}
-      prefetch={false}
       role="search"
     >
       <div>
@@ -41,7 +41,7 @@ export function DirectoryFiltersForm({ gymId, filters, options }: { gymId: strin
             id="member-search"
             maxLength={memberSearchLimit}
             name="q"
-            placeholder={options?.supportsContact ? "Name, number, email or phone" : "Name or member number"}
+            placeholder="Name or member number"
             type="search"
           />
         </div>

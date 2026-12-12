@@ -3,7 +3,7 @@ import { z } from "zod";
 import { gymSettingsSchema } from "@/lib/gyms/settings";
 import { parseReportRange } from "@/lib/reports/model";
 
-export const platformPermission = z.enum(["overview", "provision", "gym_status", "audit", "identity_directory"]);
+export const platformPermission = z.enum(["overview", "provision", "gym_status", "audit", "identity_directory", "account_access"]);
 export const platformAccessSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("ready"), permissions: z.array(platformPermission) }),
   z.object({ kind: z.literal("step_up") }),
@@ -74,6 +74,7 @@ export const platformUsersSchema = z.array(z.object({
   memberships: z.array(z.object({
     gym_id: id, gym_name: z.string(), role: platformTenantRole,
     status: z.enum(["active", "revoked"]), gym_status: gymState,
+    suspension_revision:z.number().int().positive().nullish(),
   })).max(12),
 })).max(21);
 

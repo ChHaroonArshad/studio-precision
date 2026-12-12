@@ -53,7 +53,8 @@ async function Content({params,searchParams}:Props) {
   const href=(date:string)=>base+"?"+new URLSearchParams({view,date,...(trainer?{trainer}:{})});
   return <PortalShell gymId={gymId} backHref={schedule} backLabel="Back to class schedule" operational>
     <OperationHeader gym={access.membership.gymName} title="Class calendar" emblem={<CalendarDays />}
-      detail={role==="trainer"?"Review the sessions you’re scheduled to teach.":"Review scheduled and cancelled sessions by date and instructor."} />
+      detail={role==="trainer"?"Review the sessions you’re scheduled to teach.":"Review scheduled and cancelled sessions by date and instructor."}
+      actions={<Button asChild variant="secondary"><Link href={schedule+"/availability"} prefetch={false}>Trainer availability</Link></Button>} />
     <Card className="mt-5 space-y-4 p-4 sm:p-5">
       <form action={base} className="flex flex-wrap items-end gap-3">
         <label className="w-full flex-1 basis-36 space-y-1 text-sm font-semibold">View

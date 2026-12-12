@@ -7,6 +7,7 @@ import { Suspense } from "react";
 import { AddMemberForm } from "@/components/members/add-member-form";
 import { DirectoryFiltersForm, DirectoryPagination } from "@/components/members/directory-controls";
 import { MembersTable } from "@/components/members/members-table";
+import { PrivateMemberSearch } from "@/components/members/private-member-search";
 import { OperationHeader } from "@/components/operations/page-header";
 import { OperationReveal } from "@/components/operations/reveal";
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
@@ -25,6 +26,7 @@ import {
   type DirectorySearchParams,
 } from "@/lib/members/directory-filters";
 import { addMember } from "./actions";
+import { findMemberContacts } from "./search-actions";
 
 export const metadata: Metadata = { title: "Members directory", robots: { index: false } };
 
@@ -48,7 +50,7 @@ function DirectoryLoading() {
 async function DirectoryContent({ params, searchParams }: Props) {
   await connection();
   const [{ gymId }, query] = await Promise.all([params, searchParams]);
-  const filters = parseDirectoryFilters(query);
+  const filters = parseDirectoryFilters(query,true);
   const result = await readMembersDirectory(gymId, filters);
   if (result.kind === "forbidden" || result.kind === "unavailable") {
     return <PortalAccessMessage unavailable={result.kind === "unavailable"} />;
@@ -83,6 +85,10 @@ async function DirectoryContent({ params, searchParams }: Props) {
         <Card className="rounded-2xl">
           <div className="rounded-t-2xl border-b border-border/80 bg-[#fbfaf4] p-4 sm:px-6 sm:py-5">
             <DirectoryFiltersForm filters={filters} gymId={gym.gymId} options={"options" in result ? result.options : undefined} />
+            {"options" in result && result.options?.supportsContact ? <div className="mt-3">
+              <PrivateMemberSearch gymId={gym.gymId} filters={filters} permalink={directoryHref}
+                action={findMemberContacts.bind(null,gym.gymId,filters,false)} />
+            </div> : null}
             {result.kind === "ready" && result.profileAccessPending ? (
               <p className="mt-3 text-sm text-muted-foreground">Member profile access is pending for this environment.</p>
             ) : null}

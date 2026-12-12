@@ -3,6 +3,7 @@ import Form from "next/form";
 import Link from "next/link";
 
 import { memberInitials } from "@/components/members/member-identity";
+import { PrivateMemberSearch } from "@/components/members/private-member-search";
 import { PanelHeading } from "@/components/operations/page-header";
 import { OperationReveal } from "@/components/operations/reveal";
 import { Card } from "@/components/ui/card";
@@ -13,7 +14,8 @@ import { attendanceExportHref, attendanceHref, type AttendanceFilters } from "@/
 import type { findAttendanceCandidates, readAdminAttendance } from "@/lib/attendance/read";
 import { memberSearchLimit } from "@/lib/members/directory-filters";
 import { cn } from "@/lib/utils";
-import { correctVisit } from "@/app/(portal)/gyms/[gymId]/admin/attendance/actions";
+import { applyAttendanceFilters, correctVisit } from "@/app/(portal)/gyms/[gymId]/admin/attendance/actions";
+import { findMemberContacts } from "@/app/(portal)/gyms/[gymId]/admin/members/search-actions";
 
 import { CheckInForm, type CheckInAction } from "./check-in-form";
 import { attendanceCorrectionHref } from "./correction-history";
@@ -30,18 +32,19 @@ export function CheckInDesk({ action, candidates, filters, gymId, verifyMembersh
   verifyMembership?: boolean;
   eligibleMembers?: Set<string> | null;
 }) {
-  const href = attendanceHref(gymId);
   return (
     <Card className="space-y-4 rounded-2xl p-4 sm:p-5" id="check-in">
       <PanelHeading icon={<ScanLine aria-hidden="true" />} title="Check in a member" />
-      <Form action={href} className="space-y-2.5 rounded-xl border border-border bg-[#f7f5ee] p-3.5" key={filters.lookup} prefetch={false}>
+      <Form action={applyAttendanceFilters.bind(null,gymId,"check-in")} className="space-y-2.5 rounded-xl border border-border bg-[#f7f5ee] p-3.5" key={filters.lookup}>
         {filters.date ? <input name="date" type="hidden" value={filters.date} /> : null}
         {filters.search ? <input name="q" type="hidden" value={filters.search} /> : null}
         <label className="block text-sm font-bold" htmlFor="check-in-lookup">Find an active member</label>
         <input className={fieldClass} defaultValue={filters.lookup} id="check-in-lookup" maxLength={memberSearchLimit}
-          name="lookup" placeholder="Name, member number or phone" required type="search" />
+          name="lookup" placeholder="Name or member number" required type="search" />
         <Button type="submit" variant="secondary"><Search aria-hidden="true" />Find member</Button>
       </Form>
+      <PrivateMemberSearch gymId={gymId} attendance={filters} permalink={attendanceHref(gymId,filters)}
+        action={findMemberContacts.bind(null,gymId,{ search:"",status:"active",page:1 },true)} />
       {candidates.kind === "unavailable" ? <p className="rounded-lg border border-danger/25 bg-danger-soft/60 p-3 text-sm text-danger" role="alert">
         Member lookup could not be completed. Try the search again.
       </p> : candidates.members.length ? (
@@ -58,7 +61,7 @@ export function CheckInDesk({ action, candidates, filters, gymId, verifyMembersh
             </li>
           ))}
         </ul>
-      ) : filters.lookup ? (
+      ) : filters.lookup || filters.candidate ? (
         <p className="rounded-lg border border-dashed border-border px-3.5 py-3 text-sm text-muted-foreground" role="status">No active members match this search.</p>
       ) : null}
       <p className="text-xs leading-relaxed text-muted-foreground">Each member can be checked in once per gym day.</p>
@@ -105,10 +108,11 @@ export function AttendanceLog({ filters, gymId, log, today }: {
             ))}
           </nav>
         </div>
-        <Form action={attendanceHref(gymId)} className="grid items-end gap-3 rounded-xl border border-border bg-[#f7f5ee] p-3.5 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]"
-          key={JSON.stringify([filters.date, filters.search])} prefetch={false} role="search">
+        <Form action={applyAttendanceFilters.bind(null,gymId,"attendance-log")} className="grid items-end gap-3 rounded-xl border border-border bg-[#f7f5ee] p-3.5 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]"
+          key={JSON.stringify([filters.date, filters.search])} role="search">
           {recent ? <input name="view" type="hidden" value="recent" /> : null}
           {filters.lookup ? <input name="lookup" type="hidden" value={filters.lookup} /> : null}
+          {filters.candidate ? <input name="member" type="hidden" value={filters.candidate} /> : null}
           <div className="min-w-0">
             <label className="mb-1.5 block text-sm font-bold" htmlFor="attendance-search">Search attendance</label>
             <input className={fieldClass} defaultValue={filters.search} id="attendance-search" maxLength={memberSearchLimit}

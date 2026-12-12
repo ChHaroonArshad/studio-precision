@@ -28,6 +28,10 @@ export const announcementBoard = z.object({
   })).max(13),
 });
 export type Announcement = z.infer<typeof announcementBoard>["items"][number];
+export const announcementGroups = z.array(z.object({
+  id:z.uuid(),name:z.string(),revision:z.number().int().positive(),numbers:z.array(z.string()).max(50),
+})).max(100);
+export type AnnouncementGroup = z.infer<typeof announcementGroups>[number];
 export type AnnouncementState = {
   status: "idle" | "success" | "error";
   message?: string;

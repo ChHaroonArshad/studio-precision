@@ -29,8 +29,8 @@ export async function ReportReconciliation({supabase,gymId,from,to,search,page,f
             {entry.reference?<p className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">Reference {entry.reference}</p>:null}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Badge className="rounded-full" variant={entry.reversal_of||entry.status==="reversed"?"gold":"sage"}>
-              {entry.reversal_of||entry.status==="reversed"?ledgerEntryLabel(entry):paymentMethodName(entry.method)}</Badge>
+            <Badge className="rounded-full" variant={entry.reversal_of||entry.status==="reversed"||entry.status==="partially_reversed"?"gold":"sage"}>
+              {entry.reversal_of||entry.status==="reversed"||entry.status==="partially_reversed"?ledgerEntryLabel(entry):paymentMethodName(entry.method)}</Badge>
             <strong className="text-sm tabular-nums">{formatReportMoney((entry.reversal_of?"-":"")+entry.amount_minor,entry.currency,entry.currency_minor_digits)}</strong>
           </div>
           <Button size="sm" variant="secondary" className="w-fit" asChild><Link prefetch={false}
