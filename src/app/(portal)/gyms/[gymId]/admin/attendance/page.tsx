@@ -3,8 +3,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { z } from "zod";
 
 import { AttendanceLog, CheckInDesk } from "@/components/attendance/admin-attendance";
+import { AttendanceCorrectionHistory } from "@/components/attendance/correction-history";
 import { OpenVisits } from "@/components/attendance/visit-actions";
 import { AttendanceDate } from "@/components/attendance/visit-time";
 import { OperationHeader, PanelHeading } from "@/components/operations/page-header";
@@ -15,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { gymPortalHref } from "@/config/portals";
-import { attendanceHref, parseAttendanceFilters } from "@/lib/attendance/filters";
+import { attendanceHref, attendancePage, parseAttendanceFilters } from "@/lib/attendance/filters";
 import { findAttendanceCandidates, readAdminAttendance, readAttendanceClock, readCandidateEligibility, readOpenAttendanceVisits } from "@/lib/attendance/read";
 import { requireGymRole } from "@/lib/auth/gym-access";
 import { gymSettingsHref } from "@/lib/gyms/settings";
@@ -34,6 +36,7 @@ async function AttendanceContent({ params, searchParams }: Props) {
   const { gymId: gym, gymName } = access.membership;
   const clock = await readAttendanceClock(access.supabase, gym);
   const filters = parseAttendanceFilters(query);
+  const correction = z.object({ correctionMember: z.uuid(), correctionDate: z.iso.date() }).safeParse(query);
   const [log, candidates, openVisits] = clock.kind === "ready" ? await Promise.all([
     readAdminAttendance(access.supabase, gym, clock.today, filters),
     findAttendanceCandidates(access.supabase, gym, filters.lookup),
@@ -49,6 +52,11 @@ async function AttendanceContent({ params, searchParams }: Props) {
     <PortalShell gymId={gym} backHref={gymPortalHref(gym, "gym_admin")} backLabel="Gym Admin" operational>
       <OperationHeader gym={gymName} title="Attendance" emblem={<ScanLine />}
         detail="Record member visits and review the gym’s daily attendance." />
+      {correction.success ? <Suspense fallback={<p className="mt-4 text-sm text-muted-foreground" role="status">Loading corrections…</p>}>
+        <AttendanceCorrectionHistory supabase={access.supabase} gymId={gym} filters={filters}
+          member={correction.data.correctionMember} day={correction.data.correctionDate}
+          page={Math.min(attendancePage(query.correctionPage), 10000)} />
+      </Suspense> : null}
       {ready ? (
         <>
           <OperationReveal className="mt-5" delay={0.04}>

@@ -2,6 +2,11 @@ name: Integration regression
 
 on:
   workflow_dispatch:
+    inputs:
+      browser_acceptance:
+        description: Check the synthetic invitation and attendance screens in Chromium
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -45,6 +50,8 @@ jobs:
 
       - name: Guarded synthetic integration suite
         id: integration
+        env:
+          STUDIO_INTEGRATION_BROWSER_SMOKE: ${{ inputs.browser_acceptance && '1' || '0' }}
         run: node scripts/integration-regression.mjs
 
       - name: Check tracked files after testing

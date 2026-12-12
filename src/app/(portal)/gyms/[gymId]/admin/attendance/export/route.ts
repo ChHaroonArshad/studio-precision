@@ -22,8 +22,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ gymI
     error: result.kind === "too-large" ? "Too many matching visits. Filter by date or member." : "Export unavailable. Try again later.",
   }, { status: result.kind === "too-large" ? 422 : 503, headers: privateHeaders });
 
-  const rows = [["Member name", "Member number", "Gym-local date", "Check-in timestamp", "Recorded timezone"],
-    ...result.rows.map(row => [row.member.full_name, row.member.member_number, row.attendance_date, row.checked_in_at, row.timezone])];
+  const rows = [["Member name", "Member number", "Gym-local date", "Check-in timestamp", "Recorded timezone",
+    "Visit status", "Checkout timestamp", "Duration minutes"],
+    ...result.rows.map(row => {
+      const finished = row.checked_out_at;
+      return [row.member.full_name, row.member.member_number, row.attendance_date, row.checked_in_at, row.timezone,
+        finished ? "Completed" : row.session_tracked ? "Open" : "Daily check-in", finished ?? "",
+        finished ? Math.round((Date.parse(finished) - Date.parse(row.checked_in_at)) / 600) / 100 : ""];
+    })];
   const csv = "\ufeff" + rows.map(row => row.map(encodeCsvCell).join(",")).join("\r\n") + "\r\n";
   return new Response(csv, { headers: {
     ...privateHeaders,

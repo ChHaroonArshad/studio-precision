@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
 
-import { attendanceFrequencyPageSize,reportSchema,type ReportSelection } from "./model";
+import { attendanceFrequencyPageSize,attendanceTotalsSchema,reportSchema,type ReportSelection } from "./model";
 
 export async function readGymReport(client: AuthenticatedUser["supabase"],gymId: string,range: ReportSelection) {
   try {
@@ -27,6 +27,7 @@ export async function readGymReport(client: AuthenticatedUser["supabase"],gymId:
 const frequency = z.union([
   z.object({kind:z.enum(["limited","unconfigured","plan_unavailable"])}),
   z.object({kind:z.literal("ready"),
+    totals:attendanceTotalsSchema.optional(),
     plans:z.array(z.object({id:z.uuid(),name:z.string()})).max(200),
     rows:z.array(z.object({id:z.uuid(),full_name:z.string(),member_number:z.string(),visits:z.number().int().positive()})).max(attendanceFrequencyPageSize+1),
   }),

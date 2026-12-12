@@ -123,7 +123,9 @@ export async function readOpenAttendanceVisits(supabase: Supabase, gymId: string
 
 export async function readAttendanceExport(supabase: Supabase, gymId: string, date: string | null, search: string) {
   try {
-    const { data, error, count } = await adminAttendanceQuery(supabase, gymId, date, search).range(0, attendanceExportLimit - 1);
+    const select = (fields: string) => adminAttendanceQuery(supabase, gymId, date, search, fields).range(0, attendanceExportLimit - 1);
+    const extended = await select(sessionFields);
+    const { data, error, count } = missingVisitColumns(extended.error?.code) ? await select(visitFields) : extended;
     if (error || count === null) return unavailable;
     if (count > attendanceExportLimit) return { kind: "too-large" } as const;
     const parsed = z.array(logSchema).safeParse(data);

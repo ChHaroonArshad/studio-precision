@@ -5,10 +5,13 @@ import { PanelHeading } from "@/components/operations/page-header";
 import { Card } from "@/components/ui/card";
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
 
-const fields = { display_name: "Gym name", timezone: "Timezone", currency: "Currency", opening_hours: "Opening hours" } as const;
+const fields = {
+  display_name: "Gym name", timezone: "Timezone", currency: "Currency", opening_hours: "Opening hours",
+  attendance_tracking: "Attendance tracking", attendance_grace: "Membership grace period",
+} as const;
 const activity = z.array(z.object({
   saved_at: z.iso.datetime({ offset: true }),
-  changed_fields: z.array(z.enum(Object.keys(fields) as (keyof typeof fields)[])).min(1).max(4),
+  changed_fields: z.array(z.enum(Object.keys(fields) as (keyof typeof fields)[])).min(1).max(6),
 })).max(8);
 
 export async function GymSettingsActivity({ gymId, supabase, timezone }: {
@@ -19,7 +22,7 @@ export async function GymSettingsActivity({ gymId, supabase, timezone }: {
   const format = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: timezone ?? "UTC" });
   return <Card className="mt-5 min-w-0 space-y-3 p-4 sm:p-5">
     <PanelHeading title="Recent settings changes" icon={<History aria-hidden="true" />}
-      detail={`Changes to the gym name, regional settings, and hours are shown in ${timezone ?? "UTC"}.`} />
+      detail={`Settings changes are shown in ${timezone ?? "UTC"}.`} />
     {!rows ? <p className="text-sm text-muted-foreground" role="status">
       {["PGRST202", "42883"].includes(error?.code ?? "") ? "Settings activity is awaiting database activation." : "Settings activity is unavailable."}
     </p> : rows.length ? <ul className="divide-y divide-border">

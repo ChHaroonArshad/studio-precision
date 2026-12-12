@@ -45,7 +45,8 @@ const child = spawn(shell, ["/d", "/s", "/c", "npm.cmd run test:auth"], {
   cwd: repo, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
   env: { ...env, NODE_OPTIONS: `--max-old-space-size=896 --require "${transport}"`, RAYON_NUM_THREADS: "1", UV_THREADPOOL_SIZE: "2",
     NEXT_TELEMETRY_DISABLED: "1", NPM_CONFIG_UPDATE_NOTIFIER: "false", NPM_CONFIG_USERCONFIG: join(evidence, "empty-npmrc"),
-    STUDIO_INTEGRATION_ISOLATED: "1", STUDIO_INTEGRATION_DIAGNOSTICS: diagnosticsFile },
+    STUDIO_INTEGRATION_ISOLATED: "1", STUDIO_INTEGRATION_DIAGNOSTICS: diagnosticsFile,
+    STUDIO_INTEGRATION_BROWSER_SMOKE: process.env.GITHUB_ACTIONS === "true" && process.env.STUDIO_INTEGRATION_BROWSER_SMOKE === "1" ? "1" : "0" },
 });
 let spawnFailed = false;
 child.on("error", () => { spawnFailed = true; });

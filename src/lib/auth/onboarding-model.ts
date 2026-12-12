@@ -14,6 +14,13 @@ export const ownerSignup = ownerProfile.extend({
   password: z.string().min(minimumNewPasswordLength).max(128),
 });
 export const tenantInvitationRole = z.enum(["trainer", "member"]);
+export const invitationProof = z.string().regex(/^[0-9a-f]{64}$/);
+export const invitedSignup = z.strictObject({
+  token: invitationProof,
+  name: onboardingName,
+  email: email.refine(value => value.endsWith(".test")),
+  password: z.string().min(minimumNewPasswordLength).max(128),
+});
 export const tenantInvitation = z.strictObject({
   email, role: tenantInvitationRole, member: z.union([z.uuid(), z.literal("")]),
 }).refine(value => value.role === "member" || !value.member, { path: ["member"] });

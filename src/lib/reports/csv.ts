@@ -1,4 +1,4 @@
-import { classCapacityMetrics, type GymReport } from "./model";
+import { attendanceTotalRows, classCapacityMetrics, type AttendanceTotals, type GymReport } from "./model";
 import { trainerLabel } from "../trainers/routes";
 import { workloadMetrics, workloadPageSize, type TrainerWorkloadReport } from "../trainers/workload";
 
@@ -74,8 +74,9 @@ export function buildReportCsv(report: GymReport) {
   return csv(rows);
 }
 
-export function buildFrequencyCsv(rows:readonly {full_name:string;member_number:string;visits:number}[]) {
-  return csv([["Member","Member number","Visits"],...rows.map(row=>[row.full_name,row.member_number,row.visits])]);
+export function buildFrequencyCsv(rows:readonly {full_name:string;member_number:string;visits:number}[], totals?: AttendanceTotals) {
+  return csv([["Member","Member number","Visits"],...rows.map(row=>[row.full_name,row.member_number,row.visits]),
+    ...(totals ? attendanceTotalRows(totals).map(([label,value])=>[label,"",value ?? "Unknown"]) : [])]);
 }
 
 function csv(rows:Cell[][]) {

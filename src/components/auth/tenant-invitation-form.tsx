@@ -6,6 +6,7 @@ import { useActionState, useEffect, useState } from "react";
 import { AuthActionButton } from "@/components/auth/auth-action-button";
 import { FormField, authInputClassName } from "@/components/auth/form-field";
 import { Button } from "@/components/ui/button";
+import { minimumNewPasswordLength } from "@/lib/auth/form-state";
 import type { OnboardingState } from "@/lib/auth/onboarding-model";
 
 type Action = (previous: OnboardingState, form: FormData) => Promise<OnboardingState>;
@@ -36,11 +37,13 @@ export function TenantInvitationForm({ action, mode, member, preset }: {
   </form>;
 }
 
-export function JoinTenantForm({ action, signedIn }: { action: Action; signedIn: boolean }) {
+export function JoinTenantForm({ action, signup, signedIn, verificationFailed }: {
+  action: Action; signup: Action; signedIn: boolean; verificationFailed: boolean;
+}) {
   const [token, setToken] = useState("");
   const [state, submit, pending] = useActionState(action, { status: "idle" });
+  const [registration, register, registering] = useActionState(signup, { status: "idle" });
   useEffect(() => {
-    if (!signedIn) return;
     const id = requestAnimationFrame(() => {
       const hash = window.location.hash.slice(1);
       if (/^[0-9a-f]{64}$/.test(hash)) {
@@ -49,10 +52,13 @@ export function JoinTenantForm({ action, signedIn }: { action: Action; signedIn:
       }
     });
     return () => cancelAnimationFrame(id);
-  }, [signedIn]);
+  }, []);
   return <div className="space-y-4">
     <p className="type-label text-sage-deep">Studio invitation</p>
     <h2 className="text-3xl font-semibold">Join a gym</h2>
+    {verificationFailed ? <p className="text-sm text-muted-foreground" role="alert">
+      Verification could not finish. Use the original invitation and the same browser, or sign in with the invited email.
+    </p> : null}
     {signedIn ? <form action={submit} aria-busy={pending} className="space-y-4">
       <input type="hidden" name="token" value={token} />
       <FormField label="Your name" name="name" required maxLength={150} disabled={pending} />
@@ -60,8 +66,16 @@ export function JoinTenantForm({ action, signedIn }: { action: Action; signedIn:
       <AuthActionButton type="submit" disabled={pending || !token}>{pending ? "Joining…" : "Accept invitation"}</AuthActionButton>
       {!token ? <p className="text-sm text-muted-foreground">Open the original invitation link to continue.</p> : null}
     </form> : <>
-      <p className="text-sm text-muted-foreground">Sign in with the verified email address the gym invited. Then reopen the original invitation link.</p>
-      <Button asChild><Link href="/login">Sign in</Link></Button>
+      <form action={register} aria-busy={registering} className="space-y-3">
+        <input type="hidden" name="token" value={token} />
+        <FormField label="Your name" name="name" required maxLength={150} disabled={registering} />
+        <FormField label="Invited email address" name="email" type="email" autoComplete="email" maxLength={254} required disabled={registering} />
+        <FormField label="Password" name="password" type="password" autoComplete="new-password" minLength={minimumNewPasswordLength} maxLength={128} required disabled={registering} />
+        <AuthActionButton type="submit" disabled={registering || !token}>{registering ? "Requesting verification…" : "Create invited account"}</AuthActionButton>
+        {registration.message ? <p role={registration.status === "error" ? "alert" : "status"} className="text-sm">{registration.message}</p> : null}
+      </form>
+      {!token ? <p className="text-sm text-muted-foreground">Open the original invitation link to continue.</p> : null}
+      <Button asChild variant="secondary"><Link href="/login">Sign in to an existing account</Link></Button>
     </>}
   </div>;
 }

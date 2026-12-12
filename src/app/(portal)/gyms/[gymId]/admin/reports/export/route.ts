@@ -38,7 +38,7 @@ export async function GET(request: Request,{params}: {params: Promise<{gymId: st
     if(result.kind!=="ready") return Response.json({error:"Attendance export unavailable."},{
       status:result.kind==="invalid"||result.kind==="plan_unavailable"?400:503,headers:privateHeaders,
     });
-    return new Response(buildFrequencyCsv(result.rows.slice(0,attendanceFrequencyPageSize)),{
+    return new Response(buildFrequencyCsv(result.rows.slice(0,attendanceFrequencyPageSize),result.totals),{
       headers:{...privateHeaders,"Content-Type":"text/csv; charset=utf-8","Content-Disposition":`attachment; filename="attendance-frequency-page-${page}.csv"`},
     });
   }

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
 import { memberProfileHref } from "@/lib/members/directory-filters";
-import { attendanceFrequencyPageSize,reportsHref } from "@/lib/reports/model";
+import { attendanceFrequencyPageSize,attendanceTotalRows,reportsHref } from "@/lib/reports/model";
 import { readAttendanceFrequency } from "@/lib/reports/read";
 
 export async function AttendanceFrequency({client,gymId,from,to,plan,page}: {
@@ -33,12 +33,21 @@ export async function AttendanceFrequency({client,gymId,from,to,plan,page}: {
       <div className="flex flex-wrap gap-2 print:hidden">
         <Button asChild variant="secondary"><a href={reportsHref(gymId,query,true)}>Export this page CSV</a></Button><PrintReceiptButton />
       </div>
-      {result.rows.length ? <div data-print-document>
+      <div data-print-document>
       <div className="mb-3 hidden print:block">
         <h2 className="text-lg font-extrabold">Attendance frequency</h2>
         <p className="text-sm">{from} through {to} · {result.plans.find(row=>row.id===plan)?.name??"All plans"} · Page {page}</p>
       </div>
-      <table className="w-full table-fixed text-left text-sm">
+      {result.totals ? <div className="mb-4">
+        <dl className="grid grid-cols-2 gap-2 rounded-xl border border-border bg-background/50 p-3 sm:grid-cols-3 lg:grid-cols-4">
+          {attendanceTotalRows(result.totals).map(([label,value]) => <div key={label}>
+            <dt className="text-xs font-semibold text-muted-foreground">{label}</dt>
+            <dd className="text-base font-bold tabular-nums">{value?.toLocaleString("en") ?? "Unknown"}</dd>
+          </div>)}
+        </dl>
+        <p className="mt-2 text-xs text-muted-foreground">Minute totals use completed visits with a recorded checkout. Open and legacy visits have unknown duration.</p>
+      </div> : null}
+      {result.rows.length ? <table className="w-full table-fixed text-left text-sm">
         <thead><tr className="border-b border-border"><th scope="col" className="py-2">Member</th><th scope="col" className="w-20 py-2 text-right">Visits</th></tr></thead>
         <tbody>{result.rows.slice(0,attendanceFrequencyPageSize).map(row=><tr key={row.id} className="border-b border-border">
           <th scope="row" className="py-2 [overflow-wrap:anywhere]">
@@ -47,7 +56,8 @@ export async function AttendanceFrequency({client,gymId,from,to,plan,page}: {
           </th>
           <td className="py-2 text-right font-bold tabular-nums">{row.visits}</td>
         </tr>)}</tbody>
-      </table></div> : <p data-print-document className="text-sm text-muted-foreground">No visits match this period and plan on this page.</p>}
+      </table> : <p className="text-sm text-muted-foreground">No visits match this period and plan on this page.</p>}
+      </div>
       {page>1 || result.rows.length>attendanceFrequencyPageSize ? <nav aria-label="Attendance frequency pages" className="flex flex-wrap gap-2">
         {page>1 ? <Button asChild variant="secondary"><Link prefetch={false} href={link(page-1)}>Previous page</Link></Button> : null}
         {page<10000 && result.rows.length>attendanceFrequencyPageSize ? <Button asChild variant="secondary"><Link prefetch={false} href={link(page+1)}>Next page</Link></Button> : null}

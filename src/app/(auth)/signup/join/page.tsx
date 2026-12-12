@@ -7,16 +7,19 @@ import { AuthShell } from "@/components/auth/auth-shell";
 import { JoinTenantForm } from "@/components/auth/tenant-invitation-form";
 import { localOnboardingOrigins } from "@/lib/auth/local-onboarding";
 import { readAccountUser } from "@/lib/auth/require-user";
-import { acceptGymInvitation } from "./actions";
+import { acceptGymInvitation, startInvitedSignup } from "./actions";
 
-async function Content() {
+type Props = { searchParams: Promise<{ verification?: string | string[] }> };
+
+async function Content({ searchParams }: Props) {
   await connection();
   if (!localOnboardingOrigins()) notFound();
-  const session = await readAccountUser();
-  return <AuthShell mode="signup"><JoinTenantForm action={acceptGymInvitation}
+  const [session, query] = await Promise.all([readAccountUser(), searchParams]);
+  return <AuthShell mode="signup"><JoinTenantForm action={acceptGymInvitation} signup={startInvitedSignup}
+    verificationFailed={query.verification === "failed"}
     signedIn={session.kind === "authenticated" && session.emailVerified} /></AuthShell>;
 }
 
-export default function TenantJoinPage() {
-  return <Suspense fallback={<AuthLoading />}><Content /></Suspense>;
+export default function TenantJoinPage(props: Props) {
+  return <Suspense fallback={<AuthLoading />}><Content {...props} /></Suspense>;
 }

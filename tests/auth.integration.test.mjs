@@ -91,7 +91,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   const accessTokens = new Map();
   const refreshTokens = new Map();
   const challenges = new Map();
-  const onboarding = { pending: new Map(), gyms: new Map(), invitations: new Map(), delivery: new Map() };
+  const onboarding = { pending: new Map(), gyms: new Map(), invitations: new Map(), delivery: new Map(), signup: new Map() };
   const counts = { login: 0, refresh: 0, update: 0, logout: 0, membership: 0, members: 0,
     memberInserts: 0, memberProfiles: 0, memberUpdates: 0, authRequests: 0, dataRequests: 0, brandingReads: 0,
     settingsReads: 0, settingsWrites: 0, settingsDirectWrites: 0, planReads: 0, planInserts: 0, planUpdates: 0 };
@@ -120,7 +120,8 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
     factorId: randomUUID(), challenge: randomUUID(),
   };
   const attendanceRows = [];
-  const attendanceState = { ready: false, reads: 0, calls: 0, delayed: false, failure: false, visitsEnabled: false, checkouts: 0 };
+  const attendanceState = { ready: false, reads: 0, calls: 0, delayed: false, failure: false, visitsEnabled: false, checkouts: 0,
+    review: null, correctionRows: [] };
   function hasActivePlanName(gymId, name) {
     return planRows.some((row) => row.gym_id === gymId && row.status === "active"
       && row.name.trim().toLowerCase() === name.trim().toLowerCase());
@@ -365,13 +366,27 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
         digest:body.p_digest,expires_at:new Date(Date.now()+48*3600000).toISOString(),accepted_at:null,revoked_at:null });
       return send(200,"issued");
     }
-    if (uri.pathname === "/rest/v1/rpc/accept_tenant_invitation" && request.method === "POST") {
+    if (uri.pathname === "/rest/v1/rpc/prepare_tenant_invitation_signup" && request.method === "POST") {
+      if (auth || Object.keys(body).sort().join(",") !== "p_challenge,p_email,p_name,p_token" || !/^[a-f0-9]{64}$/.test(body.p_challenge))
+        return fail(403, "42501");
+      const digest = createHash("sha256").update(body.p_token).digest("hex");
+      const invite = [...onboarding.invitations.values()].find(row => row.email === body.p_email && row.digest === digest
+        && !row.accepted_at && !row.revoked_at && Date.parse(row.expires_at) > Date.now());
+      if (!invite) return send(200,false);
+      onboarding.signup.set(invite.id, { digest: body.p_challenge, invite });
+      return send(200,true);
+    }
+
+    if (["/rest/v1/rpc/accept_tenant_invitation", "/rest/v1/rpc/finish_tenant_invitation_signup"].includes(uri.pathname) && request.method === "POST") {
       const tenant=tenantFixtures.get(auth?.user.email);
       if (!tenant || auth.user.is_anonymous || !auth.user.email_confirmed_at) return fail(403,"42501");
-      const digest=createHash("sha256").update(body.p_token).digest("hex");
-      const invite=[...onboarding.invitations.values()].find(row=>row.email===auth.user.email && row.digest===digest);
+      const completion = uri.pathname.endsWith("/finish_tenant_invitation_signup");
+      const digest=createHash("sha256").update(completion ? body.p_challenge : body.p_token).digest("hex");
+      const invite=completion ? [...onboarding.signup.values()].find(row=>row.digest===digest && row.invite.email===auth.user.email)?.invite
+        : [...onboarding.invitations.values()].find(row=>row.email===auth.user.email && row.digest===digest);
       if (!invite || invite.revoked_at) return send(200,"unavailable");
       if (invite.accepted_at) return send(200,"already_accepted");
+      if (Date.parse(invite.expires_at)<=Date.now()) return send(200,"expired");
       if (tenant.rows.some(row=>row.gym_id===invite.gym)) return send(200,"conflict");
       const gym=[gymA,gymB].find(gym=>gym.id===invite.gym);
       if (!gym) return send(200,"conflict");
@@ -591,9 +606,12 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       if (!from || !to || from>to || !Number.isInteger(page)) return fail(400,"22023");
       const planId = "9219ec74-9470-416b-8c8f-e6eafdc41323";
       if (plan && plan!==planId) return send(200,{kind:"plan_unavailable"});
+      const totals = attendanceState.review?.gym === gym ? {
+        visits: 3, completed: 1, open: 1, known_durations: 1, unknown_durations: 2, known_minutes: 75, average_minutes: 75,
+      } : undefined;
       return send(200,{kind:"ready",plans:[{id:planId,name:"Studio frequency plan"}],rows:page===1 ? [
         {id:activeMember.id,full_name:activeMember.full_name,member_number:activeMember.member_number,visits:plan?1:2},
-      ]:[]});
+      ]:[], ...(totals ? { totals } : {})});
     }
     if (["/rest/v1/rpc/gym_report","/rest/v1/rpc/gym_report_plan"].includes(uri.pathname)) {
       if (request.method !== "POST") return fail(405,"read_only_report");
@@ -1109,6 +1127,12 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
 
     if (uri.pathname === "/auth/v1/signup" && request.method === "POST") {
       const redirect = new URL(uri.searchParams.get("redirect_to") ?? "http://invalid.example");
+      if (redirect.hostname === "127.0.0.1" && redirect.pathname === "/auth/verify-tenant") {
+        if (!body.code_challenge || body.email !== tenantEmail("new-invitee") || body.password !== fixturePassword
+          || Object.keys(body.data ?? {}).length || tenantFixtures.has(body.email)) return fail(400,"invalid_invited_signup");
+        onboarding.pending.set("invited-verify-fixture", { email:body.email, challenge:body.code_challenge, newInvitee:true });
+        return send(200,{ id:randomUUID(),email:body.email,email_confirmed_at:null });
+      }
       if (redirect.hostname !== "127.0.0.1" || redirect.pathname !== "/auth/verify-owner" || !body.code_challenge ||
         body.email !== tenantEmail("onboarding-owner") || Object.keys(body.data ?? {}).join(",") !== "owner_onboarding_draft")
         return fail(400,"invalid_synthetic_signup");
@@ -1155,6 +1179,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       if (pending) {
         if (pending.challenge!==challenge) return fail(400,"bad_code_verifier");
         onboarding.pending.delete(body.auth_code);
+        if (pending.newInvitee) tenant("new-invitee", []);
         return send(200,session(pending.email,"email"));
       }
       if (challenges.get(body.auth_code) !== challenge) return fail(400, "bad_code_verifier");
@@ -1326,6 +1351,32 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       const gym = uri.searchParams.get("p_gym");
       if (!managesGym(auth, gym)) return fail(403, "42501");
       return send(200, (settingsActivity.get(gym) ?? []).slice(0, 8));
+    }
+
+    if (uri.pathname === "/rest/v1/rpc/read_attendance_settings" && request.method === "GET") {
+      const config = attendanceState.review;
+      const gym = uri.searchParams.get("p_gym");
+      if (!managesGym(auth,gym)) return fail(403,"42501");
+      if (config?.gym !== gym) return fail(404,"PGRST202");
+      return send(200,{ enabled: config.enabled, grace_days: config.grace, revision: config.revision });
+    }
+
+    if (uri.pathname === "/rest/v1/rpc/save_attendance_settings" && request.method === "POST") {
+      const config = attendanceState.review;
+      if (!managesGym(auth,body.p_gym) || config?.gym !== body.p_gym) return fail(403,"42501");
+      if (Object.keys(body).sort().join(",") !== "p_enabled,p_expected,p_grace,p_gym"
+        || typeof body.p_enabled !== "boolean" || !Number.isInteger(body.p_grace) || body.p_grace<0 || body.p_grace>7)
+        return send(200,"invalid");
+      if (body.p_expected !== config.revision) return send(200,"stale");
+      Object.assign(config,{ enabled:body.p_enabled,grace:body.p_grace,revision:new Date().toISOString() });
+      return send(200,"saved");
+    }
+
+    if (uri.pathname === "/rest/v1/rpc/read_attendance_corrections" && request.method === "GET") {
+      const gym=uri.searchParams.get("p_gym");
+      if (!managesGym(auth,gym)) return fail(403,"42501");
+      return send(200,attendanceState.correctionRows.filter(row => row.gym===gym && row.member===uri.searchParams.get("p_member")
+        && row.day===uri.searchParams.get("p_day")).map(row=>row.evidence));
     }
 
     if (uri.pathname === "/rest/v1/rpc/save_gym_settings" && request.method === "POST") {
@@ -2180,6 +2231,37 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assertRedirect(await invitee.request(joinPath,formData(join,{token:raw,name:"Local Invitee"})),"/account");
     assert.equal(auth.directoryRows.find(row=>row.id===activeMember.id).user_id,auth.tenantId("onboarding-invitee"));
     assert.match((await invitee.request("/account")).body,new RegExp(gymA.name));
+  });
+
+  await scenario("creates an invited account only with a valid invitation and completes it after email verification", async () => {
+    const admin = await signInTenant("gym-admin");
+    const visitor = browser(origin);
+    const joinPath = "/signup/join";
+    const invitePath = portal(gymA,"admin") + "/invitations";
+    const invitation = await admin.request(invitePath);
+    const email = tenantEmail("new-invitee");
+    assert.match((await admin.request(invitePath,formData(invitation,{ email,role:"trainer" }))).body,
+      /Invitation sent to the synthetic mailbox/);
+    const invite = [...auth.onboarding.invitations.values()].find(row => row.email === email);
+    const raw = auth.onboarding.delivery.get(invite.id).split("#")[1];
+    const page = await visitor.request(joinPath);
+    const form = value => formData(page,{ token:raw, name:"New Trainer", email:value, password:fixturePassword });
+    const before = await visitor.request(joinPath, form(tenantEmail("wrong-new-invitee")));
+    assert.match(before.body,/If this invitation can be used/);
+    assert.equal(auth.onboarding.pending.has("invited-verify-fixture"),false);
+    const signup = await visitor.request(joinPath,form(email));
+    assert.match(signup.body,/If this invitation can be used/);
+    assert.doesNotMatch(signup.body,new RegExp(raw));
+    assert.ok(signup.headers.getSetCookie().some(header => /^studio-local-invitation-proof=/.test(header) && /HttpOnly/i.test(header)));
+    assert.equal(invite.accepted_at,null);
+    assertRedirect(await visitor.request("/account"),"/login?status=session-required");
+    const callback = "/auth/verify-tenant?code=invited-verify-fixture";
+    assertRedirect(await browser(origin).request(callback),joinPath+"?verification=failed");
+    assertRedirect(await visitor.request(callback+"&next=https://example.test"),"/account");
+    assert.ok(invite.accepted_at);
+    assert.match((await visitor.request("/account")).body,new RegExp(gymA.name));
+    assertDenied(await visitor.request(portal(gymA,"admin")),gymA);
+    assertRedirect(await visitor.request(callback),joinPath+"?verification=failed");
   });
 
   function assertDenied(result, inaccessibleGym) {
@@ -4436,6 +4518,45 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     }
   });
 
+  await scenario("saves attendance rules with a revision and displays scoped correction and duration evidence", async () => {
+    const previous = { ...auth.attendanceState };
+    const settingsPath=portal(gymA,"admin")+"/settings";
+    const admin=await signInTenant("gym-admin");
+    const customer=await signInTenant("dashboard-member");
+    const previousSettings=auth.settingsRows.get(gymA.id);
+    const today=calendarDateInZone("UTC");
+    const config={gym:gymA.id,enabled:false,grace:0,revision:"2026-06-01T10:00:00Z"};
+    const evidence={id:randomUUID(),reason:"Confirmed revision by staff",corrected_by_you:true,
+      previous_in:today+"T06:00:00Z",previous_out:today+"T07:00:00Z",revised_in:today+"T06:00:00Z",
+      revised_out:today+"T07:15:00Z",occurred_at:today+"T08:00:00Z"};
+    Object.assign(auth.attendanceState,{ready:true,review:config,correctionRows:[{gym:gymA.id,member:activeMember.id,day:today,evidence}]});
+    auth.settingsRows.set(gymA.id,{ timezone:"UTC",currency:"USD",opening_hours:Array(7).fill(null),updated_at:config.revision });
+    try {
+      const page=await admin.request(settingsPath);
+      assert.match(page.body,/Attendance settings/);
+      const submitted=()=>formData(page,{ tracking:"enabled",grace:"2",revision:"2026-06-01T10:00:00Z" });
+      assert.match((await admin.request(settingsPath,submitted())).body,/Attendance settings saved/);
+      assert.equal(config.grace,2);
+      assert.equal(config.enabled,true);
+      assert.match((await admin.request(settingsPath,submitted())).body,/A newer settings revision/);
+      const correction=attendance(gymA,"?correctionMember="+activeMember.id+"&correctionDate="+today);
+      const own=await admin.request(correction);
+      assert.match(own.body,/Confirmed revision by staff/);
+      assert.ok(own.body.includes(evidence.revised_out));
+      assertDenied(await customer.request(correction),gymA);
+      const query="?view=attendance&from="+today+"&to="+today;
+      assert.match((await admin.request(portal(gymA,"admin")+"/reports"+query)).body,/Average known minutes/);
+      const csv=await admin.request(portal(gymA,"admin")+"/reports/export"+query);
+      assert.equal(csv.status,200);
+      assert.match(csv.body,/"Average known minutes","",75/);
+      assert.match(csv.body,/"Unknown durations","",2/);
+    } finally {
+      Object.assign(auth.attendanceState,previous);
+      if (previousSettings) auth.settingsRows.set(gymA.id,previousSettings);
+      else auth.settingsRows.delete(gymA.id);
+    }
+  });
+
   await scenario("attendance portal denies unauthorized requests and shows only a Member’s own tenant-scoped visits", async () => {
     auth.attendanceState.ready = true;
     auth.settingsRows.set(gymA.id, { ...auth.settingsRows.get(gymA.id), timezone: "UTC" });
@@ -4496,4 +4617,13 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal(auth.attendanceState.calls, baseline, "Denied application requests never reach the attendance RPC");
     assert.deepEqual(auth.attendanceRows, expectedVisits);
   });
+
+  if (process.env.STUDIO_INTEGRATION_BROWSER_SMOKE === "1") {
+    assert.equal(globalThis[Symbol.for("studio.integration.loopback")],true,"Browser QA requires the guarded fixture");
+    const { verifySyntheticBrowser } = await import("./synthetic-browser-smoke.mjs");
+    auth.attendanceState.review = { gym:gymA.id,enabled:false,grace:0,revision:"2026-06-01T10:00:00Z" };
+    await verifySyntheticBrowser({ origin, workspace, invitedPath:[...auth.onboarding.delivery.values()][0],
+      attendanceSettingsPath:portal(gymA,"admin")+"/settings",email:tenantEmail("gym-admin"),password:fixturePassword });
+    t.diagnostic("Synthetic Chromium invitation hydration, protected attendance settings, three viewports, keyboard focus and reduced motion passed.");
+  }
 });

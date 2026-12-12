@@ -2,6 +2,12 @@ import "server-only";
 
 import { configuredOrigin, getSupabasePublicConfig } from "@/lib/supabase/env";
 
+export const tenantVerificationPath = "/auth/verify-tenant";
+export const tenantVerificationCookie = "studio-local-invitation-proof";
+export const tenantVerificationCookieOptions = {
+  httpOnly: true, sameSite: "lax" as const, path: tenantVerificationPath,
+};
+
 export function localOnboardingOrigins() {
   if (process.env.NODE_ENV !== "development" || process.env.STUDIO_LOCAL_ONBOARDING !== "1") return null;
   try {

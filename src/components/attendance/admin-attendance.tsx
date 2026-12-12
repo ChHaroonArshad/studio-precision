@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { correctVisit } from "@/app/(portal)/gyms/[gymId]/admin/attendance/actions";
 
 import { CheckInForm, type CheckInAction } from "./check-in-form";
+import { attendanceCorrectionHref } from "./correction-history";
 import { VisitCorrectionForm } from "./visit-actions";
 import { AttendanceDate, CheckInTime, VisitOutcome } from "./visit-time";
 
@@ -149,9 +150,15 @@ export function AttendanceLog({ filters, gymId, log, today }: {
                   <p><VisitOutcome visit={row} /></p>
                 </div>
               </OperationReveal>
-              {row.session_tracked ? <VisitCorrectionForm visit={row} action={correctVisit.bind(null, gymId, {
-                member: row.member_id, day: row.attendance_date, start: row.checked_in_at, end: row.checked_out_at,
-              })} /> : null}
+              {row.session_tracked ? <>
+                <VisitCorrectionForm visit={row} action={correctVisit.bind(null, gymId, {
+                  member: row.member_id, day: row.attendance_date, start: row.checked_in_at, end: row.checked_out_at,
+                })} />
+                <Link className="mt-2 inline-block rounded-sm text-xs font-semibold text-sage-deep underline focus-visible:outline-2"
+                  href={attendanceCorrectionHref(gymId, filters, row.member_id, row.attendance_date)} prefetch={false}>
+                  Review corrections<span className="sr-only"> for {row.member.full_name}</span>
+                </Link>
+              </> : null}
             </li>
           ))}
         </ul>

@@ -5,6 +5,24 @@ import { isCalendarDate } from "@/lib/memberships/dates";
 
 const date = z.string().refine(isCalendarDate);
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+
+export const attendanceTotalsSchema = z.object({
+  visits: count, completed: count, open: count, known_durations: count, unknown_durations: count,
+  known_minutes: z.number().nonnegative().nullable(), average_minutes: z.number().nonnegative().nullable(),
+});
+export type AttendanceTotals = z.infer<typeof attendanceTotalsSchema>;
+
+export function attendanceTotalRows(totals: AttendanceTotals) {
+  return [
+    ["Total visits", totals.visits],
+    ["Completed visits", totals.completed],
+    ["Open visits", totals.open],
+    ["Known durations", totals.known_durations],
+    ["Unknown durations", totals.unknown_durations],
+    ["Total known minutes", totals.known_minutes],
+    ["Average known minutes", totals.average_minutes],
+  ] as const;
+}
 const unsignedMinor = z.string().regex(/^\d{1,30}$/);
 const signedMinor = z.string().regex(/^-?\d{1,30}$/);
 const money = z.object({
