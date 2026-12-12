@@ -7,7 +7,7 @@ export function membershipRegisterSearch(query: DirectorySearchParams) {
   const params = new URLSearchParams();
   const { search, page } = parseDirectoryFilters(query);
   if (search) params.set("q", search);
-  if (query.status === "current" || query.status === "upcoming" || query.status === "expired") params.set("status", query.status);
+  if (typeof query.status === "string" && ["current","upcoming","expired","suspended","cancelled"].includes(query.status)) params.set("status", query.status);
   if (query.sort === "expiry") params.set("sort", "expiry");
   const plan = z.uuid().safeParse(query.plan).data;
   if (plan) params.set("plan", plan);

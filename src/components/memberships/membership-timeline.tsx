@@ -66,6 +66,7 @@ export async function MembershipTimeline({ profile, profileHref, editing, page }
   );
 
   const { timezone, today, latest, current, history, hasNext } = timeline;
+  const currentStatus=current&&today?termStatus(today,current.starts_on,current.ends_before,current.access_state):null;
   const manageHref = queryUrl(profileHref, "membership", "manage");
   const canManage = active && timezone && today;
   const options = editing && canManage ? await readAssignmentPlanOptions(supabase, membership.gymId) : null;
@@ -87,12 +88,14 @@ export async function MembershipTimeline({ profile, profileHref, editing, page }
           <div className="space-y-4 rounded-xl border border-sage/25 bg-[#edf1e8] p-4 sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <h3 className="break-words text-xl leading-tight font-extrabold tracking-tight">{current.plan_name}</h3>
-              <Badge className="rounded-full bg-surface-raised" variant="sage">Current membership</Badge>
+              <Badge className="rounded-full bg-surface-raised" variant={currentStatus === "Active" ? "sage" : "gold"}>
+                {currentStatus === "Active" ? "Current membership" : currentStatus}
+              </Badge>
             </div>
             <TermDetails term={current} />
           </div>
         ) : today ? <p className="rounded-lg border border-border bg-surface p-4 text-sm font-semibold">No current membership.</p> : null}
-        {today && latest && latest.starts_on > today ? <p className="flex items-start gap-2 rounded-lg border border-gold/20 bg-gold-soft/45 px-3 py-2.5 text-sm text-gold-deep">
+        {today && latest && termStatus(today,latest.starts_on,latest.ends_before,latest.access_state) === "Upcoming" ? <p className="flex items-start gap-2 rounded-lg border border-gold/20 bg-gold-soft/45 px-3 py-2.5 text-sm text-gold-deep">
           <CalendarClock aria-hidden="true" className="mt-0.5 size-4 shrink-0" /><span>Latest scheduled term starts <DateText date={latest.starts_on} />.</span>
         </p> : null}
         {!active ? <p className="text-sm text-muted-foreground">Archived members can only view their membership history.</p> : null}
@@ -122,7 +125,7 @@ export async function MembershipTimeline({ profile, profileHref, editing, page }
         {history.length ? (
           <ol className="ml-1.5 space-y-3 border-l border-sage/35 pl-4 sm:pl-5">
             {history.map((term) => {
-              const status = today ? termStatus(today, term.starts_on, term.ends_before) : null;
+              const status = today ? termStatus(today, term.starts_on, term.ends_before, term.access_state) : null;
               const currentTerm = status === "Active";
               const upcoming = status === "Upcoming";
               return (
@@ -136,6 +139,8 @@ export async function MembershipTimeline({ profile, profileHref, editing, page }
                     {status ? <Badge className="rounded-full" variant={currentTerm ? "sage" : upcoming ? "gold" : "neutral"}>{currentTerm ? "Current" : status}</Badge> : null}
                   </div>
                   <TermDetails term={term} />
+                  {term.access_revision!==undefined?<Link className="inline-block rounded-sm text-xs font-bold text-sage-deep underline focus-visible:outline-2"
+                    href={`/gyms/${membership.gymId}/admin/memberships/${term.id}`} prefetch={false}>View term and access history</Link>:null}
                 </li>
               );
             })}

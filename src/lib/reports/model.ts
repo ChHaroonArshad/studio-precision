@@ -36,7 +36,8 @@ export const reportSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("ready"), timezone: z.string().min(1), from: date, to: date, today: date,
     grain: z.union([z.literal(1), z.literal(7)]),
-    membership: z.object({active: count, expired: count, upcoming: count, renewals: count}),
+    membership: z.object({active: count, expired: count, upcoming: count, renewals: count,
+      suspended:count.optional(),cancelled:count.optional(),cancellations:count.optional()}),
     plans: z.array(z.object({plan_name: z.string(), members: count})),
     attendance: count,
     workouts: z.object({scheduled: count, completed: count}),

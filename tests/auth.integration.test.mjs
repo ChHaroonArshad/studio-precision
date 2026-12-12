@@ -100,7 +100,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   const settingsActivity = new Map();
   const planRows = [];
   const assignmentRows = [];
-  const assignmentState = { ready: false, calls: 0 };
+  const assignmentState = { ready: false, calls: 0, lifecycleEvents: [] };
   const trainerAssignments = [];
   const trainerWorkloads = new Map();
   const trainerState = { ready: true, reads: 0, writes: 0, failure: false };
@@ -215,6 +215,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   tenant("dashboard-suspended", [[suspendedGym, "member"]]);
   tenant("dashboard-anonymous", [[gymA, "member"]], {}, true);
   const assignmentFields = "id,previous_id,plan_name,starts_on,ends_before,duration_months,price_minor,currency,currency_minor_digits";
+  const assignmentAccessFields = assignmentFields + ",access_state,access_revision,access_changed_at";
   const dashboardRequests = [];
   const dashboardSummaryReads = [];
   const trainerBriefReads = [];
@@ -403,6 +404,8 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       if (auth.user.email!==tenantEmail("directory-advanced")) return fail(404,"PGRST202");
       if (!filters || typeof page!=="number") return fail(400,"unexpected_directory_filters");
       const options={ plans:[{id:filterPlan,name:"Fixture strength plan"}], trainers:[{id:filterTrainer,name:"Fixture Coach"}] };
+      const needle = filters.search?.toLowerCase() ?? "";
+      const phone = /^[+\d(). -]+$/.test(needle) ? needle.replace(/[^0-9]/g, "") : "";
       const invalid_selection=Boolean(filters.plan&&filters.plan!==filterPlan || filters.trainer&&filters.trainer!==filterTrainer);
       const rows=invalid_selection ? [] : directoryRows.filter(row=>row.gym_id===gym)
         .filter(row=>!filters.plan || row.member_number==="DIR-01")
@@ -410,11 +413,13 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
         .filter(row=>!filters.membership || filters.membership==="current"&&row.member_number==="DIR-01")
         .filter(row=>!filters.joinedFrom || row.created_at.slice(0,10)>=filters.joinedFrom)
         .filter(row=>!filters.joinedTo || row.created_at.slice(0,10)<=filters.joinedTo)
-        .filter(row=>!filters.search || row.full_name.toLowerCase().includes(filters.search.toLowerCase()) || row.member_number.toLowerCase().includes(filters.search.toLowerCase()))
+        .filter(row=>!needle || row.full_name.toLowerCase().includes(needle) || row.member_number.toLowerCase().includes(needle)
+          || row.contact_email?.includes(needle) || phone.length >= 3 && row.contact_phone?.includes(phone))
+        .filter(row=>!filters.contact || Boolean(row.contact_email || row.contact_phone) === (filters.contact === "provided"))
         .filter(row=>filters.status==="all" || row.status===filters.status)
         .sort((x,y)=>filters.sort==="number" ? x.member_number.localeCompare(y.member_number) : x.full_name.localeCompare(y.full_name)*(filters.sort==="name-desc"?-1:1))
         .slice((page-1)*20,(page-1)*20+21);
-      return send(200,{...options,rows,invalid_selection,needs_timezone:false});
+      return send(200,{...options,rows,invalid_selection,needs_timezone:false,supports_contact:true});
     }
     if (uri.pathname === "/rest/v1/rpc/admin_member_overview") {
       const gym=uri.searchParams.get("p_gym");
@@ -1505,7 +1510,10 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
         return send(200,assignmentRows.filter(row=>row.gym_id===gymId && row.member_id===memberId &&
           row.previous_id===query.get("previous_id").slice(3)).map(row=>({id:row.id})));
       }
-      if (query.get("select") === assignmentFields + ",member:members!membership_assignment_member_fk!inner(id,full_name,member_number)") {
+      const projection=query.get("select");
+      const memberProjection=",member:members!membership_assignment_member_fk!inner(id,full_name,member_number)";
+      const expectedTerms=projection===assignmentFields||projection===assignmentAccessFields;
+      if ([assignmentFields+memberProjection,assignmentAccessFields+memberProjection].includes(projection)) {
         if (!managesGym(auth, gymId) || auth.user.is_anonymous) return fail(403,"42501");
         if (!assignmentState.ready) return fail(404,"PGRST205");
         if (query.get("id")?.startsWith("eq.")) {
@@ -1532,7 +1540,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
               ? [{ ...row, member: { id: member.id, full_name: member.full_name, member_number: member.member_number } }] : [];
           }).sort((a,b) => b.starts_on.localeCompare(a.starts_on) || a.id.localeCompare(b.id)).slice(offset, offset + 21));
       }
-      if (query.get("select") === assignmentFields && !managesGym(auth, gymId)) {
+      if (expectedTerms && !managesGym(auth, gymId)) {
         const fixture = dashboardFor(auth, gymId);
         if (!fixture || memberId !== fixture.context.member_id) return fail(403, "42501");
         dashboardRequests.push({ kind: "history", gymId, memberId, ...Object.fromEntries(query) });
@@ -1547,7 +1555,8 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
           return send(200, fixture.rows.filter((row) => row.starts_on <= from.slice(4) && row.ends_before > until.slice(3)));
         }
         if (from?.startsWith("gt.") && query.get("order") === "starts_on.asc" && limit === 1) {
-          return send(200, fixture.rows.filter((row) => row.starts_on > from.slice(3)).slice(0, 1));
+          return send(200, fixture.rows.filter((row) => row.starts_on > from.slice(3) &&
+            (!query.has("access_state") || !row.access_state || row.access_state==="available")).slice(0, 1));
         }
         if (query.get("order") === "starts_on.desc" && [1, 13].includes(limit) && !from && !until) {
           return send(200, fixture.rows.toReversed().slice(offset, offset + limit));
@@ -1556,7 +1565,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       }
       if (!assignmentState.ready) return fail(404, "PGRST205");
       if (!managesGym(auth, gymId) || !memberId) return fail(403, "42501");
-      if (query.get("select") !== assignmentFields) {
+      if (!expectedTerms) {
         return fail(400, "unexpected_assignment_projection");
       }
       const rows = assignmentRows.filter((row) => row.gym_id === gymId && row.member_id === memberId)
@@ -1568,6 +1577,28 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       const limit = Number(query.get("limit"));
       if (query.get("order") !== "starts_on.desc" || ![1, 13].includes(limit)) return fail(400, "unexpected_assignment_range");
       return send(200, rows.slice(offset, offset + limit));
+    }
+
+    if (uri.pathname === "/rest/v1/rpc/transition_membership" && request.method === "POST") {
+      if (!managesGym(auth,body.p_gym)) return fail(403,"42501");
+      if (Object.keys(body).sort().join(",") !== "p_action,p_confirm,p_gym,p_reason,p_revision,p_term"
+        || body.p_confirm!==true || typeof body.p_reason!=="string" || !body.p_reason.trim()) return send(200,"invalid");
+      const row=assignmentRows.find(term=>term.gym_id===body.p_gym&&term.id===body.p_term);
+      if (!row) return send(200,"missing");
+      if (body.p_revision!==row.access_revision) return send(200,"stale");
+      const transition={suspend:["available","suspended"],resume:["suspended","available"],cancel:[row.access_state,"cancelled"]}[body.p_action];
+      if (!transition || row.access_state==="cancelled" || transition[0]!==row.access_state) return send(200,"invalid_transition");
+      const previous=row.access_state==="suspended"?"suspended":"current";
+      Object.assign(row,{access_state:transition[1],access_revision:row.access_revision+1,access_changed_at:new Date().toISOString()});
+      assignmentState.lifecycleEvents.push({term:row.id,gym:row.gym_id,revision:row.access_revision,action:body.p_action,
+        previous_state:previous,resulting_state:row.access_state,reason:body.p_reason,effective_at:row.access_changed_at,changed_by_you:true});
+      return send(200,"saved");
+    }
+
+    if (uri.pathname === "/rest/v1/rpc/read_membership_access_events" && request.method === "GET") {
+      const gym=uri.searchParams.get("p_gym");
+      if (!managesGym(auth,gym)) return fail(403,"42501");
+      return send(200,assignmentState.lifecycleEvents.filter(row=>row.gym===gym&&row.term===uri.searchParams.get("p_term")).toReversed());
     }
 
     if (uri.pathname === "/rest/v1/rpc/append_membership_assignment" && request.method === "POST") {
@@ -1634,16 +1665,18 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       if (uri.searchParams.has("select") || request.headers.prefer?.includes("return=representation")) {
         return send(403, { code: "42501", message: "PostgREST's write representation requires the primary key" });
       }
-      if (!request.headers.prefer?.includes("missing=default")
-        || Object.keys(body).sort().join(",") !== "full_name,gym_id,member_number") return fail(400, "unexpected_insert_fields");
+      const { full_name, member_number, gym_id, contact_email, contact_phone, ...extra } = body;
+      if (!request.headers.prefer?.includes("missing=default") || Object.keys(extra).length ||
+        [full_name, member_number, gym_id].some(value => typeof value !== "string") ||
+        (contact_email !== undefined && !/^[^\s@]+@[a-z0-9.-]+\.[a-z]+$/.test(contact_email)) ||
+        (contact_phone !== undefined && !/^\+?[0-9]{7,15}$/.test(contact_phone))) return fail(400, "unexpected_insert_fields");
       if (auth.user.email === tenantEmail("directory-write-pending")) {
         return send(403, { code: "42501", message: "private fixture write-grant detail" });
       }
       if (directoryRows.some((row) => row.gym_id === body.gym_id && row.member_number === body.member_number)) {
         return send(409, { code: "23505", message: "private fixture constraint detail" });
       }
-      const { full_name, member_number, gym_id } = body;
-      directoryRows.push({ id: randomUUID(), full_name, member_number, gym_id,
+      directoryRows.push({ id: randomUUID(), full_name, member_number, gym_id, contact_email, contact_phone,
         status: "active", created_at: fixtureCreatedAt, updated_at: fixtureUpdatedAt });
       response.writeHead(201);
       return response.end();
@@ -1658,8 +1691,12 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       if (auth.user.email === tenantEmail("profile-write-pending")) {
         return send(403, { code: "42501", message: "private fixture profile write privilege" });
       }
+      const namesOnly = Object.keys(body).join(",") === "full_name" && typeof body.full_name === "string";
+      const contactsOnly = Object.keys(body).sort().join(",") === "contact_email,contact_phone"
+        && (body.contact_email === null || /^[^\s@]+@[a-z0-9.-]+\.[a-z]+$/.test(body.contact_email))
+        && (body.contact_phone === null || /^\+?[0-9]{7,15}$/.test(body.contact_phone));
       if (!request.headers.prefer?.includes("count=exact") || request.headers.prefer?.includes("return=representation")
-        || Object.keys(body).join(",") !== "full_name" || typeof body.full_name !== "string"
+        || (!namesOnly && !contactsOnly)
         || [...params.keys()].sort().join(",") !== "gym_id,id,status,updated_at" || params.get("status") !== "eq.active") {
         return fail(400, "unexpected_profile_update");
       }
@@ -1669,7 +1706,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
         response.writeHead(204, { "Content-Range": "*/0" });
         return response.end();
       }
-      member.full_name = body.full_name;
+      Object.assign(member, body);
       member.updated_at = "2026-11-28T08:00:00.000Z";
       response.writeHead(204, { "Content-Range": "0-0/1" });
       return response.end();
@@ -1788,11 +1825,18 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
 
     if (uri.pathname === "/rest/v1/members" && request.method === "GET") {
       const params = uri.searchParams;
+      const gymId = params.get("gym_id")?.split("eq.")[1];
+      const projection = params.get("select");
+      if (projection === "contact_email,contact_phone") {
+        if (!managesGym(auth, gymId)) return fail(403, "42501");
+        if (auth.user.email !== tenantEmail("directory-advanced")) return fail(400, "42703");
+        if ([...params.keys()].sort().join(",") !== "gym_id,id,select") return fail(400, "unexpected_contact_projection");
+        return send(200, directoryRows.filter(row => row.gym_id === gymId && params.get("id") === "eq." + row.id)
+          .map(row => ({ contact_email:row.contact_email ?? null, contact_phone:row.contact_phone ?? null })));
+      }
       if (params.has("id")) counts.memberProfiles++;
       else counts.members++;
-      const gymId = params.get("gym_id")?.split("eq.")[1];
       if (!managesGym(auth, gymId)) return fail(403, "42501");
-      const projection = params.get("select");
       if (projection === "id" && [...params.keys()].sort().join(",") === "gym_id,member_number,select") {
         return send(200, directoryRows.filter(row => row.gym_id === gymId && params.get("member_number") === "eq." + row.member_number).map(({ id }) => ({ id })));
       }
@@ -1821,11 +1865,12 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       }
       const status = params.get("status")?.split("eq.")[1];
       const rawSearch = params.get("or");
-      const quoted = rawSearch && /^\(full_name\.imatch\."((?:[^"\\]|\\.)*)",member_number\.imatch\."\1"\)$/.exec(rawSearch);
-      if (rawSearch && !quoted) return fail(400, "unsafe_search_grammar");
+      const quoted = rawSearch && /^\(full_name\.imatch\."((?:[^"\\]|\\.)*)",member_number\.imatch\."\1"(?:,contact_phone\.imatch\.([0-9]{3,15}))?\)$/.exec(rawSearch);
+      if (rawSearch && (!quoted || (quoted[2] && !candidateLookup))) return fail(400, "unsafe_search_grammar");
       const search = quoted && new RegExp(quoted[1].replace(/\\(.)/g, "$1"), "iu");
       return send(200, directoryRows.filter((row) => row.gym_id === gymId && (!status || row.status === status)
-        && (!search || search.test(row.full_name) || search.test(row.member_number)))
+        && (!search || search.test(row.full_name) || search.test(row.member_number)
+          || quoted[2] && row.contact_phone?.includes(quoted[2])))
         .sort((a, b) => (order === "member_number.asc" ? 0 : (order?.startsWith("full_name.desc") ? -1 : 1)
           * a.full_name.localeCompare(b.full_name)) || a.member_number.localeCompare(b.member_number))
         .slice(offset, offset + (candidateLookup ? 8 : 21))
@@ -3776,7 +3821,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     const number = "QA-B9-INTAKE";
     const before = auth.counts.memberInserts;
     const original = await admin.request(path);
-    assert.match(original.body, /Both fields are required/);
+    assert.match(original.body, /Name and member number are required/);
     assertDenied(await trainer.request(path), gymA);
     assertDenied(await admin.request(directory(gymB)+"/new"), gymB);
     assertRedirect(await browser(origin).request(path), "/login?status=session-required");
@@ -3803,6 +3848,53 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.match((await admin.request(path, formData(original, fields))).body, /This member number already exists in this gym/);
     assert.equal(auth.directoryRows.filter(row=>row.gym_id===gymA.id&&row.member_number===number).length, 1);
     auth.directoryRows.splice(auth.directoryRows.indexOf(record),1);
+  });
+
+  await scenario("saves gym-scoped operational contact details and resolves a phone lookup", async () => {
+    const admin = await signInTenant("directory-advanced");
+    const trainer = await signInTenant("trainer-assignment-a");
+    const intake = directory(gymA) + "/new";
+    const form = await admin.request(intake);
+    const fields = { fullName: "Synthetic Contact Member", memberNumber: "QA-CONTACT-26",
+      contactEmail: " QA.Contact@Example.test ", contactPhone: " +44 (20) 7946-0876 " };
+    const invalid = await admin.request(intake, formData(form, { ...fields, contactPhone: "12" }));
+    assert.match(invalid.body, /Enter 7 to 15 digits/);
+    assert.match(invalid.body, /QA-CONTACT-26/);
+    assert.equal(auth.directoryRows.some(row => row.member_number === fields.memberNumber), false);
+    const saved = await admin.request(intake, formData(form, fields));
+    assert.match(saved.body, /Member added/);
+    const record = auth.directoryRows.find(row => row.member_number === fields.memberNumber);
+    assert.ok(record);
+    const previousSettings = auth.settingsRows.get(gymA.id);
+    const attendanceReady = auth.attendanceState.ready;
+    try {
+      assert.equal(record.gym_id, gymA.id);
+      assert.equal(record.user_id ?? null, null);
+      assert.equal(record.contact_email, "qa.contact@example.test");
+      assert.equal(record.contact_phone, "+442079460876");
+      const search = await admin.request(directory(gymA) + "?contact=provided&q=" + encodeURIComponent("(20) 7946-0876"));
+      assert.match(search.body, /Synthetic Contact Member/);
+      assert.match(search.body, /qa\.contact@example\.test/);
+      const path = profile(gymA, record);
+      const details = await admin.request(path);
+      assert.match(details.body, /Operational contact/);
+      const updated = await admin.request(path, formData(details, { contactEmail:"",contactPhone:"+44 20 7946 0876" }, "Save contact"));
+      assert.match(updated.body, /Contact details saved/);
+      assert.equal(record.contact_email, null);
+      const stale = await admin.request(path, formData(details, { contactEmail:"new@example.test",contactPhone:"" }, "Save contact"));
+      assert.match(stale.body, /This member changed while you were editing/);
+      assert.equal(record.contact_email, null);
+      assertDenied(await trainer.request(path), gymA);
+      auth.settingsRows.set(gymA.id, { ...previousSettings, timezone:"UTC" });
+      auth.attendanceState.ready = true;
+      const attendance = portal(gymA,"admin")+"/attendance?lookup="+encodeURIComponent("7946-0876");
+      assert.match((await admin.request(attendance)).body, /Synthetic Contact Member/);
+    } finally {
+      if (previousSettings) auth.settingsRows.set(gymA.id, previousSettings);
+      else auth.settingsRows.delete(gymA.id);
+      auth.attendanceState.ready = attendanceReady;
+      auth.directoryRows.splice(auth.directoryRows.indexOf(record), 1);
+    }
   });
 
   await scenario("creates a normalized walk-in, refreshes the directory, and rejects duplicates without changing existing rows", async () => {
@@ -4521,7 +4613,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   await scenario("saves attendance rules with a revision and displays scoped correction and duration evidence", async () => {
     const previous = { ...auth.attendanceState };
     const settingsPath=portal(gymA,"admin")+"/settings";
-    const admin=await signInTenant("gym-admin");
+    const admin=await signInTenant("attendance-admin");
     const customer=await signInTenant("dashboard-member");
     const previousSettings=auth.settingsRows.get(gymA.id);
     const today=calendarDateInZone("UTC");
@@ -4618,12 +4710,74 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.deepEqual(auth.attendanceRows, expectedVisits);
   });
 
+  await scenario("changes membership access with a verified Gym Admin and preserves the purchased term", async () => {
+    const admin=await signInTenant("attendance-admin");
+    const customer=await signInTenant("dashboard-member");
+    const term={id:randomUUID(),gym_id:gymA.id,member_id:activeMember.id,previous_id:null,
+      plan_name:"Lifecycle fixture term",duration_months:1,price_minor:1000,currency:"USD",currency_minor_digits:2,
+      starts_on:calendarDateInZone("UTC"),ends_before:membershipEndDate(calendarDateInZone("UTC"),1),
+      access_state:"available",access_revision:0,access_changed_at:null,purchased_benefits:["Stored lifecycle benefit"]};
+    const previous=auth.assignmentState.ready;
+    const dashboard=auth.dashboardContexts.get(tenantEmail("dashboard-member")+gymA.id);
+    const oldMember=dashboard.context.member_id;
+    const oldZone=dashboard.context.timezone;
+    const history=dashboard.rows.slice();
+    const oldSettings=auth.settingsRows.get(gymA.id);
+    auth.assignmentRows.push(term);
+    auth.assignmentState.ready=true;
+    dashboard.context.member_id=activeMember.id;
+    dashboard.context.timezone="UTC";
+    dashboard.rows.splice(0,dashboard.rows.length,term);
+    auth.settingsRows.set(gymA.id,{...oldSettings,timezone:"UTC"});
+    const path=portal(gymA,"admin")+"/memberships/"+term.id;
+    const memberPath=portal(gymA,"member")+"/membership";
+    const fields=(action,revision)=>({action,revision:String(revision),reason:"Synthetic lifecycle reason",confirm:"yes"});
+    try {
+      const page=await admin.request(path);
+      assert.match(page.body,/Membership access/);
+      const suspend=()=>formData(page,fields("suspend",0));
+      const wrong=await customer.request(path,suspend());
+      assert.match(wrong.body,/Workspace access denied|Active Gym Admin access is required/);
+      assert.equal(term.access_revision,0);
+      assert.match((await admin.request(path,suspend())).body,/Membership access updated/);
+      assert.equal(term.access_state,"suspended");
+      assert.match((await admin.request(path,suspend())).body,/term can no longer be changed/);
+      const member=await customer.request(memberPath);
+      assert.match(member.body,/data-membership-status="Suspended"/);
+      assert.doesNotMatch(member.body,/Synthetic lifecycle reason/);
+      const suspended=await admin.request(path);
+      assert.match(suspended.body,/Synthetic lifecycle reason/);
+      assert.match((await admin.request(path,formData(suspended,fields("resume",1)))).body,/Membership access updated/);
+      const resumed=await admin.request(path);
+      assert.match((await admin.request(path,formData(resumed,fields("cancel",2)))).body,/Membership access updated/);
+      assert.match((await customer.request(memberPath)).body,/data-membership-status="Cancelled"/);
+      assert.equal(term.price_minor,1000);
+      assert.deepEqual(term.purchased_benefits,["Stored lifecycle benefit"]);
+      assert.equal(auth.assignmentState.lifecycleEvents.filter(event=>event.term===term.id).length,3);
+    } finally {
+      auth.assignmentRows.splice(auth.assignmentRows.indexOf(term),1);
+      dashboard.rows.splice(0,dashboard.rows.length,...history);
+      dashboard.context.member_id=oldMember;
+      dashboard.context.timezone=oldZone;
+      auth.settingsRows.set(gymA.id,oldSettings);
+      auth.assignmentState.ready=previous;
+    }
+  });
+
   if (process.env.STUDIO_INTEGRATION_BROWSER_SMOKE === "1") {
     assert.equal(globalThis[Symbol.for("studio.integration.loopback")],true,"Browser QA requires the guarded fixture");
     const { verifySyntheticBrowser } = await import("./synthetic-browser-smoke.mjs");
     auth.attendanceState.review = { gym:gymA.id,enabled:false,grace:0,revision:"2026-06-01T10:00:00Z" };
-    await verifySyntheticBrowser({ origin, workspace, invitedPath:[...auth.onboarding.delivery.values()][0],
-      attendanceSettingsPath:portal(gymA,"admin")+"/settings",email:tenantEmail("gym-admin"),password:fixturePassword });
-    t.diagnostic("Synthetic Chromium invitation hydration, protected attendance settings, three viewports, keyboard focus and reduced motion passed.");
+    let stage="startup";
+    try {
+      await verifySyntheticBrowser({ origin, workspace, invitedPath:[...auth.onboarding.delivery.values()][0],
+        attendanceSettingsPath:portal(gymA,"admin")+"/settings",email:tenantEmail("attendance-admin"),password:fixturePassword,
+        memberIntakePath:directory(gymA)+"/new",
+        onStage:value=>{ stage=value; } });
+      diagnostics.emit("browser_acceptance",{outcome:"pass",stage});
+    } catch (error) {
+      diagnostics.emit("browser_acceptance",{outcome:"failed",stage});
+      throw error;
+    }
   }
 });

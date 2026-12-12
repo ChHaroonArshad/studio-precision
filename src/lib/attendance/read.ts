@@ -3,6 +3,7 @@ import "server-only";
 import { z } from "zod";
 
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
+import { contactPhoneFragment } from "@/lib/members/contacts";
 import { memberSearchOrFilter } from "@/lib/members/directory";
 import { calendarDateInZone } from "@/lib/memberships/dates";
 
@@ -45,9 +46,12 @@ export async function readAttendanceClock(supabase: Supabase, gymId: string) {
 export async function findAttendanceCandidates(supabase: Supabase, gymId: string, search: string) {
   if (!search) return { kind: "ready", members: [] } as const;
   try {
-    const { data, error } = await supabase.from("members").select("id,full_name,member_number")
-      .eq("gym_id", gymId).eq("status", "active").or(memberSearchOrFilter(search))
-      .order("full_name").order("member_number").limit(8);
+    const ordinary = memberSearchOrFilter(search);
+    const phone = contactPhoneFragment(search);
+    const find = (filter: string) => supabase.from("members").select("id,full_name,member_number")
+      .eq("gym_id", gymId).eq("status", "active").or(filter).order("full_name").order("member_number").limit(8);
+    const response = await find(phone ? ordinary + ",contact_phone.imatch." + phone : ordinary);
+    const { data, error } = phone && missingVisitColumns(response.error?.code) ? await find(ordinary) : response;
     if (error) return unavailable;
     return { kind: "ready", members: z.array(identitySchema).parse(data) } as const;
   } catch {
@@ -57,10 +61,14 @@ export async function findAttendanceCandidates(supabase: Supabase, gymId: string
 
 export async function readCandidateEligibility(supabase: Supabase, gymId: string, today: string, graceDays: number, members: readonly AttendanceCandidate[]) {
   try {
+    const ids=members.map(member=>member.id);
+    const {data:eligible,error:eligibilityError}=await supabase.rpc("attendance_eligible_candidates",{p_gym:gymId,p_members:ids});
+    if(!eligibilityError)return new Set(z.array(z.uuid()).max(8).parse(eligible));
+    if(!["PGRST202","42883"].includes(eligibilityError.code))return null;
     const cutoff = new Date(today + "T00:00:00Z");
     cutoff.setUTCDate(cutoff.getUTCDate() - graceDays);
     const { data, error } = await supabase.from("membership_assignments").select("member_id")
-      .eq("gym_id", gymId).in("member_id", members.map(member => member.id))
+      .eq("gym_id", gymId).in("member_id", ids)
       .lte("starts_on", today).gt("ends_before", cutoff.toISOString().slice(0, 10));
     if (error) return null;
     return new Set(z.array(z.object({ member_id: z.uuid() })).parse(data).map(row => row.member_id));

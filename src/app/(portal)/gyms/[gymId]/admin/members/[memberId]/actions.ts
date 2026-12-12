@@ -1,7 +1,9 @@
 "use server";
 
 import { refresh, revalidatePath } from "next/cache";
+import { z } from "zod";
 
+import { contactFormValues, memberContactSchema, readMemberContacts, type MemberContactFields } from "@/lib/members/contacts";
 import { memberProfileHref, membersDirectoryHref } from "@/lib/members/directory-filters";
 import { readMemberProfile } from "@/lib/members/profile";
 import { memberNameSchema, readMemberText } from "@/lib/members/validation";
@@ -56,5 +58,58 @@ export async function editMemberName(gymId: string, memberId: string, _previous:
 
   revalidatePath(memberProfileHref(membership.gymId, member.id));
   revalidatePath(membersDirectoryHref(membership.gymId));
+  return { status: "success" };
+}
+
+export type EditMemberContactState =
+  | { status: "idle" | "success" }
+  | { status: "error"; message?: string; errors?: Partial<MemberContactFields>; values?: MemberContactFields };
+
+function contactError(details: Omit<Extract<EditMemberContactState, { status: "error" }>, "status">): EditMemberContactState {
+  refresh();
+  return { status: "error", ...details };
+}
+
+export async function editMemberContact(gymId: string, memberId: string, updatedAt: string,
+  _previous: EditMemberContactState, formData: FormData): Promise<EditMemberContactState> {
+  const profile = await readMemberProfile(gymId, memberId);
+  if (profile.kind !== "ready" || profile.member.status !== "active") {
+    return contactError({ message: "This member is unavailable for editing." });
+  }
+
+  if (!(formData instanceof FormData) || [...formData.keys()].some(field =>
+    field !== "contactEmail" && field !== "contactPhone" && !field.startsWith("$ACTION_"))) {
+    return contactError({ message: "This submission contains unsupported fields." });
+  }
+
+  const input = readMemberContacts(formData);
+  const values = contactFormValues(input);
+  const parsed = memberContactSchema.safeParse(input);
+  if (!parsed.success) {
+    const { fieldErrors } = z.flattenError(parsed.error);
+    return contactError({ values, errors: { contactEmail: fieldErrors.contactEmail?.[0], contactPhone: fieldErrors.contactPhone?.[0] } });
+  }
+
+  const stale = { values, message: "This member changed while you were editing. Reload the profile before saving." };
+  const { member, membership, supabase } = profile;
+  if (updatedAt !== member.updated_at) return contactError(stale);
+  try {
+    const { count, error } = await supabase.from("members").update({
+      contact_email: parsed.data.contactEmail || null,
+      contact_phone: parsed.data.contactPhone || null,
+    }, { count: "exact" }).eq("gym_id", membership.gymId).eq("id", member.id)
+      .eq("status", "active").eq("updated_at", updatedAt);
+    if (error || count === null || count > 1) {
+      return contactError({ values, message: "We couldn’t confirm the update. Check the profile before trying again." });
+    }
+    if (count !== 1) return contactError(stale);
+  } catch {
+    return contactError({ values, message: "We couldn’t confirm the update. Check the profile before trying again." });
+  }
+
+  revalidatePath(memberProfileHref(membership.gymId, member.id));
+  revalidatePath(membersDirectoryHref(membership.gymId));
+  revalidatePath(`/gyms/${membership.gymId}/admin/attendance`);
+  revalidatePath(`/gyms/${membership.gymId}/member/membership`);
   return { status: "success" };
 }

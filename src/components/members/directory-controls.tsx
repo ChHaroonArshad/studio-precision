@@ -17,7 +17,9 @@ export function DirectoryFiltersForm({ gymId, filters, options }: { gymId: strin
     filters.sort && ["Sort", filters.sort === "number" ? "Member number" : "Name Z–A", { sort: undefined }],
     filters.plan && ["Plan", options?.plans.find(option => option.id === filters.plan)?.name ?? "Selected plan", { plan: undefined }],
     filters.trainer && ["Trainer", options?.trainers.find(option => option.id === filters.trainer)?.name ?? "Selected trainer", { trainer: undefined }],
-    filters.membership && ["Membership", { current: "Current", upcoming: "Upcoming", expired: "Expired", none: "No terms" }[filters.membership], { membership: undefined }],
+    filters.contact && ["Contact", filters.contact === "provided" ? "Provided" : "Missing", { contact: undefined }],
+    filters.membership && ["Membership", { current: "Current", upcoming: "Upcoming", expired: "Expired", suspended:"Suspended",
+      cancelled:"Cancelled",none: "No terms" }[filters.membership], { membership: undefined }],
     filters.joinedFrom && ["Joined from", formatMembershipDate(filters.joinedFrom), { joinedFrom: undefined }],
     filters.joinedTo && ["Joined through", formatMembershipDate(filters.joinedTo), { joinedTo: undefined }],
   ] satisfies (false | "" | undefined | [string, string, Partial<DirectoryFilters>])[];
@@ -39,7 +41,7 @@ export function DirectoryFiltersForm({ gymId, filters, options }: { gymId: strin
             id="member-search"
             maxLength={memberSearchLimit}
             name="q"
-            placeholder="Name or member number"
+            placeholder={options?.supportsContact ? "Name, number, email or phone" : "Name or member number"}
             type="search"
           />
         </div>
@@ -78,7 +80,9 @@ export function DirectoryFiltersForm({ gymId, filters, options }: { gymId: strin
         </li>)}
       </ul> : null}
       {options && <details className="min-w-0 rounded-xl border border-border p-3 sm:col-span-full" open={hasAdvancedDirectoryFilters(filters) || undefined}>
-        <summary className="cursor-pointer rounded-sm text-sm font-bold text-sage-deep focus-visible:outline-2">Membership, trainer and join dates</summary>
+        <summary className="cursor-pointer rounded-sm text-sm font-bold text-sage-deep focus-visible:outline-2">
+          {options.supportsContact ? "Membership, trainer, contact and join dates" : "Membership, trainer and join dates"}
+        </summary>
         <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <label className="grid min-w-0 gap-1.5 text-sm font-semibold">Membership plan<select name="plan" defaultValue={filters.plan ?? ""} className={controlClass}>
             <option value="">All plans</option>{options.plans.map(plan => <option key={plan.id} value={plan.id}>{plan.name}</option>)}
@@ -88,12 +92,19 @@ export function DirectoryFiltersForm({ gymId, filters, options }: { gymId: strin
           </select></label>
           <label className="grid min-w-0 gap-1.5 text-sm font-semibold">Membership status<select name="membership" defaultValue={filters.membership ?? "all"} className={controlClass}>
             <option value="all">Any membership status</option><option value="current">Current</option>
-            <option value="upcoming">Upcoming</option><option value="expired">Expired</option><option value="none">No terms</option>
+            <option value="upcoming">Upcoming</option><option value="expired">Expired</option>
+            <option value="suspended">Suspended</option><option value="cancelled">Cancelled</option><option value="none">No terms</option>
           </select></label>
           <label className="grid min-w-0 gap-1.5 text-sm font-semibold">Joined from<input type="date" name="joinedFrom" defaultValue={filters.joinedFrom} className={controlClass} /></label>
           <label className="grid min-w-0 gap-1.5 text-sm font-semibold">Joined through<input type="date" name="joinedTo" defaultValue={filters.joinedTo} className={controlClass} /></label>
+          {options.supportsContact ? <label className="grid min-w-0 gap-1.5 text-sm font-semibold">Contact information
+            <select name="contact" defaultValue={filters.contact ?? ""} className={controlClass}>
+              <option value="">Any contact status</option><option value="provided">Email or phone provided</option>
+              <option value="missing">No email or phone</option>
+            </select>
+          </label> : null}
         </div>
-        <p className="mt-3 text-xs text-muted-foreground">Filters use the gym’s calendar and the member’s current, next upcoming, or most recent expired term.</p>
+        <p className="mt-3 text-xs text-muted-foreground">Filters use the gym’s calendar and the term covering today, the next scheduled term, or the latest historical term.</p>
         <Button size="sm" className="mt-2" type="submit" variant="secondary">Apply advanced filters</Button>
       </details>}
     </Form>

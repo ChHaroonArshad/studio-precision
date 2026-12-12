@@ -1,6 +1,7 @@
 import "server-only";
 
 import { requireGymRole } from "@/lib/auth/gym-access";
+import type { AuthenticatedUser } from "@/lib/auth/require-user";
 
 import type { MemberStatus } from "./directory-filters";
 
@@ -36,5 +37,18 @@ export async function readMemberProfile(gymId: string, memberId: unknown) {
     return { kind: "ready", membership, member: data, supabase } as const;
   } catch {
     return { kind: "load-failed", membership, grantMissing: false } as const;
+  }
+}
+
+export async function readMemberContact(supabase: AuthenticatedUser["supabase"], gymId: string, memberId: string) {
+  try {
+    const { data, error } = await supabase.from("members").select("contact_email,contact_phone")
+      .eq("gym_id", gymId).eq("id", memberId).maybeSingle()
+      .overrideTypes<{ contact_email: string | null; contact_phone: string | null }, { merge: false }>();
+    if (error && ["42703", "PGRST204"].includes(error.code)) return { kind: "pending" } as const;
+    if (error || !data) return { kind: "unavailable" } as const;
+    return { kind: "ready", values: { contactEmail: data.contact_email ?? "", contactPhone: data.contact_phone ?? "" } } as const;
+  } catch {
+    return { kind: "unavailable" } as const;
   }
 }

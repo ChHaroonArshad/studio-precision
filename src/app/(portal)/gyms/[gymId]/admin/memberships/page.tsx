@@ -18,7 +18,7 @@ import { requireGymRole } from "@/lib/auth/gym-access";
 import { billingHref } from "@/lib/billing/model";
 import { formatPlanPrice } from "@/lib/membership-plans/catalogue";
 import { memberProfileHref, memberSearchLimit, parseDirectoryFilters, type DirectorySearchParams } from "@/lib/members/directory-filters";
-import { formatMembershipDate, isCalendarDate } from "@/lib/memberships/dates";
+import { formatMembershipDate, isCalendarDate, termStatus } from "@/lib/memberships/dates";
 import { membershipHistoryPage, readEnhancedMembershipRegister, readMembershipRegister, type RegisterFilters, type RegisterStatus } from "@/lib/memberships/read";
 import { membershipRegisterSearch } from "@/lib/memberships/register-navigation";
 
@@ -32,7 +32,8 @@ async function Register({ params, searchParams }: Props) {
   if (access.kind !== "authorized") return <PortalAccessMessage unavailable={access.kind === "unavailable"} />;
   const { gymId: gym, gymName } = access.membership;
   const base = gymPortalHref(gym, "gym_admin") + "/memberships";
-  const status: RegisterStatus = query.status === "current" || query.status === "upcoming" || query.status === "expired" ? query.status : "all";
+  const status: RegisterStatus = query.status === "current" || query.status === "upcoming" || query.status === "expired"
+    || query.status === "suspended" || query.status === "cancelled" ? query.status : "all";
   const { search } = parseDirectoryFilters(query);
   const page = Math.min(10000,membershipHistoryPage(query.page));
   const from = typeof query.from === "string" && isCalendarDate(query.from) ? query.from : undefined;
@@ -68,6 +69,7 @@ async function Register({ params, searchParams }: Props) {
           <select name="status" defaultValue={status} className="h-12 rounded-md border border-control-border bg-surface-raised px-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sage-deep">
             <option value="all">All terms</option><option value="current">Current</option>
             <option value="upcoming">Upcoming</option><option value="expired">Expired</option>
+            <option value="suspended">Suspended</option><option value="cancelled">Cancelled</option>
           </select>
         </label>
         {(enhanced?.kind === "ready" || !paramsValid) && <>
@@ -91,7 +93,7 @@ async function Register({ params, searchParams }: Props) {
       <p className="mt-4 text-xs text-muted-foreground">Dates use {clock.timezone}. Balances reflect recognized obligations and recorded reversals.</p>
       {result.rows.length ? <ul aria-label="Membership terms" className="mt-4 grid gap-3">
         {result.rows.map(row => {
-          const active = row.starts_on <= clock.today && row.ends_before > clock.today;
+          const state = termStatus(clock.today,row.starts_on,row.ends_before,row.access_state);
           return <li key={row.id}>
             <Card className="grid min-w-0 gap-3 rounded-xl p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center">
               <div className="min-w-0">
@@ -111,8 +113,8 @@ async function Register({ params, searchParams }: Props) {
                     : "No recognized obligation"}
                 </p>}
               </div>
-              <Badge variant={active ? "sage" : row.starts_on > clock.today ? "gold" : "neutral"} className="w-fit">
-                {active ? "Current" : row.starts_on > clock.today ? "Upcoming" : "Expired"}
+              <Badge variant={state === "Active" ? "sage" : state === "Upcoming" || state === "Suspended" ? "gold" : "neutral"} className="w-fit">
+                {state === "Active" ? "Current" : state}
               </Badge>
             </Card>
           </li>;

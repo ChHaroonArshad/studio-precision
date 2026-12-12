@@ -4,10 +4,11 @@ import { refresh, revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { requireGymRole } from "@/lib/auth/gym-access";
+import { contactFormValues, memberContactSchema, readMemberContacts, type MemberContactFields } from "@/lib/members/contacts";
 import { membersDirectoryHref } from "@/lib/members/directory-filters";
 import { memberNameSchema, memberNumberSchema, readMemberText } from "@/lib/members/validation";
 
-type MemberFields = { fullName: string; memberNumber: string };
+type MemberFields = { fullName: string; memberNumber: string } & MemberContactFields;
 type CreatedMember = { full_name: string; member_number: string; id?: string };
 type FormErrorDetails = { message?: string; errors?: Partial<MemberFields>; values?: MemberFields };
 
@@ -16,7 +17,7 @@ export type AddMemberState =
   | ({ status: "error" } & FormErrorDetails)
   | { status: "success"; member: CreatedMember };
 
-const memberSchema = z.object({
+const memberSchema = memberContactSchema.extend({
   fullName: memberNameSchema,
   memberNumber: memberNumberSchema,
 });
@@ -45,17 +46,20 @@ async function saveMember(gymId: string, formData: FormData, resolveProfile: boo
     });
   }
 
-  if (!(formData instanceof FormData) || ["gym_id", "user_id", "status"].some((field) => formData.has(field))) {
+  if (!(formData instanceof FormData) || [...formData.keys()].some(field =>
+    !["fullName", "memberNumber", "contactEmail", "contactPhone"].includes(field) && !field.startsWith("$ACTION_"))) {
     return formError({ message: "This submission contains unsupported fields. Reopen Add member and try again." });
   }
 
-  const input = { fullName: readMemberText(formData, "fullName"), memberNumber: readMemberText(formData, "memberNumber") };
+  const contacts = readMemberContacts(formData, true);
+  const input = { fullName: readMemberText(formData, "fullName"), memberNumber: readMemberText(formData, "memberNumber"), ...contacts };
   const parsed = memberSchema.safeParse(input);
   if (!parsed.success) {
     const { fieldErrors } = z.flattenError(parsed.error);
     return formError({
-      errors: { fullName: fieldErrors.fullName?.[0], memberNumber: fieldErrors.memberNumber?.[0] },
-      values: { fullName: input.fullName?.slice(0, 1000) ?? "", memberNumber: input.memberNumber?.slice(0, 1000) ?? "" },
+      errors: { fullName: fieldErrors.fullName?.[0], memberNumber: fieldErrors.memberNumber?.[0],
+        contactEmail: fieldErrors.contactEmail?.[0], contactPhone: fieldErrors.contactPhone?.[0] },
+      values: { fullName: input.fullName?.slice(0, 1000) ?? "", memberNumber: input.memberNumber?.slice(0, 1000) ?? "", ...contactFormValues(contacts) },
     });
   }
 
@@ -68,6 +72,8 @@ async function saveMember(gymId: string, formData: FormData, resolveProfile: boo
     const { error, status } = await supabase.from("members").insert({
       gym_id: membership.gymId,
       ...member,
+      ...(values.contactEmail ? { contact_email: values.contactEmail } : {}),
+      ...(values.contactPhone ? { contact_phone: values.contactPhone } : {}),
     }, { defaultToNull: false });
 
     if (error?.code === "23505") {
@@ -75,6 +81,9 @@ async function saveMember(gymId: string, formData: FormData, resolveProfile: boo
     }
     if (error?.code === "42501") {
       return formError({ values, message: "Member creation is unavailable. Write permissions may still be pending, or your gym access may have changed." });
+    }
+    if (error && ["42703", "PGRST204"].includes(error.code)) {
+      return formError({ values, message: "Contact storage is still being configured. Your member record was not saved." });
     }
     if (error || status !== 201) return formError(saveError);
   } catch {

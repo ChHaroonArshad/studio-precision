@@ -30,8 +30,8 @@ export function buildReportCsv(report: GymReport) {
   const rows: Cell[][] = [
     ["Section","Metric","From","Through","Currency","Minor unit digits","Value"],
   ];
-  function counts(section: string,values: Record<string,number>) {
-    for (const [key,value] of Object.entries(values)) rows.push([section,key,report.from,report.to,"","",value]);
+  function counts(section: string,values: Record<string,number|undefined>) {
+    for (const [key,value] of Object.entries(values)) if(value!==undefined) rows.push([section,key,report.from,report.to,"","",value]);
   }
   counts("Membership",report.membership);
   if(report.sold!==undefined) counts("Membership",{recognized_sales:report.sold});

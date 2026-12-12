@@ -5,6 +5,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 
 import { EditMemberForm } from "@/components/members/edit-member-form";
+import { MemberContactPanel } from "@/components/members/member-contact-panel";
 import { memberInitials, MemberStatus } from "@/components/members/member-identity";
 import { AdminMemberActivity, AdminMemberAttendance, AdminMemberPayments, AdminMemberWorkouts } from "@/components/members/member-records";
 import { MembershipTimeline, MembershipTimelineLoading } from "@/components/memberships/membership-timeline";
@@ -21,7 +22,7 @@ import { memberProfileHref, membersDirectoryHref, parseDirectoryFilters, type Di
 import { readMemberProfile } from "@/lib/members/profile";
 import { membershipHistoryPage } from "@/lib/memberships/read";
 
-import { editMemberName } from "./actions";
+import { editMemberContact, editMemberName } from "./actions";
 
 export const metadata: Metadata = { title: "Member profile", robots: { index: false } };
 
@@ -142,6 +143,10 @@ async function ProfileContent({ params, searchParams }: Props) {
         </section>
       </Card>
       </OperationReveal>
+      <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Loading contact details…</p>}>
+        <MemberContactPanel supabase={result.supabase} gymId={gym.gymId} memberId={member.id}
+          editor={active ? { action: editMemberContact.bind(null, gym.gymId, member.id, member.updated_at), permalink: profileHref } : undefined} />
+      </Suspense>
       <Suspense fallback={<TrainerAssignmentLoading />}>
         <TrainerAssignmentPanel supabase={result.supabase} gymId={gym.gymId} memberId={member.id}
           active={active} profileHref={profileHref} />

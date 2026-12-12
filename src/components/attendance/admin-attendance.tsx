@@ -39,7 +39,7 @@ export function CheckInDesk({ action, candidates, filters, gymId, verifyMembersh
         {filters.search ? <input name="q" type="hidden" value={filters.search} /> : null}
         <label className="block text-sm font-bold" htmlFor="check-in-lookup">Find an active member</label>
         <input className={fieldClass} defaultValue={filters.lookup} id="check-in-lookup" maxLength={memberSearchLimit}
-          name="lookup" placeholder="Name or member number" required type="search" />
+          name="lookup" placeholder="Name, member number or phone" required type="search" />
         <Button type="submit" variant="secondary"><Search aria-hidden="true" />Find member</Button>
       </Form>
       {candidates.kind === "unavailable" ? <p className="rounded-lg border border-danger/25 bg-danger-soft/60 p-3 text-sm text-danger" role="alert">

@@ -30,9 +30,20 @@ export function formatMembershipDate(value: string) {
   return dateFormatter.format(new Date(value + "T00:00:00.000Z"));
 }
 
-export function termStatus(today: string, startsOn: string, endsBefore: string) {
+export type TermAccessState = "available" | "suspended" | "cancelled";
+
+export function termStatus(today: string, startsOn: string, endsBefore: string, access: TermAccessState = "available") {
+  if (access === "cancelled") return "Cancelled";
+  if (today >= endsBefore) return "Expired";
   if (today < startsOn) return "Upcoming";
-  return today < endsBefore ? "Active" : "Expired";
+  return access === "suspended" ? "Suspended" : "Active";
+}
+
+export function termLifecycleActions(status: ReturnType<typeof termStatus>) {
+  if (status === "Active") return ["suspend","cancel"] as const;
+  if (status === "Suspended") return ["resume","cancel"] as const;
+  if (status === "Upcoming") return ["cancel"] as const;
+  return [] as const;
 }
 
 export function membershipDaysRemaining(today: string, endsBefore: string) {

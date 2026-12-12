@@ -17,7 +17,7 @@ async function waitFor(read, label, timeout = 25000) {
   throw new Error("Synthetic browser timed out at " + label);
 }
 
-export async function verifySyntheticBrowser({ origin, workspace, invitedPath, attendanceSettingsPath, email, password }) {
+export async function verifySyntheticBrowser({ origin, workspace, invitedPath, attendanceSettingsPath, memberIntakePath, email, password, onStage }) {
   assert.equal(new URL(origin).hostname,"127.0.0.1");
   assert(/^\/signup\/join#[a-f0-9]{64}$/.test(invitedPath));
   const executable = ["C:/Program Files/Google/Chrome/Application/chrome.exe",
@@ -97,17 +97,28 @@ export async function verifySyntheticBrowser({ origin, workspace, invitedPath, a
     await send("Runtime.enable");
     await send("Network.enable");
     await send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
+    onStage("invitation_hydration");
     await go(invitedPath,"Create invited account");
     await waitFor(()=>evaluate('document.querySelector("input[name=token]")?.value.length === 64 && !location.hash'),"Invitation hydration");
     assert(await evaluate('matchMedia("(prefers-reduced-motion: reduce)").matches'));
+    onStage("invitation_layout_and_focus");
     await layout();
+    onStage("attendance_admin_authentication");
     await go(attendanceSettingsPath,"Email address");
     await fill("email",email);
     await fill("password",password);
     assert(await evaluate('(() => {const form=document.querySelector("input[name=password]")?.form; if(!form)return false; form.requestSubmit();return true})()'));
     await waitFor(()=>evaluate('location.pathname !== "/login"'),"Synthetic Gym Admin sign-in");
+    onStage("attendance_settings");
     await go(attendanceSettingsPath,"Save attendance settings");
+    onStage("attendance_layout_and_focus");
     await layout();
+    onStage("member_intake_layout_and_focus");
+    await go(memberIntakePath,"Operational contact");
+    assert(await evaluate('!!document.querySelector("input[name=contactEmail]")?.labels?.length'));
+    assert(await evaluate('!!document.querySelector("input[name=contactPhone]")?.labels?.length'));
+    await layout();
+    onStage("console");
     assert.equal(errors,0,"Expected no browser console errors");
   } finally {
     socket?.close();

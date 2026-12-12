@@ -122,6 +122,9 @@ export function ReportOverview({report}:{report:GymReport}) {
         <dl className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           <Metric label="Active" value={number(membership.active)} /><Metric label="Expired" value={number(membership.expired)} />
           <Metric label="Upcoming" value={number(membership.upcoming)} /><Metric label="Renewals started in period" value={number(membership.renewals)} />
+          {membership.suspended!==undefined?<Metric label="Suspended" value={number(membership.suspended)}/>:null}
+          {membership.cancelled!==undefined?<Metric label="Cancelled" value={number(membership.cancelled)}/>:null}
+          {membership.cancellations!==undefined?<Metric label="Cancellation events in period" value={number(membership.cancellations)}/>:null}
           {report.sold!==undefined?<Metric label="Membership sales" value={number(report.sold)} note="Obligations recognized in the period" />:null}
           {report.registrations!=null?<Metric label="New registrations" value={number(report.registrations)} />:null}
         </dl>

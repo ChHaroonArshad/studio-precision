@@ -3,16 +3,20 @@ import "server-only";
 import { requireGymRole } from "@/lib/auth/gym-access";
 import { z } from "zod";
 
-import { hasAdvancedDirectoryFilters, membersPageSize, type DirectoryFilters, type MemberStatus } from "./directory-filters";
+import { hasAdvancedDirectoryFilters, membersPageSize, type DirectoryFilters } from "./directory-filters";
 
-export type DirectoryMember = { id?: string; full_name: string; member_number: string; status: MemberStatus };
+const memberRow = z.object({
+  id: z.uuid().optional(), full_name: z.string(), member_number: z.string(), status: z.enum(["active","archived"]),
+  contact_email: z.string().nullable().optional(), contact_phone: z.string().nullable().optional(),
+});
+export type DirectoryMember = z.infer<typeof memberRow>;
 const option = z.object({ id: z.uuid(), name: z.string() });
 const directoryResponse = z.object({
-  rows: z.array(z.object({ id: z.uuid(), full_name: z.string(), member_number: z.string(), status: z.enum(["active","archived"]) })).max(21),
+  rows: z.array(memberRow.required({ id: true })).max(21),
   plans: z.array(option).max(201), trainers: z.array(option).max(201),
-  invalid_selection: z.boolean(), needs_timezone: z.boolean(),
+  invalid_selection: z.boolean(), needs_timezone: z.boolean(), supports_contact: z.boolean().optional(),
 });
-export type DirectoryOptions = { plans: z.infer<typeof option>[]; trainers: z.infer<typeof option>[] };
+export type DirectoryOptions = { plans: z.infer<typeof option>[]; trainers: z.infer<typeof option>[]; supportsContact: boolean };
 
 export function memberSearchOrFilter(search: string) {
   // Treat input as literal PostgreSQL regex text, then quote it for PostgREST's OR grammar.
@@ -49,8 +53,9 @@ export async function readMembersDirectory(gymId: string, filters: DirectoryFilt
     if (!advanceError) {
       const parsed = directoryResponse.safeParse(advanced);
       if (!parsed.success) return { kind: "load-failed", membership, grantMissing: false } as const;
-      const { rows, plans, trainers, invalid_selection, needs_timezone } = parsed.data;
-      const options = { plans, trainers };
+      const { rows, plans, trainers, invalid_selection, needs_timezone, supports_contact } = parsed.data;
+      const options = { plans, trainers, supportsContact: supports_contact === true };
+      if (filters.contact && !options.supportsContact) return { kind: "load-failed", membership, grantMissing: true } as const;
       if (invalid_selection || needs_timezone) return {
         kind: "invalid-filters", membership, reason: needs_timezone ? "timezone" : "selection", options,
       } as const;

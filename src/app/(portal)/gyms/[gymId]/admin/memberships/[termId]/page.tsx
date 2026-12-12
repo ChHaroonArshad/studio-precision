@@ -8,6 +8,8 @@ import { z } from "zod";
 
 import { OperationHeader } from "@/components/operations/page-header";
 import { TermAllocations } from "@/components/memberships/term-allocations";
+import { MembershipAccessForm } from "@/components/memberships/access-form";
+import { MembershipAccessHistory } from "@/components/memberships/access-history";
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
 import { PortalShell } from "@/components/portal/portal-shell";
 import { Button } from "@/components/ui/button";
@@ -18,10 +20,11 @@ import { requireGymRole } from "@/lib/auth/gym-access";
 import { billingHref } from "@/lib/billing/model";
 import { memberProfileHref, type DirectorySearchParams } from "@/lib/members/directory-filters";
 import { formatPlanPrice } from "@/lib/membership-plans/catalogue";
-import { formatMembershipDate, termStatus } from "@/lib/memberships/dates";
+import { formatMembershipDate, termLifecycleActions, termStatus } from "@/lib/memberships/dates";
 import { readPurchasedBenefits } from "@/lib/memberships/member-dashboard";
 import { readMembershipTerm } from "@/lib/memberships/read";
 import { membershipRegisterSearch } from "@/lib/memberships/register-navigation";
+import { saveMembershipAccess } from "./actions";
 
 export const metadata: Metadata = { title: "Membership term", robots: { index: false } };
 type Props = { params: Promise<{ gymId: string; termId: string }>; searchParams: Promise<DirectorySearchParams> };
@@ -45,6 +48,8 @@ async function Detail({ params, searchParams }: Props) {
     <p role="status" className="mt-5">Membership term could not be loaded. Try again shortly.</p>
   </PortalShell>;
   const { term, balance } = result;
+  const status=clock.kind==="ready"?termStatus(clock.today,term.starts_on,term.ends_before,term.access_state):null;
+  const accessPage=typeof query.accessPage==="string"&&/^[1-9]\d{0,4}$/.test(query.accessPage)?Math.min(10000,Number(query.accessPage)):1;
   const pageValue=query.allocationsPage;
   const page=typeof pageValue==="string" && /^[1-9]\d{0,4}$/.test(pageValue)?Math.min(10000,Number(pageValue)):1;
   const benefits=await readPurchasedBenefits(access.supabase,gym,term.member.id,[term.id]);
@@ -60,7 +65,7 @@ async function Detail({ params, searchParams }: Props) {
           <div><dt className="text-xs font-bold">Expiry (exclusive)</dt><dd><time dateTime={term.ends_before}>{formatMembershipDate(term.ends_before)}</time></dd></div>
           <div><dt className="text-xs font-bold">Duration</dt><dd>{term.duration_months} {term.duration_months===1 ? "month" : "months"}</dd></div>
           <div><dt className="text-xs font-bold">Plan price</dt><dd>{money(term.price_minor)}</dd></div>
-          <div><dt className="text-xs font-bold">Status</dt><dd>{clock.kind==="ready" ? termStatus(clock.today,term.starts_on,term.ends_before) : "Timezone unavailable"}</dd></div>
+          <div><dt className="text-xs font-bold">Status</dt><dd>{status??"Timezone unavailable"}</dd></div>
           <div><dt className="text-xs font-bold">Renewal chain</dt><dd className="flex flex-wrap gap-2">
             {term.previous_id ? <Link href={register+"/"+term.previous_id+registerSearch} prefetch={false} className="underline">Previous term</Link> : "Initial term"}
             {result.nextId && <Link href={register+"/"+result.nextId+registerSearch} prefetch={false} className="underline">Next term</Link>}
@@ -79,6 +84,18 @@ async function Detail({ params, searchParams }: Props) {
         <Button variant="secondary" asChild><Link href={billingHref(gym,"gym_admin",{q:term.member.member_number,view:"ledger"})} prefetch={false}>Member payment history</Link></Button>
       </Card>
     </div>
+    {status&&term.access_revision!==undefined&&clock.kind==="ready"?<>
+      <Card className="mt-4 space-y-3 p-4 sm:p-5">
+        <h2 className="text-lg font-extrabold">Membership access</h2>
+        <p className="text-sm text-muted-foreground">Access changes apply immediately. Original dates, payment records and outstanding balances are preserved.</p>
+        <MembershipAccessForm action={saveMembershipAccess.bind(null,gym,term.id,term.member.id)}
+          options={termLifecycleActions(status)} revision={term.access_revision}/>
+      </Card>
+      <Suspense fallback={<p className="mt-4 text-sm" role="status">Loading access history…</p>}>
+        <MembershipAccessHistory supabase={access.supabase} gym={gym} term={term.id} page={accessPage}
+          href={register+"/"+term.id+registerSearch} timezone={clock.timezone}/>
+      </Suspense>
+    </>:null}
     <Card className="mt-4 space-y-2 p-4 sm:p-5">
       <h2 className="text-lg font-extrabold">Purchased benefits</h2>
       {benefits===null ? <p role="status" className="text-sm">Purchased benefits could not be loaded.</p> :

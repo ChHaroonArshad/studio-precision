@@ -25,6 +25,8 @@ export function AddMemberForm({ action, directoryHref, gymId, permalink, intakeF
   const [state, formAction, pending] = useActionState(action, { status: "idle" }, permalink);
   const [fullName, setFullName] = useState(state.status === "error" ? state.values?.fullName ?? "" : "");
   const [memberNumber, setMemberNumber] = useState(state.status === "error" ? state.values?.memberNumber ?? "" : "");
+  const [email, setEmail] = useState(state.status === "error" ? state.values?.contactEmail ?? "" : "");
+  const [phone, setPhone] = useState(state.status === "error" ? state.values?.contactPhone ?? "" : "");
   const submitted = useRef(false);
   const form = useRef<HTMLFormElement>(null);
   const confirmation = useRef<HTMLHeadingElement>(null);
@@ -78,7 +80,7 @@ export function AddMemberForm({ action, directoryHref, gymId, permalink, intakeF
   const result = state.status === "error" && !pending ? state : undefined;
   return (
     <form action={formAction} aria-busy={pending} className="space-y-5" onSubmit={handleSubmit} ref={form}>
-      <PanelHeading title={intakeFilters ? "Member record" : "Add member"} detail={intakeFilters ? "Both fields are required." : "Add a walk-in member to this gym."} icon={<UserRoundPlus aria-hidden="true" />} />
+      <PanelHeading title={intakeFilters ? "Member record" : "Add member"} detail={intakeFilters ? "Name and member number are required." : "Add a walk-in member to this gym."} icon={<UserRoundPlus aria-hidden="true" />} />
       {result?.message ? (
         <OperationNotice data-form-error tone="error" tabIndex={-1}>
           {result.message}
@@ -91,6 +93,16 @@ export function AddMemberForm({ action, directoryHref, gymId, permalink, intakeF
             onChange={(event) => setFullName(event.target.value)} required value={fullName} />
           <FormField disabled={pending} error={result?.errors?.memberNumber} label="Member number" name="memberNumber"
             hint="Use the reference you want staff to search by." onChange={(event) => setMemberNumber(event.target.value)} required value={memberNumber} />
+        </div>
+      </fieldset>
+      <fieldset className="min-w-0 rounded-xl border border-border px-3.5 pb-4 sm:px-5 sm:pb-5">
+        <legend className="ml-1 px-2 text-sm font-bold text-sage-deep">Operational contact · optional</legend>
+        <div className="grid gap-4 pt-2 sm:grid-cols-2">
+          <FormField disabled={pending} error={result?.errors?.contactEmail} label="Email address" name="contactEmail"
+            hint="Used by gym staff. It does not change sign-in details." autoComplete="off" inputMode="email" maxLength={254}
+            onChange={(event) => setEmail(event.target.value)} value={email} />
+          <FormField disabled={pending} error={result?.errors?.contactPhone} label="Phone number" name="contactPhone"
+            inputMode="tel" autoComplete="off" maxLength={64} onChange={(event) => setPhone(event.target.value)} value={phone} />
         </div>
       </fieldset>
       <div className="flex flex-wrap items-center gap-2.5 border-t border-border pt-4">

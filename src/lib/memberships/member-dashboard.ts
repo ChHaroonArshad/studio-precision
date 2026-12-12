@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
 
 import { calendarDateInZone } from "./dates";
-import { membershipAssignmentFields, membershipAssignmentSchema, membershipHistoryPageSize } from "./read";
+import { membershipAssignmentSchema, membershipHistoryPageSize, readTermProjection } from "./read";
 
 const contextSchema = z.object({
   full_name: z.string().min(1).nullable(),
@@ -47,14 +47,17 @@ export async function readMemberDashboard(supabase: AuthenticatedUser["supabase"
     if (!member_id) return { kind: "unlinked", firstName } as const;
 
     const today = timezone ? calendarDateInZone(timezone) : null;
-    const terms = () => supabase.from("membership_assignments").select(membershipAssignmentFields).eq("gym_id", gymId).eq("member_id", member_id);
+    const terms = (fields: string) => supabase.from("membership_assignments").select(fields).eq("gym_id", gymId).eq("member_id", member_id);
     const offset = (page - 1) * membershipHistoryPageSize;
 
     const [history, current, nextReply, latest] = await Promise.all([
-      terms().order("starts_on", { ascending: false }).range(offset, offset + membershipHistoryPageSize),
-      today ? terms().lte("starts_on", today).gt("ends_before", today).maybeSingle() : null,
-      today ? terms().gt("starts_on", today).order("starts_on").limit(1).maybeSingle() : null,
-      page > 1 ? terms().order("starts_on", { ascending: false }).limit(1).maybeSingle() : null,
+      readTermProjection(fields => terms(fields).order("starts_on", { ascending: false }).range(offset, offset + membershipHistoryPageSize)),
+      today ? readTermProjection(fields => terms(fields).lte("starts_on", today).gt("ends_before", today).maybeSingle()) : null,
+      today ? readTermProjection((fields,supportsAccess) => {
+        const future=terms(fields).gt("starts_on",today);
+        return (supportsAccess ? future.eq("access_state","available") : future).order("starts_on").limit(1).maybeSingle();
+      }) : null,
+      page > 1 ? readTermProjection(fields => terms(fields).order("starts_on", { ascending: false }).limit(1).maybeSingle()) : null,
     ]);
     if (history.error || current?.error || nextReply?.error || latest?.error) return unavailable;
 
@@ -70,7 +73,7 @@ export async function readMemberDashboard(supabase: AuthenticatedUser["supabase"
     const benefits = includeBenefits ? await readPurchasedBenefits(supabase,gymId,member_id,
       [...new Set([...visibleHistory,featured,next].flatMap(term=>term?[term.id]:[]))]) : undefined;
     return {
-      kind: "ready", firstName, timezone, today, hasTerms: Boolean(mostRecent.data),
+      kind: "ready", firstName, memberId: member_id, timezone, today, hasTerms: Boolean(mostRecent.data),
       featured, benefits,
       next,
       history: visibleHistory,

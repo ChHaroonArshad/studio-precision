@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { connection } from "next/server";
 import { Suspense } from "react";
 
+import { MemberContactPanel } from "@/components/members/member-contact-panel";
 import { MemberDashboardMemberships } from "@/components/memberships/member-dashboard-memberships";
 import { OperationHeader } from "@/components/operations/page-header";
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
@@ -28,6 +29,11 @@ async function Content({params,searchParams}:Props) {
     <OperationHeader gym={access.membership.gymName} title="My membership" emblem={<Ticket />}
       detail="Review your current term, upcoming renewal, and past membership records." />
     <div className="mt-5"><MemberDashboardMemberships data={data} href={workspace+"/membership"} page={page} detail /></div>
+    {data.kind === "ready" ? <div className="mt-5">
+      <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Loading contact details…</p>}>
+        <MemberContactPanel supabase={access.supabase} gymId={access.membership.gymId} memberId={data.memberId} />
+      </Suspense>
+    </div> : null}
   </PortalShell>;
 }
 

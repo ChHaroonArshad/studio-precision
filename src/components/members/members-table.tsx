@@ -6,6 +6,14 @@ import { MotionSurface } from "@/components/ui/motion-surface";
 import type { DirectoryMember } from "@/lib/members/directory";
 import { memberProfileHref, type DirectoryFilters } from "@/lib/members/directory-filters";
 
+function ContactDetails({ member }: { member: DirectoryMember }) {
+  if (!member.contact_email && !member.contact_phone) return null;
+  return <span className="mt-0.5 block space-y-0.5 pb-1 text-xs font-medium text-muted-foreground [overflow-wrap:anywhere]">
+    {member.contact_email ? <span className="block"><span className="sr-only">Email: </span>{member.contact_email}</span> : null}
+    {member.contact_phone ? <span className="block tabular-nums"><span className="sr-only">Phone: </span>{member.contact_phone}</span> : null}
+  </span>;
+}
+
 export function MembersTable({ gymId, members, filters }: {
   gymId: string;
   members: readonly DirectoryMember[];
@@ -19,7 +27,7 @@ export function MembersTable({ gymId, members, filters }: {
     <>
     <div aria-label="Members table" className="hidden outline-offset-[-3px] md:block" role="region" tabIndex={0}>
       <table className="w-full table-fixed text-left text-sm">
-        <caption className="sr-only">Member names, numbers, and statuses</caption>
+        <caption className="sr-only">Member names, operational contact details, numbers and statuses</caption>
         <thead className="border-y border-border bg-[#f0ede4] text-[0.7rem] tracking-[0.1em] text-muted-foreground uppercase">
           <tr>
             <th className="px-3 py-3 font-semibold sm:px-6" scope="col">Member name</th>
@@ -33,8 +41,11 @@ export function MembersTable({ gymId, members, filters }: {
               <th className="px-6 py-2.5 text-left font-bold text-foreground [overflow-wrap:anywhere]" scope="row">
                 <div className="flex min-w-0 items-center gap-3">
                   {avatar(member.full_name)}
+                  <div className="min-w-0">
                   {member.id ? <Link className="inline-flex min-h-10 min-w-0 items-center gap-2 rounded-sm underline-offset-4 hover:underline"
                     href={memberProfileHref(gymId, member.id, filters)} prefetch={false}>{member.full_name}<ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0 text-sage-deep" /></Link> : member.full_name}
+                  <ContactDetails member={member} />
+                  </div>
                 </div>
               </th>
               <td className="px-3 py-4 font-medium tabular-nums text-muted-foreground [overflow-wrap:anywhere] sm:px-6">{member.member_number}</td>
@@ -53,6 +64,7 @@ export function MembersTable({ gymId, members, filters }: {
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-bold [overflow-wrap:anywhere]">{member.full_name}</span>
             <span className="mt-0.5 block text-xs tabular-nums text-muted-foreground [overflow-wrap:anywhere]">{member.member_number}</span>
+            <ContactDetails member={member} />
           </span>
           <MemberStatus active={member.status === "active"} />
         </>;

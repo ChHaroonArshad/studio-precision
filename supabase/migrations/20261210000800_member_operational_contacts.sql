@@ -1,0 +1,114 @@
+-- Optional gym operations details. These values neither identify Auth accounts nor link members.
+alter table public.members
+  add column contact_email text,
+  add column contact_phone text,
+  add constraint members_contact_email_format check (
+    contact_email is null or (
+      length(contact_email) <= 254 and contact_email = lower(contact_email) and
+      contact_email ~ $email$^[^[:space:]@]+@[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)+$$email$
+    )
+  ),
+  add constraint members_contact_phone_format check (
+    contact_phone is null or contact_phone ~ '^[+]?[0-9]{7,15}$'
+  );
+
+-- Existing member row policies enforce own active record reads and same-gym active Admin writes.
+grant select (contact_email, contact_phone), insert (contact_email, contact_phone),
+  update (contact_email, contact_phone) on public.members to authenticated;
+grant select (contact_email, contact_phone) on public.members to studio_member_directory_reader;
+
+grant studio_member_directory_reader to current_user with inherit false,set true;
+grant create on schema studio_private to studio_member_directory_reader;
+set role studio_member_directory_reader;
+
+create or replace function studio_private.admin_member_directory(p_gym uuid,p_filters jsonb,p_page integer)
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare
+  needle text:=lower(coalesce(p_filters->>'search',''));
+  contact_filter text:=coalesce(nullif(p_filters->>'contact',''),'all');
+  phone_fragment text;
+  account_state text:=coalesce(p_filters->>'status','all');
+  term_state text:=coalesce(p_filters->>'membership','all');
+  sort_order text:=coalesce(p_filters->>'sort','name');
+  plan uuid; trainer uuid; fresh_from date; fresh_to date; zone text; today date;
+  lower_bound timestamptz; upper_bound timestamptz;
+  plan_options jsonb; trainer_options jsonb;
+begin
+  if not studio_private.has_active_gym_access(p_gym,'gym_admin') then raise insufficient_privilege; end if;
+  if p_page is null or p_page not between 1 and 10000 or jsonb_typeof(p_filters) is distinct from 'object'
+    or contact_filter not in ('all','provided','missing')
+    or length(needle)>200 or account_state not in ('all','active','archived')
+    or term_state not in ('all','current','upcoming','expired','suspended','cancelled','none')
+    or sort_order not in ('name','name-desc','number') then raise invalid_parameter_value; end if;
+  begin
+    plan:=nullif(p_filters->>'plan','')::uuid;
+    trainer:=nullif(p_filters->>'trainer','')::uuid;
+    if coalesce(p_filters->>'joinedFrom','') !~ '^([0-9]{4}-[0-9]{2}-[0-9]{2})?$'
+      or coalesce(p_filters->>'joinedTo','') !~ '^([0-9]{4}-[0-9]{2}-[0-9]{2})?$' then raise invalid_parameter_value; end if;
+    fresh_from:=nullif(p_filters->>'joinedFrom','')::date;
+    fresh_to:=nullif(p_filters->>'joinedTo','')::date;
+  exception when data_exception then raise invalid_parameter_value; end;
+  if fresh_from>fresh_to then raise invalid_parameter_value; end if;
+
+  if needle ~ '^[+]?[0-9(). -]+$' then
+    phone_fragment:=regexp_replace(needle,'[^0-9]','','g');
+    if length(phone_fragment) not between 3 and 15 then phone_fragment:=null; end if;
+  end if;
+
+  select timezone into zone from public.gym_settings where gym_id=p_gym;
+  today:=(statement_timestamp() at time zone zone)::date;
+  lower_bound:=fresh_from::timestamp at time zone zone;
+  upper_bound:=(fresh_to+1)::timestamp at time zone zone;
+
+  -- A selected option is included even if it sorts past the normal option limit.
+  select coalesce(jsonb_agg(to_jsonb(q) order by q.name,q.id),'[]'::jsonb) into plan_options
+  from (select id,name from public.membership_plans where gym_id=p_gym
+    order by (id is not distinct from plan) desc,name,id limit 201) q;
+  select coalesce(jsonb_agg(to_jsonb(q) order by q.name,q.id),'[]'::jsonb) into trainer_options
+  from (select gm.user_id as id,coalesce(p.full_name,'Trainer '||left(gm.user_id::text,8)) as name
+    from public.gym_members gm left join public.profiles p on p.id=gm.user_id
+    where gm.gym_id=p_gym and gm.role='trainer' and gm.status='active'
+    order by (gm.user_id is not distinct from trainer) desc,name,gm.user_id limit 201) q;
+
+  return jsonb_build_object(
+    'plans',plan_options,'trainers',trainer_options,'supports_contact',true,
+    'needs_timezone',zone is null and (plan is not null or term_state<>'all' or fresh_from is not null or fresh_to is not null),
+    'invalid_selection',
+      (plan is not null and not (plan_options @> jsonb_build_array(jsonb_build_object('id',plan))))
+      or (trainer is not null and not (trainer_options @> jsonb_build_array(jsonb_build_object('id',trainer)))),
+    'rows',coalesce((select jsonb_agg(to_jsonb(q)
+      order by case when sort_order='name' then q.full_name end,
+        case when sort_order='name-desc' then q.full_name end desc,q.member_number) from (
+      select m.id,m.full_name,m.member_number,m.status,m.contact_email,m.contact_phone
+      from public.members m
+      left join lateral (
+        select t.id,t.plan_id,studio_private.membership_status(t.starts_on,t.ends_before,t.access_state,today) as effective_status
+        from public.membership_assignments t where (t.gym_id,t.member_id)=(m.gym_id,m.id)
+          and (plan is not null or term_state<>'all')
+        order by case when t.starts_on<=today and t.ends_before>today then 0 when t.starts_on>today then 1 else 2 end,
+          case when t.starts_on>today then t.starts_on end, t.starts_on desc,t.id
+        limit 1
+      ) t on true
+      where m.gym_id=p_gym and (account_state='all' or m.status=account_state)
+        and (needle='' or strpos(lower(m.full_name),needle)>0 or strpos(lower(m.member_number),needle)>0
+          or strpos(m.contact_email,needle)>0 or strpos(m.contact_phone,phone_fragment)>0)
+        and (contact_filter='all' or (contact_filter='provided')=(m.contact_email is not null or m.contact_phone is not null))
+        and (plan is null or (today is not null and t.plan_id=plan))
+        and (term_state='all' or (today is not null and
+          (case when term_state='none' then t.id is null else term_state=t.effective_status end)))
+        and (fresh_from is null or m.created_at>=lower_bound) and (fresh_to is null or m.created_at<upper_bound)
+        and (trainer is null or (
+          trainer_options @> jsonb_build_array(jsonb_build_object('id',trainer))
+          and exists(select from public.trainer_assignments a
+            where (a.gym_id,a.member_id,a.trainer_id)=(p_gym,m.id,trainer) and a.ended_at is null)
+        ))
+      order by case when sort_order='name' then m.full_name end,
+        case when sort_order='name-desc' then m.full_name end desc,m.member_number
+      offset ((p_page-1)*20) limit 21
+    ) q),'[]'::jsonb)
+  );
+end $$;
+
+reset role;
+revoke create on schema studio_private from studio_member_directory_reader;
+revoke studio_member_directory_reader from current_user;

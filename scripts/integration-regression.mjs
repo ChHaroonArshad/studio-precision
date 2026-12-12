@@ -89,15 +89,18 @@ const scenarios = events.filter(({ event }) => event === "scenario_finish");
 const slowest = events.find(({ event }) => event === "suite_diagnostics")?.slowest ?? [];
 const parentAborted = events.some(({ event }) => event === "parent_abort");
 const ready = events.some(({ event }) => event === "fixture_ready");
+const browserRequested = process.env.GITHUB_ACTIONS === "true" && process.env.STUDIO_INTEGRATION_BROWSER_SMOKE === "1";
+const browser = events.find(({event})=>event==="browser_acceptance") ?? {outcome:browserRequested?"not_run":"not_requested"};
 const suiteSource = readFileSync(join(repo, "tests", "auth.integration.test.mjs"), "utf8");
 const expectedScenarios = [...suiteSource.matchAll(/^  await scenario\("/gm)].length;
 assert(expectedScenarios >= 64, "The existing integration scenarios must be preserved.");
 const passed = ready && !spawnFailed && !stopReason && !egressDenied && !parentAborted && exitCode === 0 &&
   totals.tests === expectedScenarios + 1 && totals.pass === expectedScenarios + 1 &&
   totals.fail === 0 && totals.cancelled === 0 && totals.skipped === 0 &&
-  scenarios.length === expectedScenarios && scenarios.every(({ outcome }) => outcome === "pass");
+  scenarios.length === expectedScenarios && scenarios.every(({ outcome }) => outcome === "pass") &&
+  (!browserRequested || browser.outcome === "pass");
 const summary = { revision, node: process.version, limits, minimum, totals, exitCode, spawnFailed, egressDenied, registryBlocked, stopReason,
-  parentAborted, ready, scenariosCompleted: scenarios.length, slowest, passed };
+  parentAborted, ready, scenariosCompleted: scenarios.length, browser, slowest, passed };
 writeFileSync(join(evidence, "summary.json"), JSON.stringify(summary, null, 2) + "\n", { flag: "wx" });
 console.log(JSON.stringify(summary, null, 2));
 console.log(`Sanitized evidence: ${evidence}`);

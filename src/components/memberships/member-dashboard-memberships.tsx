@@ -44,8 +44,9 @@ function MembershipOverview({ data }: { data: Ready }) {
   if (!today) return <p className="text-sm leading-relaxed text-muted-foreground">Membership status and days remaining will appear once your gym sets its timezone.</p>;
   if (!featured) return null;
 
-  const status = termStatus(today, featured.starts_on, featured.ends_before);
-  const remaining = status === "Upcoming" ? null : membershipDaysRemaining(today, featured.ends_before);
+  const status = termStatus(today, featured.starts_on, featured.ends_before, featured.access_state);
+  const remaining = status === "Upcoming" ? "From start date" : status === "Cancelled" ? "Access ended" :
+    status === "Suspended" ? "Access suspended" : membershipDaysRemaining(today, featured.ends_before);
   return (
     <div className="space-y-4">
       <div data-membership-status={status} className="space-y-4 rounded-lg border border-border bg-surface px-4 py-4 sm:px-5">
@@ -57,7 +58,7 @@ function MembershipOverview({ data }: { data: Ready }) {
           <TermDates term={featured} />
           <TermPrice term={featured} />
           <div><dt className="text-muted-foreground">Duration</dt><dd className="mt-1 font-semibold">{featured.duration_months} {featured.duration_months === 1 ? "month" : "months"}</dd></div>
-          <div><dt className="text-muted-foreground">Days remaining</dt><dd className="type-number mt-1 font-semibold">{remaining ?? "From start date"}</dd></div>
+          <div><dt className="text-muted-foreground">Days remaining</dt><dd className="type-number mt-1 font-semibold">{remaining}</dd></div>
         </dl>
         <TermBenefits term={featured.id} benefits={data.benefits} />
       </div>
@@ -117,6 +118,13 @@ function MemberHistory({ data, href, page }: { data: Ready; href: string; page: 
               <div className="min-w-0">
                 <h4 className="mb-1 text-sm font-bold [overflow-wrap:anywhere]">{term.plan_name}</h4>
                 <Badge variant="neutral">{term.previous_id ? "Renewal" : "Initial term"}</Badge>
+                {data.today && term.access_state && term.access_state !== "available" ? <Badge className="ml-1" variant="gold">
+                  {termStatus(data.today,term.starts_on,term.ends_before,term.access_state)}
+                </Badge> : null}
+                {term.access_changed_at && data.timezone ? <p className="mt-1 text-xs text-muted-foreground">
+                  Access updated <time dateTime={term.access_changed_at}>{new Intl.DateTimeFormat("en",{dateStyle:"medium",timeZone:data.timezone})
+                    .format(new Date(term.access_changed_at))}</time>
+                </p> : null}
               </div>
               <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3"><TermDates term={term} /><TermPrice term={term} /></dl>
               {data.benefits !== undefined ? <div className="sm:col-span-2"><TermBenefits term={term.id} benefits={data.benefits} /></div> : null}

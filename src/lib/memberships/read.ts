@@ -24,24 +24,35 @@ export const membershipAssignmentSchema = planTerms.extend({
   plan_name: z.string().min(1),
   starts_on: calendarDate,
   ends_before: calendarDate,
+  access_state: z.enum(["available","suspended","cancelled"]).optional(),
+  access_revision: z.number().int().nonnegative().optional(),
+  access_changed_at: z.iso.datetime({ offset:true }).nullable().optional(),
 });
 const planOption = planTerms.extend({ id: z.uuid(), name: z.string().min(1) });
 
 export type MembershipAssignment = z.infer<typeof membershipAssignmentSchema>;
 export type AssignmentPlanOption = z.infer<typeof planOption>;
 export const membershipAssignmentFields = "id,previous_id,plan_name,starts_on,ends_before,duration_months,price_minor,currency,currency_minor_digits";
+const termAccessFields = ",access_state,access_revision,access_changed_at";
+export async function readTermProjection<T extends { error: { code?: string } | null }>(
+  request: (fields: string, supportsAccess: boolean) => PromiseLike<T>, suffix = "",
+) {
+  const result = await request(membershipAssignmentFields + termAccessFields + suffix,true);
+  return result.error && ["42703","PGRST204"].includes(result.error.code ?? "")
+    ? await request(membershipAssignmentFields + suffix,false) : result;
+}
 export const membershipHistoryPageSize = 12;
 const pageSize = membershipHistoryPageSize;
 const registerMember = z.object({ id: z.uuid(), full_name: z.string(), member_number: z.string() });
 const registerRow = membershipAssignmentSchema.extend({ member: registerMember });
-const registerFields = membershipAssignmentFields + ",member:members!membership_assignment_member_fk!inner(id,full_name,member_number)";
+const registerMemberProjection = ",member:members!membership_assignment_member_fk!inner(id,full_name,member_number)";
 const minorUnits = z.string().regex(/^-?\d{1,12}$/);
 const termBalance = z.discriminatedUnion("recognized", [
   z.object({ recognized: z.literal(false), due_minor: z.null(), paid_minor: z.null(), outstanding_minor: z.null() }),
   z.object({ recognized: z.literal(true), due_minor: minorUnits, paid_minor: minorUnits, outstanding_minor: minorUnits }),
 ]);
 export const membershipRegisterPageSize = 20;
-export type RegisterStatus = "all" | "current" | "upcoming" | "expired";
+export type RegisterStatus = "all" | "current" | "upcoming" | "expired" | "suspended" | "cancelled";
 export type RegisterFilters = {
   status: RegisterStatus; search: string; plan?: string; from?: string; to?: string; sort?: "latest" | "expiry";
 };
@@ -66,16 +77,19 @@ export async function readEnhancedMembershipRegister(supabase: Supabase, gymId: 
 
 export async function readMembershipRegister(supabase: Supabase, gymId: string, today: string, status: RegisterStatus, search: string, page: number) {
   try {
-    let query = supabase.from("membership_assignments")
-      .select(registerFields)
-      .eq("gym_id", gymId);
-    if (status === "current") query = query.lte("starts_on", today).gt("ends_before", today);
-    if (status === "upcoming") query = query.gt("starts_on", today);
-    if (status === "expired") query = query.lte("ends_before", today);
-    if (search) query = query.or(memberSearchOrFilter(search), { referencedTable: "member" });
+    // These filters are supported by the specialized, lifecycle-aware register RPC.
+    if (status === "suspended" || status === "cancelled") return null;
     const start = (page - 1) * membershipRegisterPageSize;
-    const { data, error } = await query.order("starts_on", { ascending: false }).order("id")
-      .range(start, start + membershipRegisterPageSize);
+    const { data, error } = await readTermProjection((fields, supportsAccess) => {
+      let query = supabase.from("membership_assignments").select(fields).eq("gym_id", gymId);
+      if (status === "current") query = query.lte("starts_on", today).gt("ends_before", today);
+      if (status === "upcoming") query = query.gt("starts_on", today);
+      if (status === "expired") query = query.lte("ends_before", today);
+      if (supportsAccess && status !== "all") query = query.neq("access_state","cancelled");
+      if (supportsAccess && status === "current") query = query.eq("access_state","available");
+      if (search) query = query.or(memberSearchOrFilter(search), { referencedTable: "member" });
+      return query.order("starts_on", { ascending: false }).order("id").range(start, start + membershipRegisterPageSize);
+    },registerMemberProjection);
     if (error) return null;
     const rows = z.array(registerRow).safeParse(data);
     return rows.success ? { rows: rows.data.slice(0, membershipRegisterPageSize), more: rows.data.length > membershipRegisterPageSize } : null;
@@ -86,8 +100,8 @@ export async function readMembershipRegister(supabase: Supabase, gymId: string, 
 
 export async function readMembershipTerm(supabase: Supabase, gymId: string, termId: string) {
   try {
-    const { data, error } = await supabase.from("membership_assignments")
-      .select(registerFields).eq("gym_id", gymId).eq("id", termId).maybeSingle();
+    const { data, error } = await readTermProjection(fields => supabase.from("membership_assignments")
+      .select(fields).eq("gym_id", gymId).eq("id", termId).maybeSingle(),registerMemberProjection);
     if (error) return { kind: "unavailable" } as const;
     if (!data) return { kind: "missing" } as const;
     const term = registerRow.safeParse(data);
@@ -108,11 +122,11 @@ export function membershipHistoryPage(page?: string | string[]) {
 }
 
 export async function readMembershipTimeline(supabase: Supabase, gymId: string, memberId: string, page: number) {
-  const entries = () => supabase.from("membership_assignments").select(membershipAssignmentFields).eq("gym_id", gymId).eq("member_id", memberId);
+  const entries = (fields: string) => supabase.from("membership_assignments").select(fields).eq("gym_id", gymId).eq("member_id", memberId);
   const start = (page - 1) * pageSize;
   try {
     const [history, settings] = await Promise.all([
-      entries().order("starts_on", { ascending: false }).range(start, start + pageSize),
+      readTermProjection(fields => entries(fields).order("starts_on", { ascending: false }).range(start, start + pageSize)),
       supabase.from("gym_settings").select("timezone").eq("gym_id", gymId).maybeSingle(),
     ]);
     if (history.error) return { kind: ["PGRST205", "42P01", "42501"].includes(history.error.code) ? "pending" : "unavailable" } as const;
@@ -124,8 +138,8 @@ export async function readMembershipTimeline(supabase: Supabase, gymId: string, 
     const today = timezone ? calendarDateInZone(timezone) : null;
 
     const [latestResponse, currentResponse] = await Promise.all([
-      page > 1 ? entries().order("starts_on", { ascending: false }).limit(1).maybeSingle() : null,
-      today ? entries().lte("starts_on", today).gt("ends_before", today).maybeSingle() : null,
+      page > 1 ? readTermProjection(fields => entries(fields).order("starts_on", { ascending: false }).limit(1).maybeSingle()) : null,
+      today ? readTermProjection(fields => entries(fields).lte("starts_on", today).gt("ends_before", today).maybeSingle()) : null,
     ]);
     if (latestResponse?.error || currentResponse?.error) return { kind: "unavailable" } as const;
     const latest = membershipAssignmentSchema.nullable().safeParse(latestResponse ? latestResponse.data : parsed.data[0] ?? null);
