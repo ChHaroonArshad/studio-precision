@@ -17,6 +17,21 @@ async function waitFor(read, label, timeout = 25000) {
   throw new Error("Synthetic browser timed out at " + label);
 }
 
+export function waitForHydratedField(send, selector) {
+  return waitFor(async()=>{
+    const expression=`document.querySelector(${JSON.stringify(selector)})`;
+    const {result}=await send("Runtime.evaluate",{expression,objectGroup:"studio-hydration"});
+    if (!result?.objectId) return false;
+    try {
+      // React attaches the native validation listener to form controls as they hydrate.
+      const {listeners}=await send("DOMDebugger.getEventListeners",{objectId:result.objectId,depth:1});
+      return listeners.some(listener=>listener.type==="invalid");
+    } finally {
+      await send("Runtime.releaseObjectGroup",{objectGroup:"studio-hydration"});
+    }
+  },"Hydrated form control");
+}
+
 export async function verifySyntheticBrowser({ origin, workspace, invitedPath, attendanceSettingsPath, memberIntakePath, operations, email, password, onStage, onBrowserErrors }) {
   assert.equal(new URL(origin).hostname,"127.0.0.1");
   assert(/^\/signup\/join#[a-f0-9]{64}$/.test(invitedPath));
@@ -35,6 +50,7 @@ export async function verifySyntheticBrowser({ origin, workspace, invitedPath, a
     windowsHide:true,stdio:"ignore",
   });
   let socket;
+  const errorCategories=new Map();
   try {
     const port = await waitFor(async()=>{
       const file=await readFile(join(profile,"DevToolsActivePort"),"utf8").catch(()=>null);
@@ -48,7 +64,6 @@ export async function verifySyntheticBrowser({ origin, workspace, invitedPath, a
     await waitFor(()=>socket.readyState===WebSocket.OPEN,"browser connection");
     const pending = new Map();
     let next=0, errors=0, browserStage="startup";
-    const errorCategories=new Map();
     const enter=value=>{ browserStage=value; onStage(value); };
     socket.addEventListener("message",event=>{
       const reply=JSON.parse(event.data);
@@ -60,7 +75,8 @@ export async function verifySyntheticBrowser({ origin, workspace, invitedPath, a
         const description=exception ? details?.exception?.description ?? details?.text ?? "" :
           reply.params.args.map(arg=>arg.description ?? (typeof arg.value==="string" ? arg.value : "")).join(" ");
         // Export a fixed category and runner stage without exposing messages, URLs or arguments.
-        const category=/hydrat|react error #(?:418|423|425)/i.test(description) ? "hydration"
+        const category=/hydrated but some attributes/i.test(description) ? "hydration_attributes"
+          : /hydrat|react error #(?:418|423|425)/i.test(description) ? "hydration"
           : /network|failed to fetch|net::/i.test(description) ? "network"
             : /unhandled|promise rejection/i.test(description) ? "promise"
               : exception ? "exception" : "console_error";
@@ -97,14 +113,24 @@ export async function verifySyntheticBrowser({ origin, workspace, invitedPath, a
       await send("Page.navigate",{url:url.href});
       await visible(label);
     };
-    const fill=async(name,value)=>assert(await evaluate(`(() => {
-      const field=document.querySelector(${JSON.stringify('[name="'+name+'"]')});
-      if(!field)return false;
-      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field),'value').set.call(field,${JSON.stringify(value)});
-      field.dispatchEvent(new Event('input',{bubbles:true}));
-      field.dispatchEvent(new Event('change',{bubbles:true}));
-      return true;
-    })()`),"Expected field "+name);
+    const hydratedField=selector=>waitForHydratedField(send,selector);
+    const fill=async(name,value,scope="")=>{
+      const selector=(scope+' [name="'+name+'"]').trim();
+      await hydratedField(selector);
+      assert(await evaluate(`(() => {
+        const field=document.querySelector(${JSON.stringify(selector)});
+        if(!field)return false;
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field),'value').set.call(field,${JSON.stringify(value)});
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+        field.dispatchEvent(new Event('change',{bubbles:true}));
+        return true;
+      })()`),"Expected field "+name);
+    };
+    const click=async(selector)=>assert(await evaluate(`(() => {
+      const target=document.querySelector(${JSON.stringify(selector)});
+      if (!(target instanceof HTMLElement) || target.matches(":disabled")) return false;
+      target.click();return true;
+    })()`),"Expected interactive browser control");
     const signIn=async(path,address)=>{
       await go(path,"Email address");
       await fill("email",address);
@@ -148,6 +174,8 @@ export async function verifySyntheticBrowser({ origin, workspace, invitedPath, a
     await layout();
     enter("member_archive_confirmation");
     await go(operations.profile,"Archive member");
+    // Activating native <details> before React hydrates changes the server DOM's open attribute.
+    await hydratedField('details textarea[name="reason"]:required');
     assert(await evaluate(`(() => { const item=[...document.querySelectorAll('summary')].find(el=>el.textContent.trim()==='Archive member');
       item?.click();return !!item?.parentElement.querySelector('textarea[name=reason]:required') && item.parentElement.open; })()`));
     enter("membership_access_controls");
@@ -168,6 +196,12 @@ export async function verifySyntheticBrowser({ origin, workspace, invitedPath, a
     await visible("Membership access updated");
     await go(operations.suspendedTerms,"Membership register");
     await visible("Browser lifecycle term");
+    assert.equal(await evaluate('document.querySelector("select[name=status]")?.value'),"suspended");
+    await click('a[href^="'+operations.term+'?"]');
+    await visible("Synthetic browser lifecycle verification");
+    assert.equal(await evaluate('new URLSearchParams(location.search).get("status")'),"suspended");
+    await click('a[href^="'+operations.suspendedTerms.split("?")[0]+'?"]');
+    await visible("Membership register");
     assert.equal(await evaluate('document.querySelector("select[name=status]")?.value'),"suspended");
     enter("trainer_profile_fields");
     await go(operations.trainer,"Save trainer profile");
@@ -212,18 +246,85 @@ export async function verifySyntheticBrowser({ origin, workspace, invitedPath, a
     enter("report_pdf_generation");
     const reportPdf=await send("Page.printToPDF",{printBackground:true});
     assert.equal(Buffer.from(reportPdf.data,"base64").subarray(0,5).toString(),"%PDF-");
-    enter("member_attendance_checkout_and_privacy");
     await send("Emulation.setEmulatedMedia",{media:"screen",features:[{name:"prefers-reduced-motion",value:"reduce"}]});
+    enter("admin_attendance_private_lookup_checkin_checkout_correction");
+    await go(operations.attendanceDesk,"Find by phone");
+    await hydratedField('input[name="contactSearch"]');
+    await click("#private-member-search");
+    await fill("contactSearch","50142");
+    await click('form:has(input[name="contactSearch"]) button[type="submit"]');
+    await visible("1 matches on this page");
+    assert(!await evaluate('location.href.includes("50142")'),"Private search never appears in the URL");
+    await click('a[href*="member='+operations.checkInMemberId+'"]');
+    const checkIn='form:has(input[name="memberId"][value="'+operations.checkInMemberId+'"]) button[type="submit"]';
+    await waitFor(()=>evaluate(`!!document.querySelector(${JSON.stringify(checkIn)})`),"Selected check-in");
+    await click(checkIn);
+    await visible("Check-in recorded.");
+    await click('button[name="visit"][value*="'+operations.checkInMemberId+'"]');
+    await visible("Checkout recorded.");
+    await go(operations.attendanceDesk+"?q="+operations.checkInNumber,"Correct visit times");
+    await hydratedField('input[name="checkIn"]');
+    await click('details:has(input[name="checkIn"]) > summary');
+    const checkout=await evaluate('document.querySelector(\'input[name="checkOut"]\')?.value');
+    assert(Number.isFinite(Date.parse(checkout)),"Checkout timestamp persisted");
+    await fill("checkOut",new Date(Date.parse(checkout)+1000).toISOString());
+    await fill("reason","Synthetic browser correction");
+    await click('form:has(input[name="checkIn"]) button[type="submit"]');
+    await visible("Correction saved with its reason and original timestamps.");
+    await click('a[href*="correctionMember='+operations.checkInMemberId+'"]');
+    await visible("Synthetic browser correction");
+    enter("member_attendance_checkout_and_privacy");
     await send("Network.clearBrowserCookies");
     await signIn(operations.memberAttendance,operations.memberEmail);
     await go(operations.memberAttendance,"Your attendance");
     await waitFor(()=>evaluate(`document.querySelector('ol[aria-label="Your check-ins"] li')?.innerText.includes("35 min")`),"Owned visit duration");
     assert.equal(await evaluate(`document.querySelectorAll('ol[aria-label="Your check-ins"] li').length`),1);
     await layout();
+    enter("trainer_roster_filters_and_member_navigation");
+    await send("Network.clearBrowserCookies");
+    await signIn(operations.trainerRoster,operations.trainerEmail);
+    await go(operations.trainerRoster,"Assigned members");
+    await waitFor(()=>evaluate('!!document.querySelector(\'form[role="search"] input[name="q"]\')'),"Trainer roster search");
+    await fill("q",operations.memberNumber,'form[role="search"]');
+    await click('form[role="search"] button[type="submit"]');
+    await waitFor(()=>evaluate(`new URLSearchParams(location.search).get("q")===${JSON.stringify(operations.memberNumber)}`),"Trainer roster filter");
+    await waitFor(()=>evaluate(`!!document.querySelector(${JSON.stringify('a[href="'+operations.trainerMember+'"]')})`),"Authorized trainer member");
+    await click('a[href="'+operations.trainerMember+'"]');
+    await visible("Training assignment");
+    assert.equal(await evaluate("location.pathname"),operations.trainerMember);
+    enter("trainer_availability_changes");
+    await go(operations.trainerAvailability,"Save availability");
+    const start=operations.availabilityDay;
+    const add='form:has(button[name="intent"][value="save"]):not(:has(button[value="cancel"]))';
+    await fill("start",start+"T12:00",add);
+    await fill("end",start+"T15:00",add);
+    await click(add+' button[name="intent"][value="save"]');
+    await visible("Availability saved.");
+    await go(operations.trainerAvailability,"Edit availability");
+    const edit='form:has(button[name="intent"][value="cancel"])';
+    await hydratedField(edit+' input[name="start"]');
+    await click('details:has(button[name="intent"][value="cancel"]) > summary');
+    assert.equal(await evaluate(`document.querySelector(${JSON.stringify(edit+' input[name="start"]')})?.value`),start+"T12:00");
+    await click(edit+" details > summary");
+    assert(await evaluate(`!!document.querySelector(${JSON.stringify(edit+' select[name="startOccurrence"] option[value="later"]')})`));
+    await fill("start",start+"T13:00",edit);
+    await click(edit+' button[name="intent"][value="save"]');
+    await visible("Keep the window that covers an existing session");
+    await fill("start",start+"T12:00",edit);
+    await fill("end",start+"T16:00",edit);
+    await click(edit+' button[name="intent"][value="save"]');
+    await visible("Availability saved.");
+    await go(operations.trainerAvailability,"Edit availability");
+    await hydratedField(edit+' input[name="start"]');
+    await click('details:has(button[name="intent"][value="cancel"]) > summary');
+    assert.equal(await evaluate(`document.querySelector(${JSON.stringify(edit+' input[name="end"]')})?.value`),start+"T16:00");
+    await click(edit+' button[name="intent"][value="cancel"]');
+    await waitFor(()=>evaluate(`!document.querySelector(${JSON.stringify(edit)})`),"Cancelled window removed from upcoming");
+    await go(operations.trainerAvailability+"?history=1","Cancelled");
     enter("console");
-    if (errors > 0) onBrowserErrors?.(Object.fromEntries(errorCategories));
     assert.equal(errors,0,"Expected no browser console errors");
   } finally {
+    if (errorCategories.size) onBrowserErrors?.(Object.fromEntries(errorCategories));
     socket?.close();
     if (chrome.pid && chrome.exitCode===null&&chrome.signalCode===null) {
       const exited=once(chrome,"exit");

@@ -106,6 +106,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   const trainerState = { ready: true, reads: 0, writes: 0, failure: false };
   const workouts = { exercises: [], workout_templates: [], workout_template_items: [], workout_assignments: [], workout_set_logs: [], calls: 0, pending: false };
   const classes = { types: [], sessions: [], bookings: [], calls: 0, requiresOccurrence: false, waitlist: null };
+  let browserAvailability;
   const billing = { entries: [], calls: 0, recognized: false, term:{id:randomUUID(),plan_name:"QA Monthly Term",starts_on:"2026-11-01",
     ends_before:"2026-12-01",price_minor:"999",currency:"USD",currency_minor_digits:2,full_name:"QA Billing Member",member_number:"B-100"} };
   const reports = { state: "ready", calls: 0, useLedger: false };
@@ -416,7 +417,8 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
     if (uri.pathname === "/rest/v1/rpc/admin_member_directory") {
       const {p_gym:gym,p_filters:filters,p_page:page}=body;
       if (!managesGym(auth,gym)) return fail(403,"42501");
-      if (auth.user.email!==tenantEmail("directory-advanced")) return fail(404,"PGRST202");
+      if (auth.user.email!==tenantEmail("directory-advanced")
+        && !(attendanceState.browserMember && auth.user.email===tenantEmail("attendance-admin"))) return fail(404,"PGRST202");
       if (!filters || typeof page!=="number") return fail(400,"unexpected_directory_filters");
       const options={ plans:[{id:filterPlan,name:"Fixture strength plan"}], trainers:[{id:filterTrainer,name:"Fixture Coach"}] };
       const needle = filters.search?.toLowerCase() ?? "";
@@ -1327,6 +1329,56 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       return send(200, p_trainer && !rows.length ? { kind: "trainer_unavailable" } : { kind: "ready", timezone, today, from, to, rows });
     }
 
+    if (uri.pathname === "/rest/v1/rpc/trainer_membership_roster" && request.method === "POST") {
+      const { p_gym:gym,p_search:search,p_plan:plan,p_expiry:expiry,p_page:page } = body;
+      if (!hasRole(auth,gym,"trainer")) return fail(403,"42501");
+      const zone=settingsRows.get(gym)?.timezone;
+      const today=zone ? calendarDateInZone(zone) : null;
+      const expiryCutoff = today && expiry ? new Date(Date.parse(today)+expiry*86_400_000).toISOString().slice(0,10) : null;
+      const members=trainerAssignments.filter(row=>row.gym_id===gym && row.trainer_id===auth.user.id && !row.ended_at)
+        .flatMap(assignment=>{
+          const member=directoryRows.find(row=>row.gym_id===gym && row.id===assignment.member_id && row.status==="active");
+          if (!member) return [];
+          const term=today && assignmentRows.find(row=>row.gym_id===gym && row.member_id===member.id
+            && row.access_state==="available" && row.starts_on<=today && row.ends_before>today);
+          return [{id:member.id,full_name:member.full_name,member_number:member.member_number,assigned_at:assignment.assigned_at,
+            plan:term?.plan_id??null,plan_name:term?.plan_name??null,ends_before:term?.ends_before??null}];
+        });
+      const normalized=search.toLowerCase();
+      const plans=[...new Map(members.filter(row=>row.plan).map(row=>[row.plan,{id:row.plan,name:row.plan_name}])).values()];
+      const rows=members.filter(row=>(!plan || row.plan===plan) && (!expiryCutoff || (row.ends_before && row.ends_before<=expiryCutoff))
+        && [row.full_name,row.member_number].some(text=>text.toLowerCase().includes(normalized)))
+        .sort((a,b)=>a.full_name.localeCompare(b.full_name)).slice((page-1)*20,(page-1)*20+21)
+        .map(({id,full_name,member_number,assigned_at,plan_name,ends_before})=>
+          ({id,full_name,member_number,assigned_at,plan_name,ends_before}));
+      return send(200,{timezone_ready:Boolean(zone),plans,rows});
+    }
+
+    if (uri.pathname === "/rest/v1/trainer_availability" && request.method === "GET") {
+      const gym=uri.searchParams.get("gym_id")?.slice(3);
+      const trainer=uri.searchParams.get("trainer_id")?.slice(3);
+      if (!browserAvailability || browserAvailability.gym!==gym || browserAvailability.trainer!==trainer
+        || !(managesGym(auth,gym) || (hasRole(auth,gym,"trainer") && auth.user.id===trainer))) return fail(403,"42501");
+      const row=browserAvailability.row;
+      return send(200,row && (!uri.searchParams.has("cancelled_at") || !row.cancelled_at) ? [row] : []);
+    }
+    if (uri.pathname === "/rest/v1/rpc/save_trainer_availability" && request.method === "POST") {
+      const { p_gym:gym,p_trainer:trainer,p_id:id,p_revision:revision,p_start:start,p_end:end,p_cancel:cancel }=body;
+      const fixture=browserAvailability;
+      if (!fixture || gym!==fixture.gym || trainer!==fixture.trainer
+        || !(managesGym(auth,gym) || (hasRole(auth,gym,"trainer") && auth.user.id===trainer))) return fail(403,"42501");
+      if (id && (fixture.row?.id!==id || fixture.row.revision!==revision || fixture.row.cancelled_at)) return send(200,"stale");
+      if (start===fixture.conflictingStart) return send(200,"booked_conflict");
+      if (cancel && fixture.row) {
+        fixture.row.cancelled_at=new Date().toISOString();
+        fixture.row.revision++;
+        return send(200,"cancelled");
+      }
+      if (!start?.startsWith(fixture.day) || !end?.startsWith(fixture.day) || start>=end) return send(200,"invalid");
+      fixture.row={id:id??randomUUID(),revision:(revision??0)+1,starts_at:start+":00Z",ends_at:end+":00Z",timezone:"UTC",cancelled_at:null};
+      return send(200,"saved");
+    }
+
     if (uri.pathname.startsWith("/rest/v1/rpc/trainer_") && request.method === "GET") {
       trainerState.reads++;
       if (!trainerState.ready) return fail(404, "PGRST202");
@@ -1780,8 +1832,30 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       if (attendanceRows.some((row) => row.member_id === member.id && row.gym_id === member.gym_id && row.attendance_date === date)) {
         return send(200, "already_checked_in");
       }
-      attendanceRows.push({ member_id: member.id, gym_id: member.gym_id, attendance_date: date, checked_in_at: now.toISOString(), timezone: zone });
+      attendanceRows.push({ member_id: member.id, gym_id: member.gym_id, attendance_date: date, checked_in_at: now.toISOString(),
+        timezone: zone, ...(attendanceState.browserMember===member.id ? { session_tracked:true,checked_out_at:null } : {}) });
       return send(200, "recorded");
+    }
+
+    if (uri.pathname === "/rest/v1/rpc/attendance_eligible_candidates" && request.method === "POST" && attendanceState.browserMember) {
+      if (!managesGym(auth,body.p_gym) || !Array.isArray(body.p_members)) return fail(403,"42501");
+      return send(200,directoryRows.filter(row=>row.gym_id===body.p_gym && row.id===attendanceState.browserMember
+        && row.status==="active" && body.p_members.includes(row.id)).map(row=>row.id));
+    }
+
+    if (uri.pathname === "/rest/v1/rpc/correct_attendance_visit" && request.method === "POST" && attendanceState.browserMember) {
+      const { p_gym:gym,p_member:member,p_day:day,p_expected_start:expectedStart,p_expected_end:expectedEnd,
+        p_start:start,p_end:end,p_reason:reason }=body;
+      if (!managesGym(auth,gym) || member!==attendanceState.browserMember) return fail(403,"42501");
+      const row=attendanceRows.find(row=>row.gym_id===gym && row.member_id===member && row.attendance_date===day && row.session_tracked);
+      if (!row || row.checked_in_at!==expectedStart || row.checked_out_at!==expectedEnd) return send(200,"stale");
+      if (!start.startsWith(day) || !reason.trim() || !end || Date.parse(end)<=Date.parse(start)) return send(200,"invalid");
+      attendanceState.correctionRows.push({gym,member,day,evidence:{
+        id:randomUUID(),reason,corrected_by_you:true,previous_in:expectedStart,previous_out:expectedEnd,
+        revised_in:start,revised_out:end,occurred_at:new Date().toISOString(),
+      }});
+      Object.assign(row,{checked_in_at:start,checked_out_at:end});
+      return send(200,"corrected");
     }
 
     if (uri.pathname === "/rest/v1/rpc/open_attendance_visits" && request.method === "GET") {
@@ -1956,6 +2030,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       }
     },
     tenantId(name) { return tenantFixtures.get(tenantEmail(name)).id; },
+    setBrowserAvailability(fixture) { browserAvailability=fixture; },
     holdAccount(name) { applicationHolds.add(this.tenantId(name)); },
     restoreAccount(name) { applicationHolds.delete(this.tenantId(name)); },
     get recoveryLink() { return recoveryLink; },
@@ -4984,6 +5059,9 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     auth.settingsRows.set(gymA.id,{...auth.settingsRows.get(gymA.id),timezone:"UTC",currency:"USD"});
     auth.attendanceState.ready=true;
     // The browser phase owns these in-memory day fixtures. Earlier HTTP scenarios may use the same date.
+    const browserAttendanceMember=auth.directoryRows.find(row=>row.gym_id===gymA.id && row.member_number==="DIR-08");
+    browserAttendanceMember.contact_phone="+12025550142";
+    Object.assign(auth.attendanceState,{browserMember:browserAttendanceMember.id,visitsEnabled:true,correctionRows:[]});
     const earlierAttendance=auth.attendanceRows.filter(row=>row.gym_id!==gymA.id || row.attendance_date!==day);
     auth.attendanceRows.splice(0,auth.attendanceRows.length,...earlierAttendance);
     auth.attendanceRows.push({gym_id:gymA.id,member_id:activeMember.id,attendance_date:day,checked_in_at:day+"T10:00:00Z",
@@ -5005,6 +5083,11 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     auth.reports.useLedger=true;
     const classDate=new Date(Date.now()+86400000*3).toISOString().slice(0,10);
     const classId=randomUUID();
+    const browserTrainer=auth.tenantId("trainer-assignment-a");
+    auth.trainerState.ready=true;
+    auth.trainerAssignments.push({id:randomUUID(),gym_id:gymA.id,member_id:activeMember.id,trainer_id:browserTrainer,
+      assigned_at:fixtureCreatedAt,ended_at:null});
+    auth.setBrowserAvailability({gym:gymA.id,trainer:browserTrainer,day:classDate,conflictingStart:classDate+"T13:00"});
     auth.classes.sessions.push({id:classId,gym_id:gymA.id,type_id:randomUUID(),trainer:auth.tenantId("class-trainer"),
       title:"Browser booked class",description:"Synthetic class",instructor:"Fixture Coach",timezone:"Asia/Karachi",
       starts_at:classDate+"T05:00:00Z",ends_at:classDate+"T05:30:00Z",capacity:6,revision:1,cancelled_at:null,
@@ -5018,9 +5101,13 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
         memberIntakePath:directory(gymA)+"/new",
         operations:{ profile:profile(gymA,activeMember),memberNumber:activeMember.member_number,
           attendance:`${base}/attendance?date=${day}&q=${activeMember.member_number}`,
+          attendanceDesk:`${base}/attendance`,checkInMemberId:browserAttendanceMember.id,checkInNumber:browserAttendanceMember.member_number,
           term:`${base}/memberships/${termId}`,trainer:`${base}/trainers/${auth.tenantId("trainer-assignment-a")}`,
           suspendedTerms:`${base}/memberships?plan=${browserPlanId}&status=suspended`,
           memberAttendance:`${portal(gymA,"member")}/attendance?from=${day}&to=${day}`,memberEmail:tenantEmail("dashboard-member"),
+          trainerEmail:tenantEmail("trainer-assignment-a"),trainerRoster:`${portal(gymA,"trainer")}/members`,
+          trainerMember:assignedMember(gymA,activeMember),
+          trainerAvailability:`${portal(gymA,"trainer")}/classes/availability`,availabilityDay:classDate,
           schedule:`${base}/classes?session=${classId}`,newStart:classDate+"T11:00",receipt:`${base}/billing/${receipt.id}`,
           reports:`${base}/reports?from=${day}&to=${day}` },
         onStage:value=>{ if (stage!=="startup") completedStages.push(stage); stage=value; },
