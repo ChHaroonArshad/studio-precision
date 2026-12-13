@@ -138,7 +138,7 @@ async function verifyOperatorCode(form:FormData,renew:boolean):Promise<PlatformF
   const user = await requireAuthenticatedUser();
   if(user.kind!=="authenticated") return denied;
   const access=await readPlatformAccess(user);
-  if(renew ? access.kind!=="ready" || !access.permissions.includes("account_access") || !access.permissions.includes("identity_directory")
+  if(renew ? access.kind!=="ready" || !(access.permissions.includes("account_access") || access.permissions.includes("identity_suspend")) || !access.permissions.includes("identity_directory")
     : access.kind!=="step_up") return denied;
   const code = z.string().trim().regex(/^\d{6}$/).safeParse(form.get("code"));
   if (!code.success) return { status: "error", message: "Enter the six-digit code from your authenticator.", fields: { code: "Use six digits." } };
@@ -183,4 +183,40 @@ export async function changeTenantAccountAccess(gym:string,target:string,revisio
   } catch {
     return unavailable;
   }
+}
+
+export async function changeApplicationAccess(target:string,revision:number,suspend:boolean,_previous:PlatformFormState,form:FormData):Promise<PlatformFormState> {
+  refresh();
+  const operator=await requirePlatformPermission("identity_suspend");
+  if(!operator || operator.id===target) return denied;
+  const reason=form.get("reason");
+  if(!z.uuid().safeParse(target).success || !z.number().int().min(0).max(2147483646).safeParse(revision).success
+    || typeof suspend!=="boolean" || form.getAll("reason").length!==1 || form.getAll("confirm").length!==1 || form.get("confirm")!=="yes"
+    || (suspend?!["policy_review","client_request"].includes(String(reason)):reason!=="access_restored"))
+    return {status:"error",message:"Confirm the application access change and select its reason."};
+  try {
+    const {data,error}=await operator.supabase.rpc("platform_identity_control",{p_user:target,p_expected:revision,p_suspend:suspend,p_reason:reason});
+    if(error?.code==="42501") return denied;
+    if(!error&&data==="updated") return {status:"success",message:suspend?"Application access suspended.":"Application access restored."};
+    if(data==="step_up") return {status:"error",message:"Verify a current authenticator code and try again."};
+    if(data==="protected") return {status:"error",message:"This identity requires the separate operator recovery process."};
+    if(data==="last_admin") return {status:"error",message:"At least one gym needs another active administrator first."};
+    if(data==="stale") return {status:"error",message:"Access changed since this page opened. Reload and review the current status."};
+  } catch { /* The directory can be safely reloaded. */ }
+  return unavailable;
+}
+
+export async function addPlatformSupportNote(gym:string,request:string,_previous:PlatformFormState,form:FormData):Promise<PlatformFormState> {
+  refresh();
+  const operator=await requirePlatformPermission("support_notes");
+  if(!operator) return denied;
+  const body=z.string().trim().min(1).max(1200).safeParse(form.get("body"));
+  if(!body.success || form.getAll("body").length!==1 || !z.uuid().safeParse(gym).success || !z.uuid().safeParse(request).success)
+    return {status:"error",message:"Enter an operational note of up to 1,200 characters."};
+  try {
+    const {data,error}=await operator.supabase.rpc("platform_add_support_note",{p_gym:gym,p_request:request,p_body:body.data});
+    if(error?.code==="42501") return denied;
+    if(!error&&data===true) return {status:"success",message:"Support note saved."};
+  } catch { /* Keep the form available for an authorized retry. */ }
+  return unavailable;
 }

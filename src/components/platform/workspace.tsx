@@ -73,8 +73,8 @@ function GymRow({ gym, permissions, directorySearch }: { gym: PlatformGym; permi
   </li>;
 }
 
-export function PlatformWorkspace({ data, permissions, search, page,filters }: {
-  data: PlatformDashboard; permissions: PlatformPermission[]; search: string; page: number; filters:PlatformDirectory;
+export function PlatformWorkspace({ data, permissions, search, page,filters,identities }: {
+  data: PlatformDashboard; permissions: PlatformPermission[]; search: string; page: number; filters:PlatformDirectory; identities:number|null;
 }) {
   const { stats } = data;
   const directorySearch = platformDirectorySearch(search, page, filters);
@@ -84,7 +84,7 @@ export function PlatformWorkspace({ data, permissions, search, page,filters }: {
     { label: "Active gyms", value: stats.active, Icon: ShieldCheck },
     { label: "Suspended gyms", value: stats.suspended, Icon: Fingerprint },
     { label: "Gyms onboarding", value: stats.onboarding, Icon: Clock3 },
-    { label: "Active membership records", value: stats.memberships, Icon: UsersRound },
+    { label: "Registered application identities", value: identities, Icon: UsersRound },
     { label: "Pending invitations", value: stats.pending, Icon: UserRoundCheck },
   ];
   return <>
@@ -103,7 +103,8 @@ export function PlatformWorkspace({ data, permissions, search, page,filters }: {
         {indicators.map(({ label, value, Icon }) => <Card key={label} className="min-w-0 space-y-1.5 rounded-xl p-3.5 sm:p-4">
           <Icon aria-hidden="true" className="size-4 text-sage-deep" />
           <dt className="text-xs font-bold text-muted-foreground">{label}</dt>
-          <dd className="text-2xl font-extrabold tracking-tight tabular-nums">{formatCount.format(value)}</dd>
+          <dd className="text-2xl font-extrabold tracking-tight tabular-nums">{value===null?"Unavailable":formatCount.format(value)}</dd>
+          {label==="Registered application identities"&&<p className="text-xs text-muted-foreground">Permanent accounts platform-wide, counted once per identity.</p>}
         </Card>)}
       </dl>
     </OperationReveal>

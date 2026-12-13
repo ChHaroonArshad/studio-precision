@@ -34,6 +34,12 @@ export function buildReportCsv(report: GymReport) {
     for (const [key,value] of Object.entries(values)) if(value!==undefined) rows.push([section,key,report.from,report.to,"","",value]);
   }
   counts("Membership",report.membership);
+  for (const month of report.attrition ?? []) {
+    const { month: from, through, ...metrics } = month;
+    for (const [metric, value] of Object.entries(metrics)) {
+      rows.push(["Monthly membership attrition · opening cohort",metric,from,through,"","",value ?? ""]);
+    }
+  }
   if(report.sold!==undefined) counts("Membership",{recognized_sales:report.sold});
   if(report.registrations!=null) counts("Member registrations",{registered:report.registrations});
   if(report.plan) rows.push(["Scope","Plan",report.from,report.to,"","",report.plan_options?.find(plan=>plan.id===report.plan)?.name??report.plan]);

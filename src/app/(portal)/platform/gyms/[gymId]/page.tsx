@@ -1,4 +1,5 @@
 import { Activity, Building2 } from "lucide-react";
+import { randomUUID } from "node:crypto";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
@@ -6,11 +7,13 @@ import { Suspense } from "react";
 import { z } from "zod";
 
 import { OperationHeader, PanelHeading } from "@/components/operations/page-header";
+import { SupportNoteForm } from "@/components/platform/forms";
 import { PortalShell } from "@/components/portal/portal-shell";
 import { Card } from "@/components/ui/card";
 import { requireAuthenticatedUser } from "@/lib/auth/require-user";
 import { readPlatformAccess, readPlatformGymDetail } from "@/lib/platform/access";
-import { parsePlatformDirectory, platformDirectorySearch } from "@/lib/platform/model";
+import { parsePlatformDirectory, platformDirectorySearch, platformGymSupportSchema } from "@/lib/platform/model";
+import { addPlatformSupportNote } from "../../actions";
 
 export const metadata: Metadata = { title: "Gym details", robots: { index: false, follow: false } };
 type Props = { params: Promise<{ gymId: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> };
@@ -27,6 +30,11 @@ async function GymDetail({ params, searchParams }: Props) {
   if (!z.uuid().safeParse(gymId).success) notFound();
   const result = user.kind === "authenticated" && access?.kind === "ready" && access.permissions.includes("overview")
     ? await readPlatformGymDetail(user, gymId.toLowerCase()) : null;
+  const viewOwner=access?.kind==="ready"&&access.permissions.includes("owner_identity");
+  const viewNotes=access?.kind==="ready"&&access.permissions.includes("support_notes");
+  const restricted = result?.kind==="ready"&&user.kind==="authenticated"&&(viewOwner||viewNotes)
+    ? await user.supabase.rpc("platform_gym_support",{p_gym:result.gym.id}) : null;
+  const support=restricted&&!restricted.error?platformGymSupportSchema.safeParse(restricted.data).data:undefined;
   if (result?.kind === "missing") notFound();
   const query = result?.kind === "ready" ? await searchParams : {};
   const filters = parsePlatformDirectory(query);
@@ -53,6 +61,21 @@ async function GymDetail({ params, searchParams }: Props) {
           </div>)}
         </dl>
       </Card>
+      {viewOwner&&<Card className="min-w-0 space-y-3 rounded-2xl p-5">
+        <PanelHeading title="Registered owner identity" icon={<Building2 aria-hidden="true" />} />
+        {support?.owner?<div className="break-all text-sm"><p className="font-bold">{support.owner.full_name??"No display name"}</p><p>{support.owner.email??"No email on file"}</p></div>
+          :<p role="status" className="text-sm">{support?"No verified owner was recorded for this gym.":"Owner details could not be loaded."}</p>}
+      </Card>}
+      {viewNotes&&<Card className="min-w-0 space-y-3 rounded-2xl p-5">
+        <PanelHeading title="Internal support notes" icon={<Activity aria-hidden="true" />} />
+        {support?.notes?<>
+          <SupportNoteForm action={addPlatformSupportNote.bind(null,result.gym.id,randomUUID())}/>
+          {support.notes.length?<ul className="divide-y divide-border">{support.notes.map(note=><li key={note.id} className="py-3">
+            <time dateTime={note.created_at} className="text-xs text-muted-foreground">{utc.format(new Date(note.created_at))} UTC</time>
+            <p className="mt-1 whitespace-pre-wrap break-words text-sm">{note.body}</p>
+          </li>)}</ul>:<p className="text-sm text-muted-foreground">No support notes yet.</p>}
+        </>:<p role="status" className="text-sm">Support notes could not be loaded.</p>}
+      </Card>}
       {result.gym.activity !== null && <Card className="min-w-0 space-y-4 rounded-2xl p-4 sm:p-6">
         <PanelHeading title="Recent platform activity" icon={<Activity aria-hidden="true" />} />
         {result.gym.activity.length ? <ul className="divide-y divide-border">

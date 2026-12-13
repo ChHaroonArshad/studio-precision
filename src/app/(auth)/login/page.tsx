@@ -21,6 +21,7 @@ async function LoginMode({ searchParams }: LoginPageProps) {
     "password-updated": "Password updated. Sign in with your new password.",
     "recovery-expired": "This reset link is invalid or expired. Request a new link and open it in the browser where you asked for it.",
     "session-required": "Sign in to continue. If your session expired, sign in again.",
+    "application-suspended": "Your Studio Precision access is suspended. Contact support about restoring access.",
     "signed-out": "You’ve been signed out on this device.",
   };
   const notice = typeof params.status === "string" && Object.hasOwn(messages, params.status)

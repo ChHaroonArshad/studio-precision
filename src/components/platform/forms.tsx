@@ -80,23 +80,36 @@ export function StatusForm({ action, enable }: { action: Action; enable: boolean
   </form>;
 }
 
-export function AccountAccessForm({action,restore}:{action:Action;restore:boolean}) {
+export function AccountAccessForm({action,restore,application=false}:{action:Action;restore:boolean;application?:boolean}) {
   const [state,submit,pending]=useActionState(action,initialPlatformForm);
+  const scope=application?"application":"gym";
   return <form action={submit} aria-busy={pending} className="mt-3 grid gap-2">
     <p className="text-xs text-muted-foreground">{restore
-      ? "Restoring access does not recreate ended Trainer assignments or cancelled class bookings."
-      : "This suspends access in this gym. Existing revocation rules end Trainer assignments and release future class seats when applicable."}</p>
+      ? application?"Restoration makes existing eligible gym access available again. Gym-level holds still apply.":"Restoring access does not recreate ended Trainer assignments or cancelled class bookings."
+      : application?"This blocks Studio Precision access in all gyms. Memberships, past records and financial obligations are preserved."
+        :"This suspends access in this gym. Existing revocation rules end Trainer assignments and release future class seats when applicable."}</p>
     {restore ? <input type="hidden" name="reason" value="access_restored"/> :
       <label className="grid gap-1.5 text-sm font-bold">Reason<select name="reason" className={fieldClass} disabled={pending}>
         <option value="client_request">Client request</option><option value="policy_review">Policy review</option>
       </select></label>}
     <label className="flex items-center gap-2 text-sm font-semibold">
-      <input name="confirm" type="checkbox" value="yes" required disabled={pending} className="size-4 accent-sage-deep"/>Confirm this gym access change
+      <input name="confirm" type="checkbox" value="yes" required disabled={pending} className="size-4 accent-sage-deep"/>Confirm this {scope} access change
     </label>
     <Feedback state={state}/>
     <Button type="submit" className="w-fit" disabled={pending} variant="secondary">
-      {pending?"Saving…":restore?"Restore gym access":"Suspend gym access"}
+      {pending?"Saving…":`${restore?"Restore":"Suspend"} ${scope} access`}
     </Button>
+  </form>;
+}
+
+export function SupportNoteForm({action}:{action:Action}) {
+  const [state,submit,pending]=useActionState(action,initialPlatformForm);
+  return <form action={submit} className="space-y-3" aria-busy={pending}>
+    <label className="grid gap-1.5 text-sm font-bold">Operational support note
+      <textarea name="body" className={fieldClass} rows={3} maxLength={1200} required disabled={pending} />
+    </label>
+    <p className="text-xs text-muted-foreground">Use the minimum operational detail. Keep medical, payment and credential information out of platform notes.</p>
+    <Feedback state={state}/><Button type="submit" disabled={pending||state.status==="success"}>{pending?"Saving…":"Add support note"}</Button>
   </form>;
 }
 

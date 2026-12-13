@@ -93,7 +93,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   const challenges = new Map();
   const onboarding = { pending: new Map(), gyms: new Map(), invitations: new Map(), delivery: new Map(), signup: new Map() };
   const counts = { login: 0, refresh: 0, update: 0, logout: 0, membership: 0, members: 0,
-    memberInserts: 0, memberProfiles: 0, memberUpdates: 0, authRequests: 0, dataRequests: 0, brandingReads: 0,
+    memberInserts: 0, memberProfiles: 0, memberUpdates: 0, authRequests: 0, dataRequests: 0, applicationGateReads: 0, brandingReads: 0,
     settingsReads: 0, settingsWrites: 0, settingsDirectWrites: 0, planReads: 0, planInserts: 0, planUpdates: 0 };
   const directoryRows = structuredClone(initialDirectoryRows);
   const settingsRows = new Map();
@@ -115,6 +115,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   const crm = { leads: [], writes: 0, failure: null };
   const retention = { mode: "pending", scopes: [] };
   const branding = { rows: new Map(), writes: 0 };
+  const applicationHolds = new Set();
   const platform = {
     gyms: [], invites: new Map(), events: [], calls: 0, revoked: false, otpUsed: false,
     factorId: randomUUID(), challenge: randomUUID(),
@@ -320,7 +321,10 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   const server = createServer(async (request, response) => {
     const uri = new URL(request.url, origin);
     if (uri.pathname.startsWith("/auth/v1/")) counts.authRequests++;
-    if (uri.pathname.startsWith("/rest/v1/")) counts.dataRequests++;
+    // Authorization preflight is tracked separately from operational reads asserted by the scenarios.
+    const applicationGate = uri.pathname === "/rest/v1/rpc/application_account_available";
+    if (applicationGate) counts.applicationGateReads++;
+    else if (uri.pathname.startsWith("/rest/v1/")) counts.dataRequests++;
     const send = (status, body, headers = {}) => {
       response.writeHead(status, { "Content-Type": "application/json", "X-Supabase-Api-Version": "2024-01-01", ...headers });
       response.end(JSON.stringify(body));
@@ -330,6 +334,14 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
     const body = raw.length ? JSON.parse(Buffer.concat(raw).toString()) : {};
     const grant = uri.searchParams.get("grant_type");
     const auth = accessTokens.get(request.headers.authorization?.slice("Bearer ".length));
+
+    if (applicationGate) return auth ? send(200, !auth.user.is_anonymous && !applicationHolds.has(auth.user.id)) : fail(403,"42501");
+    if (uri.pathname === "/rest/v1/rpc/coaching_records") {
+      const fixture = tenantFixtures.get(auth?.user.email);
+      const authorized = fixture?.rows.some(row => row.gym_id === body.p_gym && row.role === body.p_role
+        && row.status === "active" && row.gyms.status === "active" && ["trainer","member"].includes(row.role));
+      return authorized ? send(200,{kind:"unavailable"}) : fail(403,"42501");
+    }
 
     if (uri.pathname === "/studio-test/invitation" && request.method === "POST") {
       const row = onboarding.invitations.get(body.id);
@@ -471,6 +483,10 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       const rows=assignmentRows.filter(row=>row.gym_id===gym && row.plan_id===filters.plan)
         .filter(row=>!filters.from || row.ends_before>=filters.from)
         .filter(row=>!filters.to || row.ends_before<=filters.to)
+        .filter(row=>!filters.status || filters.status==="all" || filters.status===(
+          row.access_state==="cancelled" || row.access_state==="suspended" ? row.access_state :
+            row.starts_on>today ? "upcoming" : row.ends_before<=today ? "expired" : "current"
+        ))
         .slice((page-1)*20,(page-1)*20+21)
         .map(row=>({...row,member:directoryRows.find(member=>member.id===row.member_id),balance:null}));
       return send(200,{timezone:"UTC",today,plans:options,invalid_selection,rows});
@@ -497,7 +513,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       return send(request.method === "POST" ? 201 : 200, row);
     }
 
-    const platformOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/platform_(access|dashboard|workspace|provision|manage_invitation|accept|gym_status|gym_detail|user_directory)$/)?.[1];
+    const platformOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/platform_(access|dashboard|workspace|provision|manage_invitation|accept|gym_status|gym_detail|user_directory|registered_count)$/)?.[1];
     if (platformOperation) {
       if (!auth || auth.user.is_anonymous) return fail(403,"42501");
       const isOperator = auth.user.email === tenantEmail("platform-operator") && !platform.revoked;
@@ -523,6 +539,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
         return send(200,"accepted");
       }
       if (!permissions.length || auth.aal !== "aal2") return fail(403,"42501");
+      if (platformOperation === "registered_count") return send(200,tenantFixtures.size);
       if (platformOperation === "user_directory") {
         if (!canListUsers) return fail(403,"42501");
         if (body.p_search !== "Directory" || body.p_status !== "active" || body.p_role !== "member" || body.p_gym !== "fixture-gym" || body.p_page !== 1) {
@@ -1939,6 +1956,8 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       }
     },
     tenantId(name) { return tenantFixtures.get(tenantEmail(name)).id; },
+    holdAccount(name) { applicationHolds.add(this.tenantId(name)); },
+    restoreAccount(name) { applicationHolds.delete(this.tenantId(name)); },
     get recoveryLink() { return recoveryLink; },
     revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; },
     suspend(name) {
@@ -2494,6 +2513,25 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     const readsBefore = auth.counts.dataRequests;
     assert.equal((await anonymous.request("/")).status, 200);
     assert.equal(auth.counts.dataRequests, readsBefore);
+  });
+
+  await scenario("denies existing sessions on application-wide hold and restores only verified gym access", async () => {
+    const name = "multiple";
+    const visitor = await signInTenant(name);
+    assert.equal((await visitor.request("/account")).status, 200);
+    const before = auth.counts.applicationGateReads;
+    auth.holdAccount(name);
+    try {
+      for (const path of ["/", "/account", "/profile", portal(gymA, "admin"), portal(gymB, "trainer")]) {
+        const result = await visitor.request(path);
+        assert.match(result.headers.get("location") ?? result.body, /\/login\?status=application-suspended/);
+      }
+      assert.ok(auth.counts.applicationGateReads > before, "App rechecks the existing session against the current hold");
+    } finally {
+      auth.restoreAccount(name);
+    }
+    assert.match((await visitor.request("/account")).body, /Choose a workspace/);
+    assertDenied(await visitor.request(portal(gymA, "member")), gymA);
   });
 
   function assertPortal(result, gym, role, heading = role === "Gym Admin" ? gym.name : role) {
@@ -4945,11 +4983,20 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     const day=calendarDateInZone("UTC");
     auth.settingsRows.set(gymA.id,{...auth.settingsRows.get(gymA.id),timezone:"UTC",currency:"USD"});
     auth.attendanceState.ready=true;
-    auth.attendanceRows.push({gym_id:gymA.id,member_id:activeMember.id,attendance_date:day,checked_in_at:day+"T10:00:00Z",timezone:"UTC"});
+    // The browser phase owns these in-memory day fixtures. Earlier HTTP scenarios may use the same date.
+    const earlierAttendance=auth.attendanceRows.filter(row=>row.gym_id!==gymA.id || row.attendance_date!==day);
+    auth.attendanceRows.splice(0,auth.attendanceRows.length,...earlierAttendance);
+    auth.attendanceRows.push({gym_id:gymA.id,member_id:activeMember.id,attendance_date:day,checked_in_at:day+"T10:00:00Z",
+      checked_out_at:day+"T10:35:00Z",session_tracked:true,timezone:"UTC"});
+    auth.attendanceRows.push({gym_id:gymA.id,member_id:attendanceOtherMember.id,attendance_date:day,checked_in_at:day+"T13:47:00Z",timezone:"UTC"});
+    auth.dashboardContexts.get(tenantEmail("dashboard-member")+gymA.id).context.member_id=activeMember.id;
     auth.assignmentState.ready=true;
     const termId=randomUUID();
+    const browserPlanId=randomUUID();
+    auth.planRows.push({id:browserPlanId,gym_id:gymA.id,name:"Browser lifecycle plan",duration_months:1,price_minor:1000,
+      currency:"USD",currency_minor_digits:2,status:"active"});
     auth.assignmentRows.push({id:termId,gym_id:gymA.id,member_id:activeMember.id,previous_id:null,
-      plan_name:"Browser lifecycle term",duration_months:1,price_minor:1000,currency:"USD",currency_minor_digits:2,
+      plan_id:browserPlanId,plan_name:"Browser lifecycle term",duration_months:1,price_minor:1000,currency:"USD",currency_minor_digits:2,
       starts_on:day,ends_before:membershipEndDate(day,1),access_state:"available",access_revision:0,access_changed_at:null});
     const receipt={...auth.billing.term,id:randomUUID(),obligation_id:auth.billing.term.id,receipt_number:"831",
       amount_minor:"500",method:"bank_transfer",reference:null,reversal_of:null,currency:"USD",memo:"Synthetic private note",
@@ -4972,9 +5019,12 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
         operations:{ profile:profile(gymA,activeMember),memberNumber:activeMember.member_number,
           attendance:`${base}/attendance?date=${day}&q=${activeMember.member_number}`,
           term:`${base}/memberships/${termId}`,trainer:`${base}/trainers/${auth.tenantId("trainer-assignment-a")}`,
+          suspendedTerms:`${base}/memberships?plan=${browserPlanId}&status=suspended`,
+          memberAttendance:`${portal(gymA,"member")}/attendance?from=${day}&to=${day}`,memberEmail:tenantEmail("dashboard-member"),
           schedule:`${base}/classes?session=${classId}`,newStart:classDate+"T11:00",receipt:`${base}/billing/${receipt.id}`,
           reports:`${base}/reports?from=${day}&to=${day}` },
-        onStage:value=>{ if (stage!=="startup") completedStages.push(stage); stage=value; } });
+        onStage:value=>{ if (stage!=="startup") completedStages.push(stage); stage=value; },
+        onBrowserErrors:categories=>diagnostics.emit("browser_errors",{categories}) });
       diagnostics.emit("browser_acceptance",{outcome:"pass",stage,completedStages:[...completedStages,stage]});
     } catch (error) {
       diagnostics.emit("browser_acceptance",{outcome:"failed",stage,completedStages});

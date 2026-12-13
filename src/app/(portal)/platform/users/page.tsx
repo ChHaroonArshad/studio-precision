@@ -14,7 +14,7 @@ import { Card } from "@/components/ui/card";
 import { requireAuthenticatedUser } from "@/lib/auth/require-user";
 import { readPlatformAccess } from "@/lib/platform/access";
 import { platformAccountStatus, platformFieldClass, platformTenantRole, platformUsersSchema } from "@/lib/platform/model";
-import { changeTenantAccountAccess,refreshAccountAccessMfa } from "../actions";
+import { changeApplicationAccess,changeTenantAccountAccess,refreshAccountAccessMfa } from "../actions";
 
 export const metadata: Metadata = { title: "Platform user directory", robots: { index: false, follow: false } };
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
@@ -47,11 +47,12 @@ async function Users({ searchParams }: Props) {
   }
   const pageHref = (n: number) => "/platform/users?" + new URLSearchParams({ q: search, status, role, gym, page: String(n) });
   const manage=access.permissions.includes("account_access");
+  const manageApplication=access.permissions.includes("identity_suspend");
 
   return <div className="mt-5 space-y-4">
-    {manage ? <Card className="p-4 sm:p-5"><details>
+    {manage||manageApplication ? <Card className="p-4 sm:p-5"><details>
       <summary className="cursor-pointer rounded-sm font-bold text-sage-deep focus-visible:outline-2">Refresh authenticator verification</summary>
-      <p className="mb-3 mt-2 text-sm text-muted-foreground">Verify a security code within ten minutes of changing gym access.</p>
+      <p className="mb-3 mt-2 text-sm text-muted-foreground">Verify a security code within ten minutes of changing access.</p>
       <MfaForm action={refreshAccountAccessMfa}/>
     </details></Card> : null}
     <Card className="p-4 sm:p-5">
@@ -75,13 +76,18 @@ async function Users({ searchParams }: Props) {
             <div className="min-w-0"><h2 className="font-extrabold [overflow-wrap:anywhere]">{account.full_name ?? "No display name"}</h2>
               <p className="break-all text-sm">{account.email ?? "No email on file"}</p>
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <Badge variant={account.status === "active" ? "sage" : "gold"} className="capitalize">{account.status}</Badge>
+                <Badge variant={account.status === "active" ? "sage" : "gold"} className="capitalize">{account.application_suspended?"Application suspended":account.status}</Badge>
                 <span className="text-xs">{account.email_verified ? "Email verified" : "Email unverified"}</span>
-              </div></div>
+              </div>
+              {manageApplication&&account.application_revision!=null&&account.id!==user.id ? <details className="my-2 rounded-lg border border-border p-3">
+                <summary className="cursor-pointer text-sm font-semibold text-sage-deep">{account.application_suspended?"Restore application access":"Review application suspension"}</summary>
+                <AccountAccessForm action={changeApplicationAccess.bind(null,account.id,account.application_revision,!account.application_suspended)}
+                  restore={Boolean(account.application_suspended)} application />
+              </details>:null}</div>
             <div><h3 className="text-xs font-bold text-muted-foreground">Tenant memberships ({account.membership_count})</h3>
               <ul className="mt-1 space-y-1 text-sm">{account.memberships.map(m => <li key={m.gym_id} className="[overflow-wrap:anywhere]">
                 <Link href={`/platform/gyms/${m.gym_id}`} prefetch={false} className="rounded-sm font-bold text-sage-deep underline-offset-4 hover:underline focus-visible:outline-2">{m.gym_name}</Link>
-                <span> · {labels[m.role]} · {m.suspension_revision ? "Application suspended" : m.status}{m.gym_status === "suspended" ? " · Gym suspended" : ""}</span>
+                <span> · {labels[m.role]} · {m.suspension_revision ? "Gym access suspended" : m.status}{m.gym_status === "suspended" ? " · Gym suspended" : ""}</span>
                 {manage && account.id!==user.id && (m.status==="active" || m.suspension_revision) ? <details className="my-2 rounded-lg border border-border p-3">
                   <summary className="cursor-pointer font-semibold text-sage-deep">{m.suspension_revision?"Review restoration":"Review suspension"}</summary>
                   <AccountAccessForm action={changeTenantAccountAccess.bind(null,m.gym_id,account.id,m.suspension_revision??null)}

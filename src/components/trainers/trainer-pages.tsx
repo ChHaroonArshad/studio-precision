@@ -1,5 +1,6 @@
 import { ArrowDownRight, ArrowUpRight, CalendarDays, ClipboardList, Dumbbell, Search, UserRoundCheck, UserRoundCog, UsersRound } from "lucide-react";
 import Link from "next/link";
+import { CoachingPanel } from "@/components/coaching/coaching-panel";
 
 import { memberInitials, MemberStatus } from "@/components/members/member-identity";
 import { OperationHeader, PanelHeading } from "@/components/operations/page-header";
@@ -220,7 +221,7 @@ export async function TrainerWorkspace({ membership, supabase, firstName, search
   </PortalShell>;
 }
 
-export async function TrainerMemberDetails({ membership, supabase, memberId }: GymContext & { memberId: string }) {
+export async function TrainerMemberDetails({ membership, supabase, memberId, coachingBefore }: GymContext & { memberId: string; coachingBefore?: string }) {
   const { gymId, gymName } = membership;
   const result = await readTrainerAssignments(supabase, gymId, { memberId, limit: 1 });
   const member = result.kind === "ready" ? result.rows[0] : undefined;
@@ -240,5 +241,7 @@ export async function TrainerMemberDetails({ membership, supabase, memberId }: G
           </Card>
         </OperationReveal>
       )}
+    {member ? <CoachingPanel context={{ gymId, role: "trainer", memberId }} supabase={supabase}
+      historyHref={trainerMemberHref(gymId, memberId)} before={coachingBefore} /> : null}
   </PortalShell>;
 }

@@ -2,6 +2,7 @@ import { connection } from "next/server";
 
 import { roleForPortal } from "@/config/portals";
 import { requireGymRole } from "@/lib/auth/gym-access";
+import { readApplicationAccount } from "@/lib/auth/require-user";
 
 export const maxDuration = 30;
 
@@ -41,7 +42,15 @@ export async function GET(request: Request, { params }: { params: Promise<{ gymI
       };
       const update = () => enqueue("event: refresh\ndata: {}\n\n");
       const stop = () => cleanup();
-      const heartbeat = setInterval(() => enqueue(": heartbeat\n\n"), 10000);
+      let checking = false;
+      const heartbeat = setInterval(async () => {
+        if (checking || !active) return;
+        checking = true;
+        const account = await readApplicationAccount(client);
+        checking = false;
+        if (account !== "active") stop();
+        else enqueue(": heartbeat\n\n");
+      }, 5000);
       const lifetime = setTimeout(stop, 22000);
       cleanup = (close = true) => {
         if (!active) return;

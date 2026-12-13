@@ -16,6 +16,15 @@ export type AuthenticatedUser = {
   supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>;
 };
 
+export async function readApplicationAccount(supabase: AuthenticatedUser["supabase"]) {
+  try {
+    const { data, error } = await supabase.rpc("application_account_available");
+    return error || typeof data !== "boolean" ? "unavailable" : data ? "active" : "suspended";
+  } catch {
+    return "unavailable";
+  }
+}
+
 export async function readAccountUser(client?: AuthenticatedUser["supabase"]) {
   try {
     const supabase = client ?? await createServerSupabaseClient();
@@ -27,6 +36,9 @@ export async function readAccountUser(client?: AuthenticatedUser["supabase"]) {
     if (error || !data.user || data.user.id !== session.userId || data.user.is_anonymous) {
       return { kind: "missing" } as const;
     }
+    const account = await readApplicationAccount(supabase);
+    if (account === "suspended") return { kind: "suspended" } as const;
+    if (account === "unavailable") return { kind: "unavailable" } as const;
 
     const metadata = data.user.user_metadata;
     const names: unknown[] = [metadata?.first_name, metadata?.full_name, metadata?.name];
@@ -42,6 +54,7 @@ export async function readAccountUser(client?: AuthenticatedUser["supabase"]) {
 export async function requireAuthenticatedUser() {
   const user = await readAccountUser();
   if (user.kind === "missing") redirect("/login?status=session-required");
+  if (user.kind === "suspended") redirect("/login?status=application-suspended");
   if (user.kind === "recovery") redirect("/update-password");
   if (user.kind === "recovery-expired") redirect(recoveryExpiredPath);
   return user;

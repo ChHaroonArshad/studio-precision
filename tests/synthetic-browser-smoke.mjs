@@ -17,7 +17,7 @@ async function waitFor(read, label, timeout = 25000) {
   throw new Error("Synthetic browser timed out at " + label);
 }
 
-export async function verifySyntheticBrowser({ origin, workspace, invitedPath, attendanceSettingsPath, memberIntakePath, operations, email, password, onStage }) {
+export async function verifySyntheticBrowser({ origin, workspace, invitedPath, attendanceSettingsPath, memberIntakePath, operations, email, password, onStage, onBrowserErrors }) {
   assert.equal(new URL(origin).hostname,"127.0.0.1");
   assert(/^\/signup\/join#[a-f0-9]{64}$/.test(invitedPath));
   const executable = ["C:/Program Files/Google/Chrome/Application/chrome.exe",
@@ -47,11 +47,26 @@ export async function verifySyntheticBrowser({ origin, workspace, invitedPath, a
     socket = new WebSocket(endpoint);
     await waitFor(()=>socket.readyState===WebSocket.OPEN,"browser connection");
     const pending = new Map();
-    let next=0, errors=0;
+    let next=0, errors=0, browserStage="startup";
+    const errorCategories=new Map();
+    const enter=value=>{ browserStage=value; onStage(value); };
     socket.addEventListener("message",event=>{
       const reply=JSON.parse(event.data);
       if (reply.id) pending.get(reply.id)?.(reply);
-      if (reply.method==="Runtime.exceptionThrown" || (reply.method==="Runtime.consoleAPICalled"&&reply.params.type==="error")) errors++;
+      const exception=reply.method==="Runtime.exceptionThrown";
+      if (exception || (reply.method==="Runtime.consoleAPICalled"&&reply.params.type==="error")) {
+        errors++;
+        const details=reply.params.exceptionDetails;
+        const description=exception ? details?.exception?.description ?? details?.text ?? "" :
+          reply.params.args.map(arg=>arg.description ?? (typeof arg.value==="string" ? arg.value : "")).join(" ");
+        // Export a fixed category and runner stage without exposing messages, URLs or arguments.
+        const category=/hydrat|react error #(?:418|423|425)/i.test(description) ? "hydration"
+          : /network|failed to fetch|net::/i.test(description) ? "network"
+            : /unhandled|promise rejection/i.test(description) ? "promise"
+              : exception ? "exception" : "console_error";
+        const key=browserStage+":"+category;
+        errorCategories.set(key,(errorCategories.get(key)??0)+1);
+      }
     });
     const send = (method,params={})=>new Promise((resolve,reject)=>{
       const id=++next;
@@ -90,6 +105,13 @@ export async function verifySyntheticBrowser({ origin, workspace, invitedPath, a
       field.dispatchEvent(new Event('change',{bubbles:true}));
       return true;
     })()`),"Expected field "+name);
+    const signIn=async(path,address)=>{
+      await go(path,"Email address");
+      await fill("email",address);
+      await fill("password",password);
+      assert(await evaluate('(() => {const form=document.querySelector("input[name=password]")?.form; if(!form)return false; form.requestSubmit();return true})()'));
+      await waitFor(()=>evaluate('location.pathname !== "/login"'),"Synthetic sign-in");
+    };
     const layout=async()=>{
       for(const [width,height] of [[1440,900],[768,1024],[390,844]]) {
         await send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:width===390});
@@ -104,53 +126,64 @@ export async function verifySyntheticBrowser({ origin, workspace, invitedPath, a
     await send("Runtime.enable");
     await send("Network.enable");
     await send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
-    onStage("invitation_hydration");
+    enter("invitation_hydration");
     await go(invitedPath,"Create invited account");
     await waitFor(()=>evaluate('document.querySelector("input[name=token]")?.value.length === 64 && !location.hash'),"Invitation hydration");
     assert(await evaluate('matchMedia("(prefers-reduced-motion: reduce)").matches'));
-    onStage("invitation_layout_and_focus");
+    enter("invitation_layout_and_focus");
     await layout();
-    onStage("attendance_admin_authentication");
-    await go(attendanceSettingsPath,"Email address");
-    await fill("email",email);
-    await fill("password",password);
-    assert(await evaluate('(() => {const form=document.querySelector("input[name=password]")?.form; if(!form)return false; form.requestSubmit();return true})()'));
-    await waitFor(()=>evaluate('location.pathname !== "/login"'),"Synthetic Gym Admin sign-in");
-    onStage("attendance_settings");
+    enter("attendance_admin_authentication");
+    await signIn(attendanceSettingsPath,email);
+    enter("attendance_settings");
     await go(attendanceSettingsPath,"Save attendance settings");
-    onStage("attendance_layout_and_focus");
+    enter("attendance_layout_and_focus");
     await layout();
-    onStage("receipt_issuer_settings");
+    enter("receipt_issuer_settings");
     await visible("Save receipt issuer");
     assert.equal(await evaluate('document.querySelector("input[name=issuer]")?.value'),"Fixture Gym Ltd");
-    onStage("member_intake_layout_and_focus");
+    enter("member_intake_layout_and_focus");
     await go(memberIntakePath,"Operational contact");
     assert(await evaluate('!!document.querySelector("input[name=contactEmail]")?.labels?.length'));
     assert(await evaluate('!!document.querySelector("input[name=contactPhone]")?.labels?.length'));
     await layout();
-    onStage("member_archive_confirmation");
+    enter("member_archive_confirmation");
     await go(operations.profile,"Archive member");
     assert(await evaluate(`(() => { const item=[...document.querySelectorAll('summary')].find(el=>el.textContent.trim()==='Archive member');
       item?.click();return !!item?.parentElement.querySelector('textarea[name=reason]:required') && item.parentElement.open; })()`));
-    onStage("membership_access_controls");
+    enter("membership_access_controls");
     await go(operations.term,"Membership access");
     await visible("Suspend access");
     assert(await evaluate('document.body.innerText.includes("Stored term") && document.body.innerText.includes("Expiry (exclusive)")'));
-    onStage("trainer_profile_fields");
+    enter("membership_transition_and_filter");
+    await fill("action","suspend");
+    await visible("Suspension blocks new access");
+    await fill("reason","Synthetic browser lifecycle verification");
+    assert(await evaluate(`(() => {
+      const field=document.querySelector('input[name=confirm]');
+      if (!field || !field.form) return false;
+      field.click();
+      field.form.requestSubmit();
+      return true;
+    })()`));
+    await visible("Membership access updated");
+    await go(operations.suspendedTerms,"Membership register");
+    await visible("Browser lifecycle term");
+    assert.equal(await evaluate('document.querySelector("select[name=status]")?.value'),"suspended");
+    enter("trainer_profile_fields");
     await go(operations.trainer,"Save trainer profile");
     assert(await evaluate('!!document.querySelector("input[name=specialty]")?.labels?.length && !!document.querySelector("textarea[name=qualifications]")?.labels?.length'));
-    onStage("booked_class_reschedule_form");
+    enter("booked_class_reschedule_form");
     await go(operations.schedule,"Confirmed bookings stay in place");
-    onStage("booked_class_reschedule_submit");
+    enter("booked_class_reschedule_submit");
     await fill("start",operations.newStart);
     assert(await evaluate(`(() => {const form=document.querySelector('input[name=start]')?.form; if (!form || !form.reportValidity()) return false;
       form.requestSubmit();return true})()`));
-    onStage("booked_class_reschedule_feedback");
+    enter("booked_class_reschedule_feedback");
     await visible("Confirmed bookings were kept");
-    onStage("booked_class_reschedule_persistence");
+    enter("booked_class_reschedule_persistence");
     await go(operations.schedule,"Confirmed bookings stay in place");
     await waitFor(()=>evaluate(`document.querySelector('input[name=start]')?.value===${JSON.stringify(operations.newStart)}`),"Saved reschedule time");
-    onStage("attendance_screen_and_csv");
+    enter("attendance_screen_and_csv");
     await go(operations.attendance,"Attendance log");
     await waitFor(()=>evaluate('!!document.querySelector(\'ul[aria-label="Recorded check-ins"]\')'),"Attendance entries");
     await visible(operations.memberNumber);
@@ -159,7 +192,7 @@ export async function verifySyntheticBrowser({ origin, workspace, invitedPath, a
     assert(csv[1].includes(operations.memberNumber));
     assert.match(csv[1],/T10:00:00Z/);
     assert.doesNotMatch(csv[1],/DIR-B|Other gym fixture/);
-    onStage("receipt_correction_and_print");
+    enter("receipt_correction_and_print");
     await go(operations.receipt,"Partially reversed");
     await visible("14 Synthetic Avenue");
     assert(await evaluate('document.body.innerText.includes("Total corrected") && document.body.innerText.includes("Synthetic private note")'));
@@ -167,7 +200,7 @@ export async function verifySyntheticBrowser({ origin, workspace, invitedPath, a
     assert(await evaluate('!document.body.innerText.includes("Synthetic private note") && document.body.innerText.includes("14 Synthetic Avenue")'));
     const pdf=await send("Page.printToPDF",{printBackground:true});
     assert.equal(Buffer.from(pdf.data,"base64").subarray(0,5).toString(),"%PDF-");
-    onStage("report_screen_csv_and_print");
+    enter("report_screen_csv_and_print");
     await send("Emulation.setEmulatedMedia",{media:"screen",features:[{name:"prefers-reduced-motion",value:"reduce"}]});
     await go(operations.reports,"Net recorded collections");
     assert(await evaluate('document.querySelector("[data-print-document]")?.innerText.includes("3.00")'));
@@ -176,7 +209,19 @@ export async function verifySyntheticBrowser({ origin, workspace, invitedPath, a
     assert.match(report[1],/net[^\r\n]*USD[^\r\n]*,300(?:\r?\n|$)/);
     await send("Emulation.setEmulatedMedia",{media:"print",features:[{name:"prefers-reduced-motion",value:"reduce"}]});
     assert(await evaluate('document.querySelector("[data-print-document]")?.innerText.includes("3.00")'));
-    onStage("console");
+    enter("report_pdf_generation");
+    const reportPdf=await send("Page.printToPDF",{printBackground:true});
+    assert.equal(Buffer.from(reportPdf.data,"base64").subarray(0,5).toString(),"%PDF-");
+    enter("member_attendance_checkout_and_privacy");
+    await send("Emulation.setEmulatedMedia",{media:"screen",features:[{name:"prefers-reduced-motion",value:"reduce"}]});
+    await send("Network.clearBrowserCookies");
+    await signIn(operations.memberAttendance,operations.memberEmail);
+    await go(operations.memberAttendance,"Your attendance");
+    await waitFor(()=>evaluate(`document.querySelector('ol[aria-label="Your check-ins"] li')?.innerText.includes("35 min")`),"Owned visit duration");
+    assert.equal(await evaluate(`document.querySelectorAll('ol[aria-label="Your check-ins"] li').length`),1);
+    await layout();
+    enter("console");
+    if (errors > 0) onBrowserErrors?.(Object.fromEntries(errorCategories));
     assert.equal(errors,0,"Expected no browser console errors");
   } finally {
     socket?.close();

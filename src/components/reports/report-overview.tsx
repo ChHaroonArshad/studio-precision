@@ -136,6 +136,24 @@ export function ReportOverview({report}:{report:GymReport}) {
             <td className="text-right font-bold tabular-nums">{number(plan.members)}</td>
           </tr>)}</tbody>
         </table>:<p className="text-sm text-muted-foreground">No active plans at the close of this period.</p>}
+        <div className="space-y-3 border-t border-border pt-4">
+          <h3 className="font-extrabold">Monthly membership attrition</h3>
+          <p className="text-sm text-muted-foreground">Of the distinct members eligible when the gym-local month opened, this is the share who were no longer eligible at the close. New entrants are excluded. A plan filter selects the opening cohort. Switching to another eligible plan counts as retained.</p>
+          {report.attrition === undefined ? <p className="text-sm text-muted-foreground">Monthly attrition is unavailable.</p>
+            : report.attrition.length === 0 ? <p className="text-sm text-muted-foreground">Select a period containing a complete calendar month.</p>
+              : <ol className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{report.attrition.map(row => <li key={row.month} className="rounded-xl border border-border p-3">
+                <h4 className="text-sm font-bold">{formatMembershipDate(row.month)} – {formatMembershipDate(row.through)}</h4>
+                <p className="my-2 font-extrabold tabular-nums">{row.attrition_percent === null ? "No eligible opening members" : `${row.attrition_percent}% attrition`}</p>
+                <dl className="grid grid-cols-2 gap-2 text-sm tabular-nums">
+                  <div><dt>Opening cohort</dt><dd className="font-semibold">{row.opening}</dd></div>
+                  <div><dt>Retained</dt><dd className="font-semibold">{row.retained}</dd></div>
+                  <div><dt>Suspended</dt><dd className="font-semibold">{row.suspended}</dd></div>
+                  <div><dt>Cancelled</dt><dd className="font-semibold">{row.cancelled}</dd></div>
+                  <div><dt>Expired</dt><dd className="font-semibold">{row.expired}</dd></div>
+                  <div><dt>Archived</dt><dd className="font-semibold">{row.archived}</dd></div>
+                </dl>
+              </li>)}</ol>}
+        </div>
       </Panel>
     </OperationReveal>
 

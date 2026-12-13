@@ -5,6 +5,10 @@ import { isCalendarDate } from "@/lib/memberships/dates";
 
 const date = z.string().refine(isCalendarDate);
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+export const membershipAttrition = z.array(z.object({
+  month: date, through: date, opening: count, retained: count, suspended: count, cancelled: count, expired: count, archived: count,
+  attrition_percent: z.number().min(0).max(100).nullable(),
+})).max(12);
 
 export const attendanceTotalsSchema = z.object({
   visits: count, completed: count, open: count, known_durations: count, unknown_durations: count,
@@ -55,6 +59,7 @@ export const reportSchema = z.discriminatedUnion("kind", [
       gross:unsignedMinor,reversed:unsignedMinor,net:signedMinor,
     })).optional(),
     monthly:z.array(z.object({month:date,currency:money.shape.currency,digits:money.shape.digits,net:signedMinor})).optional(),
+    attrition: membershipAttrition.optional(),
   }),
 ]);
 

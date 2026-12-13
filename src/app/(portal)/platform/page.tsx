@@ -29,9 +29,10 @@ async function PlatformContent({ searchParams }: Props) {
     const search = typeof q === "string" ? q.trim().slice(0,80) : "";
     const pageNumber = typeof page === "string" && /^[1-9]\d{0,2}$/.test(page) ? Math.min(Number(page),101) : 1;
     const filters=parsePlatformDirectory(query);
-    const dashboard=filters?await readPlatformDashboard(user,search,pageNumber,filters):null;
+    const [dashboard, identities]=await Promise.all([filters?readPlatformDashboard(user,search,pageNumber,filters):null,
+      user.supabase.rpc("platform_registered_count",{},{get:true})]);
     if (dashboard?.kind==="ready"&&filters) return <PlatformWorkspace data={dashboard.data} permissions={access.permissions}
-      search={search} page={pageNumber} filters={filters} />;
+      search={search} page={pageNumber} filters={filters} identities={!identities.error&&Number.isSafeInteger(identities.data)&&identities.data>=0?identities.data:null} />;
     if (!filters||dashboard?.kind==="invalid") return <>
       <OperationHeader gym="Platform administration" title="Gym directory" detail="Review and update the directory filters." emblem={<ShieldCheck />} />
       <Card className="mt-5 space-y-2 p-4">

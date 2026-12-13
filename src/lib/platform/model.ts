@@ -3,7 +3,8 @@ import { z } from "zod";
 import { gymSettingsSchema } from "@/lib/gyms/settings";
 import { parseReportRange } from "@/lib/reports/model";
 
-export const platformPermission = z.enum(["overview", "provision", "gym_status", "audit", "identity_directory", "account_access"]);
+export const platformPermission = z.enum(["overview", "provision", "gym_status", "audit", "identity_directory", "account_access",
+  "identity_suspend", "owner_identity", "support_notes"]);
 export const platformAccessSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("ready"), permissions: z.array(platformPermission) }),
   z.object({ kind: z.literal("step_up") }),
@@ -71,12 +72,17 @@ export const platformTenantRole = z.enum(["gym_admin", "trainer", "member"]);
 export const platformUsersSchema = z.array(z.object({
   id, full_name: z.string().nullable(), email: z.string().nullable(), email_verified: z.boolean(),
   status: platformAccountStatus, membership_count: count,
+  application_suspended: z.boolean().optional(), application_revision: count.nullish(),
   memberships: z.array(z.object({
     gym_id: id, gym_name: z.string(), role: platformTenantRole,
     status: z.enum(["active", "revoked"]), gym_status: gymState,
     suspension_revision:z.number().int().positive().nullish(),
   })).max(12),
 })).max(21);
+export const platformGymSupportSchema = z.object({
+  owner: z.object({full_name:z.string().nullable(),email:z.string().nullable()}).nullable(),
+  notes: z.array(z.object({id,actor_id:id,body:z.string(),created_at:instant})).max(20).nullable(),
+});
 
 export const provisionFields = gymSettingsSchema.pick({ displayName: true, timezone: true, currency: true }).extend({
   request: id, slug: z.string().trim().max(80).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "Use lowercase letters, numbers and single hyphens."),

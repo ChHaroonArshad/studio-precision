@@ -12,7 +12,7 @@ registerHooks({
     return next(specifier, context);
   },
 });
-const { buildFrequencyCsv, encodeCsvCell } = await import("../src/lib/reports/csv.ts");
+const { buildFrequencyCsv, buildReportCsv, encodeCsvCell } = await import("../src/lib/reports/csv.ts");
 
 test("CSV text stays literal across spreadsheet formula prefixes and Unicode normalization", () => {
   for (const input of ["=1", " +12", "-123", "@name", "\u200b=1", "\uff1d1", "\t=1", "\ufeff-1"]) {
@@ -37,4 +37,18 @@ test("attendance totals leave duration unknown when no visit was completed", () 
   assert.match(text, /"Unknown durations","",2/);
   assert.match(text, /"Total known minutes","","Unknown"/);
   assert.match(text, /"Average known minutes","","Unknown"/);
+});
+
+test("monthly attrition export keeps the opening cohort, separate exit counts and a blank zero-denominator rate", () => {
+  const csv = buildReportCsv({
+    from:"2024-02-01", to:"2024-03-31", membership:{}, attendance:0, plans:[], trend:[], money:[],
+    plan:"scope",
+    attrition:[
+      {month:"2024-02-01",through:"2024-02-29",opening:6,retained:2,suspended:1,cancelled:1,expired:1,archived:1,attrition_percent:66.67},
+      {month:"2024-03-01",through:"2024-03-31",opening:0,retained:0,suspended:0,cancelled:0,expired:0,archived:0,attrition_percent:null},
+    ],
+  });
+  assert.match(csv, /"suspended","2024-02-01","2024-02-29","","",1/);
+  assert.match(csv, /"attrition_percent","2024-02-01","2024-02-29","","",66\.67/);
+  assert.match(csv, /"attrition_percent","2024-03-01","2024-03-31","","",""/);
 });

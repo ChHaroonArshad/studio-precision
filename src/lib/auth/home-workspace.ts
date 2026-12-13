@@ -9,6 +9,7 @@ import { recoveryExpiredPath } from "./recovery-url";
 export async function homeWorkspace(supabase: AuthenticatedUser["supabase"]) {
   const user = await readAccountUser(supabase);
   if (user.kind === "missing") return null;
+  if (user.kind === "suspended") return "/login?status=application-suspended";
   if (user.kind === "recovery") return "/update-password";
   if (user.kind === "recovery-expired") return recoveryExpiredPath;
   if (user.kind === "unavailable") return "/account";

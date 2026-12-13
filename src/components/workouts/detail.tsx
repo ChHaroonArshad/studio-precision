@@ -1,5 +1,6 @@
 import { ArrowRight, Check, Dumbbell } from "lucide-react";
 import Link from "next/link";
+import { CoachingPanel } from "@/components/coaching/coaching-panel";
 
 import { workoutAction } from "@/app/(portal)/gyms/[gymId]/[portal]/workouts/actions";
 import { OperationHeader, PanelHeading } from "@/components/operations/page-header";
@@ -76,7 +77,9 @@ function WorkoutProgress({ workout, logs, gymId, role }: { workout: Workout; log
   </Card>;
 }
 
-export async function WorkoutDetail({ membership,supabase,workoutId }: { membership: GymMembership; supabase: AuthenticatedUser["supabase"]; workoutId: string }) {
+export async function WorkoutDetail({ membership,supabase,workoutId,coachingBefore }: {
+  membership: GymMembership; supabase: AuthenticatedUser["supabase"]; workoutId: string; coachingBefore?: string;
+}) {
   const { gymId,gymName,role } = membership;
   const result = await readWorkouts(supabase,gymId,{ id:workoutId });
   const workout = result.kind === "ready" ? result.rows[0] : undefined;
@@ -99,6 +102,8 @@ export async function WorkoutDetail({ membership,supabase,workoutId }: { members
         </Card>:null}
         {workout.notes ? <Card className="space-y-2 rounded-2xl p-4 sm:p-5"><PanelHeading title="Trainer notes" icon={<Dumbbell aria-hidden="true" />} /><p className="text-sm whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{workout.notes}</p></Card> : null}
         {logs?.kind === "ready" ? <WorkoutProgress workout={workout} logs={logs.rows} gymId={gymId} role={role} /> : logs ? <WorkoutReadFailure kind={logs.kind} /> : null}
+        {role === "trainer" || role === "member" ? <CoachingPanel context={{ gymId, role, memberId: workout.member_id, workoutId }} supabase={supabase}
+          historyHref={gymPortalHref(gymId, role) + "/workouts/" + workoutId} before={coachingBefore} /> : null}
         <section aria-labelledby="workout-prescription">
           <PanelHeading id="workout-prescription" title="Exercise prescription" detail="Exercises are presented in training order." icon={<Dumbbell aria-hidden="true" />} />
           <ol className="mt-3 grid min-w-0 gap-4 md:grid-cols-2">{workout.prescription.map((exercise,index) => <li key={exercise.position} className="min-w-0">

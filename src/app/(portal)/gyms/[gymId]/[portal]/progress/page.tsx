@@ -5,6 +5,8 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { z } from "zod";
 import { ProgressWorkspace } from "@/components/progress/workspace";
+import { CoachingPanel } from "@/components/coaching/coaching-panel";
+import { coachingCursor } from "@/lib/coaching/model";
 import { OperationHeader } from "@/components/operations/page-header";
 import { PortalAccessMessage } from "@/components/portal/portal-access-message";
 import { PortalShell } from "@/components/portal/portal-shell";
@@ -27,8 +29,9 @@ async function Content({ params, searchParams }: Props) {
   const gym = access.membership.gymId;
   const root = gymPortalHref(gym, role);
   const page = progressPage(query.page);
+  const memberId = role === "trainer" ? z.uuid().safeParse(query.member).data : undefined;
   const { data, error } = await access.supabase.rpc("member_progress_board", {
-    p_gym: gym, p_role: role, p_member: role === "trainer" ? z.uuid().safeParse(query.member).data ?? null : null,
+    p_gym: gym, p_role: role, p_member: memberId ?? null,
     p_offset: (page - 1) * 12,
   });
   const decoded = progressBoard.safeParse(data);
@@ -41,6 +44,8 @@ async function Content({ params, searchParams }: Props) {
       : <p role="alert" className="mt-5 rounded-xl border border-border bg-surface-raised p-5">
         Progress is currently unavailable. Refresh the page to try again.
       </p>}
+    {role === "member" ? <CoachingPanel context={{ gymId: gym, role }} supabase={access.supabase}
+      historyHref={root + "/progress"} before={coachingCursor.safeParse(query.coachingBefore).data} /> : null}
   </PortalShell>;
 }
 
