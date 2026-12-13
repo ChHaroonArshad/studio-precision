@@ -26,6 +26,12 @@ export const plansSchema = librarySchema.extend({
     assignments: z.array(z.object({ id: z.uuid(), version, starts_on: z.iso.date(), full_name: z.string() })),
   }).nullable(),
 });
+export const nutritionWeekSchema = z.object({
+  from:z.iso.date(),through:z.iso.date(),days_logged:z.number().int().min(0).max(7),
+  totals:nutrientValues.extend({water:decimal}),
+});
+export type NutritionWeek = z.infer<typeof nutritionWeekSchema>;
+
 export const diarySchema = librarySchema.extend({
   member: z.uuid().nullable(), members: z.array(member), day: z.iso.date(), today: z.iso.date(),
   items: z.array(z.object({ id: z.uuid(), meal: z.enum([...nutritionMeals, "water"]), food: food.nullable(), portion: decimal, version })).default([]),

@@ -1,6 +1,17 @@
 import { createHash } from "node:crypto";
 import { reconciledSubscriptionInvoice, verifySubscriptionEvent } from "../src/lib/payments/stripe-subscription-protocol.ts";
 
+// Pass a connection to the restricted worker in the disposable database.
+export async function enqueueSubscriptionEvidence(client, { gym, member, period }, endpoint, raw, signature, now) {
+  const event=verifySubscriptionEvent(raw,signature,endpoint,now);
+  if (!event) return "rejected";
+  if (!["invoice.paid","invoice.payment_failed","invoice.voided"].includes(event.type)) return "observed";
+  const result=await client.query("select studio_private.enqueue_synthetic_recurring_event($1,$2,$3,$4,$5,$6,$7) as outcome",[
+    gym,member,period,event.data.object.id,event.id,event.type,createHash("sha256").update(raw).digest("hex"),
+  ]);
+  return result.rows[0]?.outcome;
+}
+
 // A disposable simulator for one synthetic endpoint. It has no provider transport or ledger.
 export function createSubscriptionSimulation({ account, secrets, approvedCycles }) {
   const endpoint = { expectedAccount: account, secrets: [...secrets] };

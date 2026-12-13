@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import test from "node:test";
 import { reconciledSubscriptionInvoice, stripeApiVersion, subscriptionCancellation, subscriptionCheckout,
   subscriptionPaymentMethodPortal, verifySubscriptionEvent } from "../src/lib/payments/stripe-subscription-protocol.ts";
 import { stripeInvoiceFixture } from "./fixtures/stripe-invoice.mjs";
-import { createSubscriptionSimulation } from "../scripts/stripe-subscription-simulator.mjs";
+import { createSubscriptionSimulation, enqueueSubscriptionEvidence } from "../scripts/stripe-subscription-simulator.mjs";
 
 const now = 1796280000;
 const account = "acct_FixtureA";
@@ -23,6 +23,20 @@ function event(fields = {}) {
 function signature(body, time = now, key = secret) {
   return `t=${time},v1=${createHmac("sha256",key).update(`${time}.`).update(body).digest("hex")}`;
 }
+
+test("bridges only verified invoice metadata and a content hash to the durable inbox", async () => {
+  const scope={gym:uuid(1),member:uuid(2),period:uuid(3)};
+  const body=event();
+  const calls=[];
+  const client={async query(sql,params) { calls.push({sql,params}); return {rows:[{outcome:"queued"}]}; }};
+  assert.equal(await enqueueSubscriptionEvidence(client,scope,endpoint,body,signature(body,now,rotated),now),"queued");
+  assert.equal(await enqueueSubscriptionEvidence(client,scope,endpoint,body,signature(body,now-301),now),"rejected");
+  const unrelated=event({type:"checkout.session.completed",data:{object:{id:"cs_test_DemoSession"}}});
+  assert.equal(await enqueueSubscriptionEvidence(client,scope,endpoint,unrelated,signature(unrelated),now),"observed");
+  assert.equal(calls.length,1);
+  assert.deepEqual(calls[0].params,[scope.gym,scope.member,scope.period,"in_InvoiceFixture","evt_TestFixture","invoice.paid",
+    createHash("sha256").update(body).digest("hex")]);
+});
 
 test("authenticates exact webhook bytes and supports endpoint secret rotation", () => {
   const body = event();

@@ -12,7 +12,7 @@ import { PortalShell } from "@/components/portal/portal-shell";
 import { Skeleton } from "@/components/ui/skeleton";
 import { gymPortalHref, roleForPortal } from "@/config/portals";
 import { requireGymRole } from "@/lib/auth/gym-access";
-import { diarySchema, librarySchema, plansSchema } from "@/lib/nutrition/model";
+import { diarySchema, librarySchema, nutritionWeekSchema, plansSchema } from "@/lib/nutrition/model";
 
 export const metadata: Metadata = { title: "Nutrition", robots: { index: false } };
 
@@ -48,13 +48,21 @@ async function Content({ params, searchParams }: Props) {
   });
   const result = view === "foods" ? librarySchema.safeParse(data)
     : view === "plans" ? plansSchema.safeParse(data) : diarySchema.safeParse(data);
+  let week;
+  if (!error && role==="member" && view==="diary") {
+    const diary=diarySchema.safeParse(data);
+    if (diary.success && diary.data.member && diary.data.day<=diary.data.today) {
+      const summary=await access.supabase.rpc("nutrition_self_week",{p_gym:gym,p_through:diary.data.day});
+      week=summary.error ? null : nutritionWeekSchema.safeParse(summary.data).data ?? null;
+    }
+  }
 
   return <PortalShell gymId={gym} operational backHref={href} backLabel="Back to workspace">
     <OperationHeader gym={gymName} title="Nutrition" emblem={<Apple aria-hidden="true" />}
       detail="Explore the gym’s food library and build practical habits around training." />
     {!error && result.success
       ? <NutritionWorkspace data={result.data} gym={gym} role={role} view={view} href={href + "/nutrition"}
-        search={query} archived={archived} page={page} />
+        search={query} archived={archived} page={page} week={week} />
       : <p role="alert" className="mt-5 rounded-xl border border-border bg-surface-raised p-5">
         Nutrition is currently unavailable. Refresh the page to try again.
       </p>}

@@ -43,23 +43,34 @@ export async function verifySyntheticBrowser({ origin, workspace, invitedPath, a
   proxy.on("connect",(_request,socket)=>socket.destroy());
   proxy.listen(0,"127.0.0.1");
   await once(proxy,"listening");
+  onStage("browser_launch");
   const chrome = spawn(executable,["--headless=new","--no-first-run","--disable-extensions","--disable-background-networking",
     "--disable-component-update","--disable-quic","--remote-debugging-port=0","--remote-debugging-address=127.0.0.1",
     "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
     "--proxy-server=http://127.0.0.1:"+proxy.address().port,"--user-data-dir="+profile,"about:blank"],{
     windowsHide:true,stdio:"ignore",
   });
+  let launchFailed=false;
+  chrome.once("error",()=>{launchFailed=true;});
   let socket;
   const errorCategories=new Map();
   try {
     const port = await waitFor(async()=>{
+      if (launchFailed || chrome.exitCode!==null || chrome.signalCode!==null) throw new Error("Chromium exited before exposing DevTools");
       const file=await readFile(join(profile,"DevToolsActivePort"),"utf8").catch(()=>null);
       const value=file?.split(/\r?\n/)[0];
       return value && /^[0-9]{1,5}$/.test(value) ? value : null;
     },"browser launch");
-    const targets = await (await fetch("http://127.0.0.1:"+port+"/json/list",{signal:AbortSignal.timeout(5000)})).json();
-    const endpoint = new URL(targets.find(target=>target.type==="page").webSocketDebuggerUrl);
+    onStage("browser_target_discovery");
+    const target = await waitFor(async()=>{
+      const response = await fetch("http://127.0.0.1:"+port+"/json/list",{signal:AbortSignal.timeout(2000)}).catch(()=>null);
+      if (!response?.ok) return null;
+      const targets = await response.json().catch(()=>null);
+      return Array.isArray(targets) ? targets.find(entry=>entry.type==="page" && entry.webSocketDebuggerUrl) : null;
+    },"browser page target");
+    const endpoint = new URL(target.webSocketDebuggerUrl);
     assert.equal(endpoint.origin,"ws://127.0.0.1:"+port);
+    onStage("browser_connection");
     socket = new WebSocket(endpoint);
     await waitFor(()=>socket.readyState===WebSocket.OPEN,"browser connection");
     const pending = new Map();
@@ -148,6 +159,7 @@ export async function verifySyntheticBrowser({ origin, workspace, invitedPath, a
       await send("Input.dispatchKeyEvent",{type:"keyUp",...tab});
       assert(await evaluate("document.activeElement !== document.body && document.activeElement.matches(':focus-visible')"),"Expected visible keyboard focus");
     };
+    enter("browser_protocol_setup");
     await send("Page.enable");
     await send("Runtime.enable");
     await send("Network.enable");

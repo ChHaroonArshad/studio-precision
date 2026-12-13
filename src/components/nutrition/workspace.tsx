@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import type { GymRole } from "@/config/portals";
 import {
   displayNutrition, mealLabels, nutritionCategories, nutritionMeals, plannedNutrition, servingUnits,
-  type DiaryData, type Food, type PlanData, type PlanItem,
+  type DiaryData, type Food, type NutritionWeek, type PlanData, type PlanItem,
 } from "@/lib/nutrition/model";
 import { NutritionField, NutritionForm, nutritionInput } from "./form";
 import { PlanBuilder } from "./plan-builder";
@@ -19,6 +19,7 @@ type View = "foods" | "plans" | "diary";
 type Data = { foods: Food[] } | PlanData | DiaryData;
 type Props = {
   gym: string; role: GymRole; view: View; href: string; page: number; search: string; archived: boolean; data: Data;
+  week?: NutritionWeek | null;
 };
 type Query = Record<string, string | number | null | undefined>;
 const panel = "min-w-0 space-y-5 rounded-2xl border border-border bg-surface-raised p-4 shadow-sm sm:p-6";
@@ -238,6 +239,16 @@ function Diary({ props, data }: { props: Props; data: DiaryData }) {
       </> : <Empty>{self ? "Your gym has not linked a customer record to your account." : "Select a currently assigned member to view their diary."}</Empty>}
     </section>
     <div className="min-w-0 space-y-5">
+      {self && props.week!==undefined ? <section className={panel}>
+        <PanelHeading title="Seven-day diary summary" icon={<CalendarDays aria-hidden="true" />}
+          detail="Recorded portions and estimated nutrition through the selected date." />
+        {!props.week ? <Empty>Weekly totals are currently unavailable.</Empty> : props.week.days_logged===0 ? <Empty>No entries in these seven days.</Empty> : <>
+          <p className={sub}><time dateTime={props.week.from}>{props.week.from}</time> to <time dateTime={props.week.through}>{props.week.through}</time>
+            {" · "}{props.week.days_logged} of 7 days with entries</p>
+          <Nutrients values={props.week.totals} />
+          <p className={sub}>Water logged: {displayNutrition(props.week.totals.water)} ml</p>
+        </>}
+      </section> : null}
       {canLog && data.member && <section className={panel}>
         <PanelHeading title="Log a meal" icon={<CookingPot />} detail="Enter what you had on the selected date." />
         <PickerSearch href={href} view="diary" search={search} params={{ day: data.day }} />

@@ -19,10 +19,10 @@ export function WorkspaceLink({ href, title, description, icon, gold }: {
 }) {
   const reduced = useReducedMotion();
 
-  // MOTION: Give each destination a slight lift on hover and settle it on press. The focus outline stays visible and reduced motion skips the movement.
+  // MOTION: Lift the link on hover. Keep the tab stop stable when reduced motion disables press feedback.
   return (
     <MotionLink href={href} prefetch={false} className="group grid h-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3.5 rounded-2xl border border-border bg-surface-raised p-4 shadow-soft transition-colors hover:border-sage focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sage-deep sm:gap-4 sm:p-5 lg:p-6"
-      initial={false} whileHover={reduced ? undefined : { y: -3 }} whileTap={reduced ? undefined : { scale: 0.99 }}
+      initial={false} tabIndex={0} whileHover={reduced ? undefined : { y: -3 }} whileTap={reduced ? undefined : { scale: 0.99 }}
       transition={{ duration: studioMotion.control, ease: studioEase }}>
       <span aria-hidden="true" className={cn("grid size-10 shrink-0 place-items-center rounded-xl bg-sage-soft text-sage-deep sm:size-12 [&_svg]:size-5", gold && "bg-gold-soft text-gold-deep")}>
         {icon}
