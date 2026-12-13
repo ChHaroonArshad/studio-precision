@@ -19,11 +19,22 @@ insert into public.gyms(id,name,slug,status) values
 insert into public.gym_members(gym_id,user_id,role,status) values
   (pg_temp.hold_id(11),pg_temp.hold_id(3),'trainer','active'),(pg_temp.hold_id(12),pg_temp.hold_id(3),'trainer','active'),
   (pg_temp.hold_id(11),pg_temp.hold_id(4),'gym_admin','active'),(pg_temp.hold_id(11),pg_temp.hold_id(5),'member','active'),
-  (pg_temp.hold_id(11),pg_temp.hold_id(6),'member','revoked'),(pg_temp.hold_id(11),pg_temp.hold_id(2),'member','active');
+  (pg_temp.hold_id(11),pg_temp.hold_id(6),'member','revoked'),(pg_temp.hold_id(11),pg_temp.hold_id(2),'member','active'),
+  (pg_temp.hold_id(12),pg_temp.hold_id(5),'member','active');
 insert into public.members(id,gym_id,user_id,member_number,full_name)
-  values(pg_temp.hold_id(21),pg_temp.hold_id(11),pg_temp.hold_id(5),'HOLD-21','Hold member');
+  values(pg_temp.hold_id(21),pg_temp.hold_id(11),pg_temp.hold_id(5),'HOLD-21','Hold member'),
+    (pg_temp.hold_id(22),pg_temp.hold_id(12),pg_temp.hold_id(5),'HOLD-22','Other gym member');
 insert into public.trainer_assignments(gym_id,member_id,trainer_id)
-  values(pg_temp.hold_id(11),pg_temp.hold_id(21),pg_temp.hold_id(3));
+  values(pg_temp.hold_id(11),pg_temp.hold_id(21),pg_temp.hold_id(3)),(pg_temp.hold_id(12),pg_temp.hold_id(22),pg_temp.hold_id(3));
+insert into public.class_types(id,gym_id,title,description,duration_minutes,capacity,trainer_id) values
+  (pg_temp.hold_id(31),pg_temp.hold_id(11),'Class one','',30,6,pg_temp.hold_id(3)),
+  (pg_temp.hold_id(32),pg_temp.hold_id(12),'Class two','',30,6,pg_temp.hold_id(3));
+insert into public.class_sessions(id,gym_id,type_id,trainer_id,instructor,title,description,timezone,starts_at,ends_at,capacity) values
+  (pg_temp.hold_id(41),pg_temp.hold_id(11),pg_temp.hold_id(31),pg_temp.hold_id(3),'Coach','Class one','','UTC',now()+interval '2 days',now()+interval '2 days 30 minutes',6),
+  (pg_temp.hold_id(42),pg_temp.hold_id(12),pg_temp.hold_id(32),pg_temp.hold_id(3),'Coach','Class two','','UTC',now()+interval '2 days',now()+interval '2 days 30 minutes',6);
+insert into public.class_bookings(id,gym_id,session_id,member_id,request_id) values
+  (pg_temp.hold_id(51),pg_temp.hold_id(11),pg_temp.hold_id(41),pg_temp.hold_id(21),pg_temp.hold_id(61)),
+  (pg_temp.hold_id(52),pg_temp.hold_id(12),pg_temp.hold_id(42),pg_temp.hold_id(22),pg_temp.hold_id(62));
 
 set local role authenticated;
 select pg_temp.hold_actor(2);
@@ -59,6 +70,13 @@ do $$ begin
     or not studio_private.has_active_gym_access(pg_temp.hold_id(12),'trainer')
     then raise exception 'Hold was bypassed or crossed gym boundaries'; end if;
 end $$;
+reset role;
+do $$ begin
+  if exists(select from public.class_bookings where id in (pg_temp.hold_id(51),pg_temp.hold_id(52)) and cancelled_at is not null)
+    or exists(select from public.class_sessions where id in (pg_temp.hold_id(41),pg_temp.hold_id(42)) and cancelled_at is not null)
+    then raise exception 'A trainer hold cancelled a class or released confirmed bookings'; end if;
+end $$;
+set local role authenticated;
 select pg_temp.hold_actor(1);
 do $$ begin
   if platform_account_access(pg_temp.hold_id(11),pg_temp.hold_id(3),false,49,'access_restored')<>'stale'
@@ -80,6 +98,9 @@ end $$;
 reset role;
 do $$ begin
   if (select ended_at from public.trainer_assignments where gym_id=pg_temp.hold_id(11) and trainer_id=pg_temp.hold_id(3)) is null
+    or not exists(select from public.trainer_assignments where gym_id=pg_temp.hold_id(12) and trainer_id=pg_temp.hold_id(3) and ended_at is null)
+    or not exists(select from public.class_bookings where id=pg_temp.hold_id(51) and cancellation_reason='membership_revoked' and cancelled_at is not null)
+    or not exists(select from public.class_bookings where id=pg_temp.hold_id(52) and cancelled_at is null)
     or (select count(*) from studio_private.platform_audit where gym_id=pg_temp.hold_id(11)
       and action in ('account_suspended','account_restored'))<>3
     or (select banned_until from auth.users where id=pg_temp.hold_id(3)) is not null

@@ -62,6 +62,19 @@ function TypeForm({gymId,type,trainers}:{gymId:string;type?:ClassType;trainers:T
 }
 
 function ScheduleForm({gymId,types,timezone,session}:{gymId:string;types:ClassType[];timezone:string|null;session?:ClassSession}) {
+  if (session && !session.editable && timezone) {
+    return <Card className="space-y-4 rounded-2xl p-4 sm:p-5">
+      <PanelHeading title="Reschedule class" detail={session.title} icon={<CalendarDays aria-hidden="true" />} />
+      <p className="text-sm text-muted-foreground">Confirmed bookings stay in place. Booked members receive a schedule update. The class details, instructor, duration, and capacity stay the same.</p>
+      <ClassForm action={classAction.bind(null,gymId,"gym_admin",{kind:"reschedule",id:session.id,revision:session.revision})} label="Reschedule class">
+        <ClassField label={`New local start · ${timezone}`}><input name="start" className={classInput} type="datetime-local"
+          defaultValue={session.timezone===timezone?session.local_start:undefined} required /></ClassField>
+        <ClassField label="If the local time repeats"><select name="occurrence" className={classInput}>
+          <option value="">Ask me to choose</option><option value="earlier">Earlier occurrence</option><option value="later">Later occurrence</option>
+        </select></ClassField>
+      </ClassForm>
+    </Card>;
+  }
   const active=types.filter(type=>type.active);
   const selected=active.find(type=>type.id===session?.type_id);
   return <Card className="space-y-4 rounded-2xl p-4 sm:p-5">
@@ -118,7 +131,7 @@ function ClassCard({session,gymId,role,linked,base,waitlist}:{session:ClassSessi
       </div>:null}
       {role!=="member"?<div className="space-y-2 border-t border-border pt-3">
         <div className="flex flex-wrap gap-2"><Button asChild variant="secondary" size="sm"><Link prefetch={false} href={classesHref(gymId,role)+"/"+session.id}>View roster</Link></Button>
-          {role==="gym_admin"&&scheduled&&session.editable?<Button asChild variant="ghost" size="sm"><Link prefetch={false} href={base+(base.includes("?")?"&":"?")+"session="+session.id}>Edit session</Link></Button>:null}
+          {role==="gym_admin"&&scheduled?<Button asChild variant="ghost" size="sm"><Link prefetch={false} href={base+(base.includes("?")?"&":"?")+"session="+session.id}>{session.editable?"Edit session":"Reschedule"}</Link></Button>:null}
         </div>
         {role==="gym_admin"&&scheduled?<details className="rounded-lg border border-border px-3 py-2 text-sm">
           <summary className="cursor-pointer font-semibold">Cancel session</summary>
@@ -178,7 +191,7 @@ async function AdminTools({membership,supabase,types,sessions,timezone,query,bas
   const {gymId}=membership;
   const edited=types.find(type=>type.id===query.type);
   const showForm=query.type==="new"||edited;
-  const editedSession=sessions.find(s=>s.id===query.session&&s.editable&&s.status==="Scheduled");
+  const editedSession=sessions.find(s=>s.id===query.session&&s.status==="Scheduled");
   const trainers=showForm?await readAssignableTrainers(supabase,gymId):null;
   return <section className="grid min-w-0 items-start gap-4 lg:grid-cols-2" aria-label="Class management">
     <div className="space-y-4">

@@ -3,6 +3,7 @@ import "server-only";
 import { cache } from "react";
 import { requireGymAccess } from "@/lib/auth/gym-access";
 import type { AuthenticatedUser } from "@/lib/auth/require-user";
+import { gymLogoHref, identityImagesEnabled, readIdentityImage } from "@/lib/exercise-media/identity-images";
 import { gymBrandRow } from "./branding";
 
 export async function readGymBrand(supabase: AuthenticatedUser["supabase"], gym: string) {
@@ -26,6 +27,9 @@ export async function readGymBrand(supabase: AuthenticatedUser["supabase"], gym:
 export const readWorkspaceBrand = cache(async (gym: string) => {
   const access = await requireGymAccess(gym);
   if (access.kind !== "authorized") return undefined;
-  const result = await readGymBrand(access.supabase, access.membership.gymId);
-  return { gymName: access.membership.gymName, brand: result.kind === "ready" ? result.brand : null };
+  const gymId = access.membership.gymId;
+  const [result, logo] = await Promise.all([readGymBrand(access.supabase, gymId), identityImagesEnabled()
+    ? readIdentityImage({ kind: "logo", gym: gymId, actor: access.userId, supabase: access.supabase }) : null]);
+  return { gymName: access.membership.gymName, brand: result.kind === "ready" ? result.brand : null,
+    logoHref: logo?.kind === "ready" && logo.image ? `${gymLogoHref(gymId)}?v=${logo.image.id}` : undefined };
 });

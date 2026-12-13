@@ -69,3 +69,26 @@ test("the local worker records an unknown email template as failed without claim
   assert.deepEqual(await runCommunicationBatch(pool,{secret}),{planned:0,attempts:1,accepted:0,confirmations:0,replaysIgnored:0});
   assert.deepEqual(results,[[payload.id,payload.lease,"invalid_template"]]);
 });
+
+test("the synthetic worker executes an expiry reminder and ignores a replayed acknowledgement", async () => {
+  const operations = [];
+  const pool = {async query(sql, args) {
+    if (sql.includes("from pg_roles")) return {rows:[{allowed:true}]};
+    if (sql.includes("comm_plan_reminders")) return {rows:[{result:1}]};
+    if (sql.includes("comm_claim")) return {rows:[{job:{state:"leased",id:payload.id,lease:payload.lease,
+      channel:"email",kind:"membership_expired",attempt:1,generation:0}}]};
+    if (sql.includes("comm_result")) {
+      operations.push(["accepted", ...args]);
+      return {rows:[{ok:true}]};
+    }
+    if (sql.includes("comm_callback")) {
+      operations.push(["callback", ...args]);
+      return {rows:[{ok:operations.length === 2}]};
+    }
+    assert.fail("Unexpected synthetic operation");
+  }};
+  assert.deepEqual(await runCommunicationBatch(pool,{secret,limit:1,scenarios:{email:"callback_replay"}}),
+    {planned:1,attempts:1,accepted:1,confirmations:1,replaysIgnored:1});
+  assert.deepEqual(operations,[["accepted",payload.id,payload.lease,"accepted"],
+    ["callback",payload.id,payload.lease,payload.lease,true],["callback",payload.id,payload.lease,payload.lease,true]]);
+});

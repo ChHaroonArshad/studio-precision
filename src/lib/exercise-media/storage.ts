@@ -39,11 +39,9 @@ export function mediaEnabled() {
   return Boolean(verifierTarget());
 }
 
-export async function confirmStoredMedia(gym: string, asset: string, author: string, buffer: Buffer, hash: string) {
+function verifierPool() {
   const config = verifierTarget();
-  if (!config) return false;
-  const observed = createHash("sha256").update(buffer).digest("hex");
-  if (observed !== hash) return false;
+  if (!config) return null;
   // The connection is scoped to EXECUTE on the verifier. It carries no Storage admin key.
   if (!pool) {
     config.target.searchParams.delete("sslmode");
@@ -53,7 +51,23 @@ export async function confirmStoredMedia(gym: string, asset: string, author: str
       // pg discards failed idle connections. Keep provider details out of logs.
     });
   }
-  const result = await pool.query("select studio_private.exercise_media_verify($1,$2,$3,$4,$5) as verified",
+  return pool;
+}
+
+export async function confirmStoredMedia(gym: string, asset: string, author: string, buffer: Buffer, hash: string) {
+  const verifier = verifierPool();
+  const observed = createHash("sha256").update(buffer).digest("hex");
+  if (!verifier || observed !== hash) return false;
+  const result = await verifier.query("select studio_private.exercise_media_verify($1,$2,$3,$4,$5) as verified",
     [gym, asset, author, observed, buffer.length]);
+  return result.rows[0]?.verified === true;
+}
+
+export async function confirmStoredIdentityImage(asset: string, author: string, buffer: Buffer, hash: string) {
+  const verifier = verifierPool();
+  const observed = createHash("sha256").update(buffer).digest("hex");
+  if (!verifier || observed !== hash) return false;
+  const result = await verifier.query("select studio_private.identity_image_verify($1,$2,$3,$4) as verified",
+    [asset, author, observed, buffer.length]);
   return result.rows[0]?.verified === true;
 }

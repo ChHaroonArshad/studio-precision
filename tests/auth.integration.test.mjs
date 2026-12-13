@@ -704,6 +704,14 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
         return fail(500, error?.code ?? "branding_fixture_error");
       }
     }
+    if (["/rest/v1/gym_receipt_profiles", "/rest/v1/trainer_operational_profiles"].includes(uri.pathname)) {
+      const gym = uri.searchParams.get("gym_id")?.slice(3);
+      if (request.method !== "GET" || !managesGym(auth, gym)) return fail(403, "42501");
+      if (uri.pathname.endsWith("gym_receipt_profiles") && gym === gymA.id) {
+        return send(200,[{issuer_name:"Fixture Gym Ltd",premises:"14 Synthetic Avenue",updated_at:fixtureUpdatedAt}]);
+      }
+      return send(200, []);
+    }
     if (brandingOperation) {
       if (!managesGym(auth, body.p_gym)) return fail(403, "42501");
       if ((branding.rows.get(body.p_gym)?.revision ?? 0) !== body.p_revision) return send(200, null);
@@ -940,7 +948,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       return send(200,original?"reversed":"recorded");
     }
 
-    const classOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(class_board|class_roster|staff_class_calendar|save_class_type|save_class_session|cancel_class_session|change_class_booking)$/)?.[1];
+    const classOperation = uri.pathname.match(/^\/rest\/v1\/rpc\/(class_board|class_roster|staff_class_calendar|save_class_type|save_class_session|reschedule_booked_class|cancel_class_session|change_class_booking)$/)?.[1];
     if (classOperation) {
       const input = request.method === "GET" ? Object.fromEntries(uri.searchParams) : body;
       const gym = input.p_gym;
@@ -1008,6 +1016,16 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
         return send(200,"booked");
       }
       if (!admin) return fail(403,"42501");
+      if (classOperation === "reschedule_booked_class") {
+        if (!current || current.cancelled_at || current.revision !== input.p_revision) return send(200,"stale");
+        if (classes.requiresOccurrence && !input.p_occurrence) return send(200,"ambiguous_time");
+        if (input.p_local_start === current.local_start) return send(200,"schedule_unchanged");
+        const duration = Date.parse(current.ends_at) - Date.parse(current.starts_at);
+        const start = Date.parse(input.p_local_start + "+05:00");
+        Object.assign(current,{ local_start: input.p_local_start, starts_at: new Date(start).toISOString(),
+          ends_at: new Date(start + duration).toISOString(), revision: current.revision + 1 });
+        return send(200,"rescheduled");
+      }
       if (classOperation === "save_class_type") {
         if (!trainerRoster(gym).some(row=>row.trainer_id===input.p_trainer&&row.trainer_status==="active")) return send(200,"trainer_unavailable");
         classes.types.push({id:randomUUID(),gym_id:gym,title:input.p_title,description:input.p_description,duration_minutes:input.p_minutes,
@@ -2948,6 +2966,39 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assertDenied(await trainer.request(portal(gymB,"trainer")+"/classes/calendar"),gymB);
   });
 
+  await scenario("reschedules a booked class without replacing the member reservation", async () => {
+    const admin = await signInTenant("class-admin");
+    const trainer = await signInTenant("class-trainer");
+    const member = await signInTenant("class-member");
+    const day = new Date(Date.now() + 86400000 * 3).toISOString().slice(0, 10);
+    const session = { id: randomUUID(), gym_id: gymA.id, type_id: randomUUID(), trainer: auth.tenantId("class-trainer"),
+      title: "Booked mobility fixture", description: "Synthetic group class", instructor: "Fixture Coach", timezone: "Asia/Karachi",
+      starts_at: day + "T05:00:00Z", ends_at: day + "T05:30:00Z", capacity: 6, revision: 1, cancelled_at: null,
+      status: "Scheduled", instructor_available: true, local_start: day + "T10:00", editable: false, eligible: true };
+    const original = { id: randomUUID(), session: session.id, actor: auth.tenantId("class-member"), cancelled: false };
+    auth.classes.sessions.push(session);
+    auth.classes.bookings.push(original);
+    try {
+      const path = portal(gymA, "admin") + "/classes?session=" + session.id;
+      const selected = await admin.request(path);
+      assert.match(selected.body, /Confirmed bookings stay in place/);
+      const move = formData(selected, { start: day + "T11:00", occurrence: "" }, "Reschedule class");
+      assertDenied(await trainer.request(path), gymA);
+      assert.match((await admin.request(path,move)).body, /Confirmed bookings were kept/);
+      assert.equal(session.revision, 2);
+      assert.equal(session.local_start, day + "T11:00");
+      assert.match((await admin.request(path,move)).body, /record changed/i);
+      const memberView = await member.request(portal(gymA, "member") + "/classes?view=mine");
+      assert.match(memberView.body, /Booked mobility fixture/);
+      assert.match(memberView.body, /Your booking/);
+      assert.equal(auth.classes.bookings.filter(row => row.session === session.id).length, 1);
+      assert.equal(original.cancelled, false);
+    } finally {
+      auth.classes.sessions.splice(auth.classes.sessions.indexOf(session), 1);
+      auth.classes.bookings.splice(auth.classes.bookings.indexOf(original), 1);
+    }
+  });
+
   await scenario("records exact offline payments, filters the ledger, and preserves a reversed receipt", async () => {
     const admin=await signInTenant("billing-admin");
     const member=await signInTenant("billing-member");
@@ -4828,11 +4879,38 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.equal(globalThis[Symbol.for("studio.integration.loopback")],true,"Browser QA requires the guarded fixture");
     const { verifySyntheticBrowser } = await import("./synthetic-browser-smoke.mjs");
     auth.attendanceState.review = { gym:gymA.id,enabled:false,grace:0,revision:"2026-06-01T10:00:00Z" };
+    const base=portal(gymA,"admin");
+    const day=calendarDateInZone("UTC");
+    auth.settingsRows.set(gymA.id,{...auth.settingsRows.get(gymA.id),timezone:"UTC",currency:"USD"});
+    auth.attendanceState.ready=true;
+    auth.attendanceRows.push({gym_id:gymA.id,member_id:activeMember.id,attendance_date:day,checked_in_at:day+"T10:00:00Z",timezone:"UTC"});
+    auth.assignmentState.ready=true;
+    const termId=randomUUID();
+    auth.assignmentRows.push({id:termId,gym_id:gymA.id,member_id:activeMember.id,previous_id:null,
+      plan_name:"Browser lifecycle term",duration_months:1,price_minor:1000,currency:"USD",currency_minor_digits:2,
+      starts_on:day,ends_before:membershipEndDate(day,1),access_state:"available",access_revision:0,access_changed_at:null});
+    const receipt={...auth.billing.term,id:randomUUID(),obligation_id:auth.billing.term.id,receipt_number:"831",
+      amount_minor:"500",method:"bank_transfer",reversal_of:null,currency:"USD",memo:"Synthetic private note",
+      issuer_name:"Fixture Gym Ltd",issuer_premises:"14 Synthetic Avenue",recorded_on:day,recorded_at:day+"T10:00:00Z",timezone:"UTC"};
+    auth.billing.entries.push(receipt,{...receipt,id:randomUUID(),receipt_number:"832",reversal_of:receipt.id,amount_minor:"200"});
+    auth.reports.useLedger=true;
+    const classDate=new Date(Date.now()+86400000*3).toISOString().slice(0,10);
+    const classId=randomUUID();
+    auth.classes.sessions.push({id:classId,gym_id:gymA.id,type_id:randomUUID(),trainer:auth.tenantId("class-trainer"),
+      title:"Browser booked class",description:"Synthetic class",instructor:"Fixture Coach",timezone:"Asia/Karachi",
+      starts_at:classDate+"T05:00:00Z",ends_at:classDate+"T05:30:00Z",capacity:6,revision:1,cancelled_at:null,
+      status:"Scheduled",instructor_available:true,local_start:classDate+"T10:00",editable:false,eligible:true});
+    auth.classes.bookings.push({id:randomUUID(),session:classId,actor:auth.tenantId("class-member"),cancelled:false});
     let stage="startup";
     try {
       await verifySyntheticBrowser({ origin, workspace, invitedPath:[...auth.onboarding.delivery.values()][0],
         attendanceSettingsPath:portal(gymA,"admin")+"/settings",email:tenantEmail("attendance-admin"),password:fixturePassword,
         memberIntakePath:directory(gymA)+"/new",
+        operations:{ profile:profile(gymA,activeMember),memberNumber:activeMember.member_number,
+          attendance:`${base}/attendance?date=${day}&q=${activeMember.member_number}`,
+          term:`${base}/memberships/${termId}`,trainer:`${base}/trainers/${auth.tenantId("trainer-assignment-a")}`,
+          schedule:`${base}/classes?session=${classId}`,newStart:classDate+"T11:00",receipt:`${base}/billing/${receipt.id}`,
+          reports:`${base}/reports?from=${day}&to=${day}` },
         onStage:value=>{ stage=value; } });
       diagnostics.emit("browser_acceptance",{outcome:"pass",stage});
     } catch (error) {

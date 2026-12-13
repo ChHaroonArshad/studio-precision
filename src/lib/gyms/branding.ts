@@ -27,7 +27,7 @@ export const gymBrandSchema = z.object({
 export const gymBrandRow = gymBrandSchema.extend({ revision: z.number().int().positive() });
 export type GymBrand = z.infer<typeof gymBrandSchema>;
 export type GymBrandRow = z.infer<typeof gymBrandRow>;
-export type WorkspaceBrand = { gymName: string; brand: GymBrand | null };
+export type WorkspaceBrand = { gymName: string; brand: GymBrand | null; logoHref?: string };
 
 export const blankBrand: GymBrand = {
   display_name: null, tagline: null, logo: null, primary_color: null, accent_color: null, contact_email: null, contact_phone: null,

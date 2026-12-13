@@ -6,10 +6,12 @@ import { Suspense } from "react";
 import { AccountProfileForm } from "@/components/auth/account-profile-form";
 import { AuthLoading } from "@/components/auth/auth-loading";
 import { OperationHeader } from "@/components/operations/page-header";
+import { IdentityImageForm } from "@/components/operations/identity-image-form";
 import { PortalShell } from "@/components/portal/portal-shell";
 import { Card } from "@/components/ui/card";
 import { accountProfileFields, accountProfileRow } from "@/lib/auth/account-profile";
 import { requireAuthenticatedUser, type AuthenticatedUser } from "@/lib/auth/require-user";
+import { identityImagesEnabled, profileImageHref, readIdentityImage } from "@/lib/exercise-media/identity-images";
 
 export const metadata: Metadata = { title: "Your profile", robots: { index: false } };
 
@@ -28,7 +30,8 @@ async function readProfile(user: AuthenticatedUser) {
 async function ProfileContent() {
   await connection();
   const user = await requireAuthenticatedUser();
-  const profile = user.kind === "authenticated" ? await readProfile(user) : null;
+  const [profile, picture] = user.kind === "authenticated" ? await Promise.all([readProfile(user), identityImagesEnabled()
+    ? readIdentityImage({ kind: "profile", gym: null, actor: user.id, supabase: user.supabase }) : null]) : [null, null];
   return (
     <PortalShell operational>
       <OperationHeader compact gym="Account" title="Your profile" emblem={<UserRound />}
@@ -45,6 +48,8 @@ async function ProfileContent() {
         )}
         {profile ? <AccountProfileForm fullName={profile.full_name} phone={profile.phone ?? ""} />
           : <p role="status" className="text-sm text-muted-foreground">Profile editing is currently unavailable. Try again shortly.</p>}
+        {picture?.kind === "ready" && <IdentityImageForm label="Personal profile image" href={profileImageHref} current={picture.image?.id ?? null} />}
+        {picture?.kind === "unavailable" && <p role="status" className="text-sm text-muted-foreground">Profile images are currently unavailable.</p>}
       </Card>
     </PortalShell>
   );

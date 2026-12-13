@@ -1,4 +1,5 @@
 import { Activity, Mountain, Orbit } from "lucide-react";
+import Image from "next/image";
 import type { CSSProperties, ReactNode } from "react";
 import { defaultBrandColors, type WorkspaceBrand } from "@/lib/gyms/branding";
 import { cn } from "@/lib/utils";
@@ -17,17 +18,18 @@ export function BrandSurface({ identity, children, className }: { identity?: Wor
 
 export function GymIdentity({ identity, className }: { identity?: WorkspaceBrand; className?: string }) {
   const brand = identity?.brand;
-  if (!brand || !Object.values(brand).some(Boolean)) return <BrandMark className={className} />;
-  const name = brand.display_name ?? identity.gymName;
-  const Logo = brand.logo ? logos[brand.logo] : null;
+  if (!identity || (!identity.logoHref && (!brand || !Object.values(brand).some(Boolean)))) return <BrandMark className={className} />;
+  const name = brand?.display_name ?? identity.gymName;
+  const Logo = brand?.logo ? logos[brand.logo] : null;
   const initials = name.split(/\s+/).slice(0, 2).map((part) => Array.from(part)[0]).join("").toUpperCase();
   return <div className={cn("flex min-w-0 items-center gap-3", className)}>
     <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-xl border border-white/20 bg-[var(--gym-primary,#405348)] text-sm font-extrabold text-white shadow-soft">
-      {Logo ? <Logo className="size-5" /> : initials}
+      {identity.logoHref ? <Image src={identity.logoHref} width={40} height={40} alt="" unoptimized className="size-10 rounded-lg bg-surface-raised object-contain" />
+        : Logo ? <Logo className="size-5" /> : initials}
     </span>
     <div className="min-w-0">
       <p className="break-words text-sm leading-snug font-extrabold text-foreground">{name}</p>
-      <p className="mt-0.5 break-words text-xs leading-relaxed font-semibold text-[var(--gym-accent,#75582E)]">{brand.tagline || "Gym workspace"}</p>
+      <p className="mt-0.5 break-words text-xs leading-relaxed font-semibold text-[var(--gym-accent,#75582E)]">{brand?.tagline || "Gym workspace"}</p>
     </div>
   </div>;
 }

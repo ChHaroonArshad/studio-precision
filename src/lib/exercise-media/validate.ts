@@ -4,6 +4,7 @@ import { inflateSync } from "node:zlib";
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const maxPixels = 4_000_000;
 const pngLimit = 2 * 1024 * 1024;
+export const maxIdentityImageBytes = 1024 * 1024;
 const mp4Limit = 4 * 1024 * 1024;
 export const maxMediaBytes = mp4Limit;
 const pngChunks = new Set(["IHDR", "IDAT", "IEND", "sRGB", "gAMA", "cHRM", "pHYs"]);
@@ -155,12 +156,17 @@ export function validateMedia(filename: string, bytes: Buffer) {
     size: bytes.length, hash: createHash("sha256").update(bytes).digest("hex") };
 }
 
-export async function readMediaBody(request: Request) {
+export function validateIdentityPng(bytes: Buffer) {
+  if (bytes.length > maxIdentityImageBytes) bad();
+  return validateMedia("identity.png", bytes);
+}
+
+export async function readMediaBody(request: Request, limit = maxMediaBytes) {
   const length = request.headers.get("content-length");
-  if (length !== null && (!/^\d+$/.test(length) || Number(length) > maxMediaBytes)) bad();
+  if (length !== null && (!/^\d+$/.test(length) || Number(length) > limit)) bad();
   if (!request.body) bad();
   const reader = request.body.getReader();
-  const result = Buffer.allocUnsafe(length === null ? maxMediaBytes : Number(length));
+  const result = Buffer.allocUnsafe(length === null ? limit : Number(length));
   let size = 0;
   try {
     for (;;) {
