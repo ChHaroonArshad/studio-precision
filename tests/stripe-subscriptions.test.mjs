@@ -4,6 +4,7 @@ import test from "node:test";
 import { reconciledSubscriptionInvoice, stripeApiVersion, subscriptionCancellation, subscriptionCheckout,
   subscriptionPaymentMethodPortal, verifySubscriptionEvent } from "../src/lib/payments/stripe-subscription-protocol.ts";
 import { stripeInvoiceFixture } from "./fixtures/stripe-invoice.mjs";
+import { createSubscriptionSimulation } from "../scripts/stripe-subscription-simulator.mjs";
 
 const now = 1796280000;
 const account = "acct_FixtureA";
@@ -104,6 +105,36 @@ test("limits cancellation to period-end and limits the billing portal to payment
 const binding = { account, customer: "cus_FixtureMember", subscription: "sub_FixtureSub", price: "price_FixturePlan",
   invoice: "in_InvoiceFixture", periodStart: now, periodEnd: now + 86400 * 31, currency: "PKR", amount: "200000",
   obligation: uuid(5), domain: "gym_membership", currencyMinorDigits: 2 };
+
+test("rehearses two explicitly approved periods through failed payment, retry and reordered delivery", () => {
+  const renewal = { ...binding, invoice: "in_SecondFixture", obligation: uuid(15),
+    periodStart: binding.periodEnd, periodEnd: binding.periodEnd + 86400 * 30 };
+  const lab = createSubscriptionSimulation({account,secrets:[secret],approvedCycles:[binding,renewal]});
+  const deliver = (fields, evidence) => {
+    const bytes = event(fields);
+    return lab.receive(bytes,signature(bytes),now,evidence);
+  };
+  const nextEvidence = stripeInvoiceFixture(renewal);
+  const nextEvent = { id:"evt_RenewalFixture", data:{object:{id:renewal.invoice}} };
+  assert.equal(deliver(nextEvent,nextEvidence).outcome,"reconciled");
+  const first = stripeInvoiceFixture(binding);
+  assert.equal(deliver({id:"evt_FailedFixture",type:"invoice.payment_failed"},first).outcome,"observed");
+  assert.equal(deliver({},null).outcome,"awaiting_evidence");
+  assert.equal(deliver({},first).outcome,"payment_conflict");
+  first.paymentIntent.id = first.charge.payment_intent = first.invoice.payments.data[0].payment.payment_intent = "pi_FirstFixture";
+  assert.equal(deliver({},first).outcome,"reconciled");
+  assert.equal(deliver({id:"evt_LateFailure",type:"invoice.payment_failed"}).outcome,"already_reconciled");
+  assert.equal(deliver({id:"evt_DuplicateInvoice"},first).outcome,"already_reconciled");
+  assert.equal(deliver(nextEvent,nextEvidence).outcome,"already_reconciled");
+  assert.equal(deliver({...nextEvent,type:"invoice.voided"}).outcome,"event_conflict");
+  assert.equal(deliver({id:"evt_OtherAccount",account:otherAccount},first).outcome,"rejected");
+  assert.equal(deliver({id:"evt_OutsideScope",data:{object:{id:"in_UnboundFixture"}}},first).outcome,"observed");
+  const snapshot = lab.snapshot();
+  assert.deepEqual(snapshot.postings.map(item=>item.obligation),[renewal.obligation,binding.obligation]);
+  snapshot.postings[0].amount = "1";
+  assert.equal(lab.snapshot().postings[0].amount,"200000");
+  assert.throws(()=>createSubscriptionSimulation({account,secrets:[secret],approvedCycles:[binding,{...renewal,obligation:binding.obligation}]}));
+});
 
 const stripeReads = () => stripeInvoiceFixture(binding);
 
