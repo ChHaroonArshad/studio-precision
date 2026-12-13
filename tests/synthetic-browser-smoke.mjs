@@ -141,10 +141,15 @@ export async function verifySyntheticBrowser({ origin, workspace, invitedPath, a
     assert(await evaluate('!!document.querySelector("input[name=specialty]")?.labels?.length && !!document.querySelector("textarea[name=qualifications]")?.labels?.length'));
     onStage("booked_class_reschedule_form");
     await go(operations.schedule,"Confirmed bookings stay in place");
+    onStage("booked_class_reschedule_submit");
     await fill("start",operations.newStart);
     assert(await evaluate(`(() => {const form=document.querySelector('input[name=start]')?.form; if (!form || !form.reportValidity()) return false;
       form.requestSubmit();return true})()`));
+    onStage("booked_class_reschedule_feedback");
     await visible("Confirmed bookings were kept");
+    onStage("booked_class_reschedule_persistence");
+    await go(operations.schedule,"Confirmed bookings stay in place");
+    await waitFor(()=>evaluate(`document.querySelector('input[name=start]')?.value===${JSON.stringify(operations.newStart)}`),"Saved reschedule time");
     onStage("attendance_screen_and_csv");
     await go(operations.attendance,"Attendance log");
     await waitFor(()=>evaluate('!!document.querySelector(\'ul[aria-label="Recorded check-ins"]\')'),"Attendance entries");

@@ -4,12 +4,14 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 
 import { AccountProfileForm } from "@/components/auth/account-profile-form";
+import { AccountEmailChangeForm } from "@/components/auth/account-email-change-form";
 import { AuthLoading } from "@/components/auth/auth-loading";
 import { OperationHeader } from "@/components/operations/page-header";
 import { IdentityImageForm } from "@/components/operations/identity-image-form";
 import { PortalShell } from "@/components/portal/portal-shell";
 import { Card } from "@/components/ui/card";
 import { accountProfileFields, accountProfileRow } from "@/lib/auth/account-profile";
+import { accountEmailChangesEnabled } from "@/lib/auth/email-change";
 import { requireAuthenticatedUser, type AuthenticatedUser } from "@/lib/auth/require-user";
 import { identityImagesEnabled, profileImageHref, readIdentityImage } from "@/lib/exercise-media/identity-images";
 
@@ -48,6 +50,7 @@ async function ProfileContent() {
         )}
         {profile ? <AccountProfileForm fullName={profile.full_name} phone={profile.phone ?? ""} />
           : <p role="status" className="text-sm text-muted-foreground">Profile editing is currently unavailable. Try again shortly.</p>}
+        {accountEmailChangesEnabled() && user.kind === "authenticated" && user.emailVerified && <AccountEmailChangeForm />}
         {picture?.kind === "ready" && <IdentityImageForm label="Personal profile image" href={profileImageHref} current={picture.image?.id ?? null} />}
         {picture?.kind === "unavailable" && <p role="status" className="text-sm text-muted-foreground">Profile images are currently unavailable.</p>}
       </Card>

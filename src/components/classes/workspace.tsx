@@ -206,7 +206,8 @@ async function AdminTools({membership,supabase,types,sessions,timezone,query,bas
         </li>)}</ul>:<p className="text-sm text-muted-foreground">Create a class type to start scheduling.</p>}
       </Card>
     </div>
-    <ScheduleForm key={(editedSession?.id??"new")+":"+(editedSession?.revision??0)} gymId={gymId} types={types} timezone={timezone} session={editedSession} />
+    <ScheduleForm key={editedSession ? editedSession.id + (editedSession.editable ? `:${editedSession.revision}` : ":reschedule") : "new"}
+      gymId={gymId} types={types} timezone={timezone} session={editedSession} />
   </section>;
 }
 

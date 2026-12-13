@@ -134,6 +134,8 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       ({ gym_id: gym.id, user_id: id, role, status, gyms: gym })) });
   }
   tenant("gym-admin", [[gymA, "gym_admin"]]);
+  tenant("email-change", [[gymA, "gym_admin"]]);
+  tenant("email-change-stale", [[gymA, "gym_admin"]]);
   tenant("attendance-admin", [[gymA, "gym_admin"]]);
   tenant("trainer", [[gymA, "trainer"]], { role: "gym_admin", full_name: "Jordan Ellis" });
   tenant("workout-admin", [[gymA, "gym_admin"]]);
@@ -290,6 +292,7 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
 
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const accountProfiles = new Map();
+  const emailChanges = new Map();
 
   function session(identity, method, { expired = false, oldProof = false, aal = "aal1" } = {}) {
     const now = Math.floor(Date.now() / 1000);
@@ -1181,7 +1184,8 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
       if ((!passwordAccount && !tenantAccount) || body.password !== (tenantAccount ? fixturePassword : password)) {
         return fail(400, "invalid_credentials");
       }
-      const signedIn = session(body.email, "password", { expired: passwordAccount && body.email !== accountEmail });
+      const signedIn = session(body.email, "password", { expired: passwordAccount && body.email !== accountEmail,
+        oldProof: body.email === tenantEmail("email-change-stale") });
       if (body.email === "revoked@example.test") refreshTokens.delete(signedIn.refresh_token);
       return send(200, signedIn);
     }
@@ -1239,6 +1243,13 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
 
     if (uri.pathname === "/auth/v1/user" && request.method === "PUT") {
       if (!auth) return fail(401, "bad_jwt");
+      if (Object.hasOwn(body, "email")) {
+        const email = typeof body.email === "string" && body.email.endsWith("@example.test") ? body.email : null;
+        if (!email || auth.user.email !== tenantEmail("email-change")) return fail(400, "guarded_email_change_fixture");
+        emailChanges.set(auth.user.id, { user: auth.user, email, old: false, new: false,
+          redirect: uri.searchParams.get("redirect_to") });
+        return send(200, { ...auth.user, new_email: email });
+      }
       counts.update++;
       if (body.password === password) return fail(422, "same_password");
       password = body.password;
@@ -1914,7 +1925,19 @@ async function fakeAuth({ paymentDatabase, nativeClasses = false } = {}) {
   origin = "http://127.0.0.1:" + await listen(server);
   return { server, origin, counts, directoryRequests, directoryRows, memberPayloads, memberUpdateRequests, settingsRows, planRows,
     assignmentRows, assignmentState, dashboardRequests, dashboardContexts, attendanceRows, attendanceState, trainerAssignments, trainerState, trainerWorkloads, workouts, classes, billing, reports, platform, crm, retention, branding,
-    communicationInboxCalls, dashboardSummaryReads, trainerBriefReads, notifications, onboarding,
+    communicationInboxCalls, dashboardSummaryReads, trainerBriefReads, notifications, onboarding, emailChanges,
+    confirmEmailChange(userId, side) {
+      const pending = emailChanges.get(userId);
+      assert(pending && ["old", "new"].includes(side));
+      pending[side] = true;
+      if (pending.old && pending.new && pending.user.email !== pending.email) {
+        const fixture = tenantFixtures.get(pending.user.email);
+        assert(fixture && !tenantFixtures.has(pending.email));
+        tenantFixtures.delete(pending.user.email);
+        tenantFixtures.set(pending.email, fixture);
+        pending.user.email = pending.email;
+      }
+    },
     tenantId(name) { return tenantFixtures.get(tenantEmail(name)).id; },
     get recoveryLink() { return recoveryLink; },
     revoke(name) { tenantFixtures.get(tenantEmail(name)).rows[0].status = "revoked"; },
@@ -2082,6 +2105,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   app = spawn(process.execPath, [require.resolve("next/dist/bin/next"), "dev", "--turbopack", "--hostname", "127.0.0.1", "--port", String(port)], {
     cwd: workspace,
     env: { ...loopbackEnvironment(), NODE_ENV: "development", STUDIO_LOCAL_ONBOARDING: "1", STUDIO_PAYMENT_SIMULATOR: "0", STUDIO_EXERCISE_MEDIA: "0",
+      STUDIO_ACCOUNT_EMAIL_CHANGE: "verified-dual-confirmation",
       NEXT_TELEMETRY_DISABLED: "1", APP_ORIGIN: origin,
       NEXT_FONT_GOOGLE_MOCKED_RESPONSES: fonts,
       NEXT_PUBLIC_SUPABASE_URL: auth.origin, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_loopback_test" },
@@ -2344,6 +2368,44 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     assert.ok(!result.body.includes(inaccessibleGym.name));
     assert.ok(!result.body.includes('id="role-heading"'));
   }
+
+  await scenario("requires fresh account proof and keeps the address unchanged until both synthetic confirmations", async () => {
+    const account = await signInTenant("email-change");
+    const stale = await signInTenant("email-change-stale");
+    const enrolled = await signInTenant("platform-operator");
+    const profile = await account.request("/profile");
+    const form = (page, email) => formData(page, { email }, "Request email change");
+    assert.match(profile.body, /Change sign-in email/);
+    const invalid = form(profile,"not-an-email");
+    assert.match((await account.request("/profile",invalid)).body, /Enter a valid new email address/);
+    const email = "confirmed-email@example.test";
+    const stalePage = await stale.request("/profile");
+    assert.match((await stale.request("/profile",form(stalePage,email))).body, /Sign in again/);
+    const enrolledPage = await enrolled.request("/profile");
+    assert.match((await enrolled.request("/profile",form(enrolledPage,email))).body, /complete your enrolled MFA/);
+    assert.equal(auth.emailChanges.size,0);
+
+    const signedOut = await browser(origin).request("/profile",form(profile,email));
+    assertRedirect(signedOut,"/login?status=session-required");
+    assert.equal(auth.emailChanges.size,0);
+    assert.match((await account.request("/profile",form(profile,email))).body, /Confirmation requested/);
+    const id = auth.tenantId("email-change");
+    const pending = auth.emailChanges.get(id);
+    assert.equal(pending.email,email);
+    const target = new URL(pending.redirect);
+    assert.equal(target.origin,origin);
+    assert.equal(target.pathname,"/auth/email-change/return");
+    assert.match((await account.request("/profile")).body, /email-change@example\.test/);
+    auth.confirmEmailChange(id,"old");
+    assert.match((await account.request("/profile")).body, /email-change@example\.test/);
+    auth.confirmEmailChange(id,"new");
+    const returned = await account.request("/auth/email-change/return?code=synthetic&next=https://example.test");
+    assert.equal(returned.status,303);
+    assert.equal(returned.headers.get("location"),"/profile");
+    assert.equal(returned.headers.get("set-cookie"),null);
+    assert.match((await account.request("/profile")).body, /confirmed-email@example\.test/);
+    assert.match((await account.request(portal(gymA,"admin"))).body, /Aster Studio/);
+  });
 
   await scenario("edits an account profile only through the signed-in identity", async () => {
     const path = "/profile";
@@ -4902,6 +4964,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       status:"Scheduled",instructor_available:true,local_start:classDate+"T10:00",editable:false,eligible:true});
     auth.classes.bookings.push({id:randomUUID(),session:classId,actor:auth.tenantId("class-member"),cancelled:false});
     let stage="startup";
+    const completedStages=[];
     try {
       await verifySyntheticBrowser({ origin, workspace, invitedPath:[...auth.onboarding.delivery.values()][0],
         attendanceSettingsPath:portal(gymA,"admin")+"/settings",email:tenantEmail("attendance-admin"),password:fixturePassword,
@@ -4911,10 +4974,10 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
           term:`${base}/memberships/${termId}`,trainer:`${base}/trainers/${auth.tenantId("trainer-assignment-a")}`,
           schedule:`${base}/classes?session=${classId}`,newStart:classDate+"T11:00",receipt:`${base}/billing/${receipt.id}`,
           reports:`${base}/reports?from=${day}&to=${day}` },
-        onStage:value=>{ stage=value; } });
-      diagnostics.emit("browser_acceptance",{outcome:"pass",stage});
+        onStage:value=>{ if (stage!=="startup") completedStages.push(stage); stage=value; } });
+      diagnostics.emit("browser_acceptance",{outcome:"pass",stage,completedStages:[...completedStages,stage]});
     } catch (error) {
-      diagnostics.emit("browser_acceptance",{outcome:"failed",stage});
+      diagnostics.emit("browser_acceptance",{outcome:"failed",stage,completedStages});
       throw error;
     }
   }
