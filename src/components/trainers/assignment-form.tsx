@@ -41,9 +41,9 @@ export function TrainerAssignmentForm({ action, options, current, active, permal
             <option value="" disabled>Select trainer</option>
             {options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
           </select>
-          {/* // MOTION: Put press feedback on the actual submit button so keyboard users reach one focus target. */}
+          {/* // MOTION: Keep the native submit button's tab stop consistent when reduced motion disables press feedback. */}
           <Button asChild size="lg" className="hover:translate-y-0">
-            <motion.button type="submit" disabled={pending} whileHover={pending || reduced ? undefined : { y: -1 }}
+            <motion.button type="submit" tabIndex={0} disabled={pending} whileHover={pending || reduced ? undefined : { y: -1 }}
               whileTap={pending || reduced ? undefined : { scale: 0.98 }} transition={{ duration: studioMotion.fast, ease: studioEase }}>
               {pending ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : <ArrowRight aria-hidden="true" />}
               {pending ? "Saving…" : current ? "Save trainer" : "Assign trainer"}

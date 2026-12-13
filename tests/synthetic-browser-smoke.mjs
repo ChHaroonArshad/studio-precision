@@ -174,6 +174,8 @@ export async function verifySyntheticBrowser({ origin, workspace, invitedPath, a
     await layout();
     enter("member_archive_confirmation");
     await go(operations.profile,"Archive member");
+    await waitFor(()=>evaluate('document.querySelector("#primary-trainer-panel button[type=submit]")?.getAttribute("tabindex") === "0"'),
+      "Stable Trainer assignment button tab stop with reduced motion");
     // Activating native <details> before React hydrates changes the server DOM's open attribute.
     await hydratedField('details textarea[name="reason"]:required');
     assert(await evaluate(`(() => { const item=[...document.querySelectorAll('summary')].find(el=>el.textContent.trim()==='Archive member');
