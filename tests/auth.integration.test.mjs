@@ -4952,7 +4952,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       plan_name:"Browser lifecycle term",duration_months:1,price_minor:1000,currency:"USD",currency_minor_digits:2,
       starts_on:day,ends_before:membershipEndDate(day,1),access_state:"available",access_revision:0,access_changed_at:null});
     const receipt={...auth.billing.term,id:randomUUID(),obligation_id:auth.billing.term.id,receipt_number:"831",
-      amount_minor:"500",method:"bank_transfer",reversal_of:null,currency:"USD",memo:"Synthetic private note",
+      amount_minor:"500",method:"bank_transfer",reference:null,reversal_of:null,currency:"USD",memo:"Synthetic private note",
       issuer_name:"Fixture Gym Ltd",issuer_premises:"14 Synthetic Avenue",recorded_on:day,recorded_at:day+"T10:00:00Z",timezone:"UTC"};
     auth.billing.entries.push(receipt,{...receipt,id:randomUUID(),receipt_number:"832",reversal_of:receipt.id,amount_minor:"200"});
     auth.reports.useLedger=true;
