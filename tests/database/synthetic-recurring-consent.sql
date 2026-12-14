@@ -176,7 +176,7 @@ reset role;
 do $$ begin
   if not exists(select from studio_private.synthetic_recurring_inbox where event_id='evt_PaidFixture'
     and state='review' and reason='ledger_approval_required')
-    or exists(select from public.billing_obligations where gym_id=pg_temp.recur(10))
+    or exists(select from studio_private.billing_obligations where gym_id=pg_temp.recur(10))
     or exists(select from public.payment_entries where gym_id=pg_temp.recur(10))
     or (select count(*) from public.membership_assignments where gym_id=pg_temp.recur(10))<>1
     then raise exception 'Reordered evidence affected financial or membership history'; end if;

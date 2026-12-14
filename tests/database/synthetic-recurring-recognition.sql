@@ -8,8 +8,8 @@ do $$ begin
 end $$;
 reset role;
 savepoint wrong_snapshot;
-insert into public.membership_assignments(id,gym_id,member_id,plan_id,starts_on,plan_name,duration_months,price_minor,currency,currency_minor_digits)
-  select pg_temp.recur(19),gym_id,member_id,plan_id,ends_before,plan_name,duration_months,price_minor+1,currency,currency_minor_digits
+insert into public.membership_assignments(id,gym_id,member_id,plan_id,starts_on,plan_name,duration_months,price_minor,currency,currency_minor_digits,previous_id)
+  select pg_temp.recur(19),gym_id,member_id,plan_id,ends_before,plan_name,duration_months,price_minor+1,currency,currency_minor_digits,id
   from public.membership_assignments where id=pg_temp.recur(16);
 set local role authenticated;
 select pg_temp.recur_actor(3);
@@ -18,8 +18,8 @@ do $$ begin
     then raise exception 'Mismatched monetary snapshot was recognized'; end if;
 end $$;
 rollback to savepoint wrong_snapshot;
-insert into public.membership_assignments(id,gym_id,member_id,plan_id,starts_on,plan_name,duration_months,price_minor,currency,currency_minor_digits)
-  select pg_temp.recur(19),gym_id,member_id,plan_id,ends_before,plan_name,duration_months,price_minor,currency,currency_minor_digits
+insert into public.membership_assignments(id,gym_id,member_id,plan_id,starts_on,plan_name,duration_months,price_minor,currency,currency_minor_digits,previous_id)
+  select pg_temp.recur(19),gym_id,member_id,plan_id,ends_before,plan_name,duration_months,price_minor,currency,currency_minor_digits,id
   from public.membership_assignments where id=pg_temp.recur(16);
 set local role authenticated;
 select pg_temp.recur_actor(1);
