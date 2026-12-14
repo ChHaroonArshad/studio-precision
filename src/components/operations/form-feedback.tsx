@@ -1,18 +1,19 @@
 "use client";
 
 import { ArrowRight, CircleAlert, CircleCheck, LoaderCircle } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion } from "motion/react";
 import type { ComponentProps } from "react";
 
 import { Button } from "@/components/ui/button";
 import { studioEase, studioMotion } from "@/lib/motion";
+import { useStudioReducedMotion } from "@/lib/use-studio-reduced-motion";
 import { cn } from "@/lib/utils";
 
 export function OperationNotice({ children, tone, className, ...props }: Pick<ComponentProps<"p">, "children" | "className" | "ref" | "tabIndex"> & {
   tone: "error" | "success";
 }) {
   const success = tone === "success";
-  const reduced = useReducedMotion();
+  const reduced = useStudioReducedMotion();
   const Icon = success ? CircleCheck : CircleAlert;
 
   // MOTION: Bring new feedback into view with a short fade and lift while keeping its existing focus target.

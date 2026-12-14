@@ -28,8 +28,8 @@ export function GymIdentity({ identity, className }: { identity?: WorkspaceBrand
         : Logo ? <Logo className="size-5" /> : initials}
     </span>
     <div className="min-w-0">
-      <p className="break-words text-sm leading-snug font-extrabold text-foreground">{name}</p>
-      <p className="mt-0.5 break-words text-xs leading-relaxed font-semibold text-[var(--gym-accent,#75582E)]">{brand?.tagline || "Gym workspace"}</p>
+      <p className="text-sm leading-snug font-extrabold text-foreground [overflow-wrap:anywhere]">{name}</p>
+      <p className="mt-0.5 text-xs leading-relaxed font-semibold text-[var(--gym-accent,#75582E)] [overflow-wrap:anywhere]">{brand?.tagline || "Gym workspace"}</p>
     </div>
   </div>;
 }

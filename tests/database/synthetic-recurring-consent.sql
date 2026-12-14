@@ -14,6 +14,7 @@ insert into public.gyms(id,name,slug,status) values
 insert into public.gym_members(gym_id,user_id,role,status) values
   (pg_temp.recur(10),pg_temp.recur(1),'member','active'),
   (pg_temp.recur(10),pg_temp.recur(2),'member','active'),
+  (pg_temp.recur(10),pg_temp.recur(3),'gym_admin','active'),
   (pg_temp.recur(20),pg_temp.recur(3),'member','active');
 insert into public.gym_settings(gym_id,timezone,currency,opening_hours)
   values(pg_temp.recur(10),'UTC','USD','[null,null,null,null,null,null,null]');
@@ -85,9 +86,9 @@ begin
   if leased->>'event_id' is distinct from id or leased->>'attempts' is distinct from '1'
     then raise exception 'First lease failed'; end if;
   if studio_private.claim_synthetic_recurring_event() is not null
-    or studio_private.finish_synthetic_recurring_event(id,pg_temp.recur(99),'processed')
+    or studio_private.retry_synthetic_recurring_event(id,pg_temp.recur(99))
     then raise exception 'Lease was not exclusive'; end if;
-  if not studio_private.finish_synthetic_recurring_event(id,(leased->>'lease_id')::uuid,'retry')
+  if not studio_private.retry_synthetic_recurring_event(id,(leased->>'lease_id')::uuid)
     then raise exception 'Retry was not scheduled'; end if;
 end $$;
 reset role;
@@ -96,8 +97,8 @@ set local role studio_synthetic_recurring_worker;
 do $$
 declare leased jsonb:=studio_private.claim_synthetic_recurring_event();
 begin
-  if leased->>'attempts' is distinct from '4' or not studio_private.finish_synthetic_recurring_event(
-    leased->>'event_id',(leased->>'lease_id')::uuid,'retry') then raise exception 'Final lease failed'; end if;
+  if leased->>'attempts' is distinct from '4' or not studio_private.retry_synthetic_recurring_event(
+    leased->>'event_id',(leased->>'lease_id')::uuid) then raise exception 'Final lease failed'; end if;
 end $$;
 reset role;
 do $$ begin
@@ -106,6 +107,106 @@ do $$ begin
     or has_table_privilege('studio_synthetic_recurring_worker','studio_private.synthetic_recurring_inbox','select')
     or has_table_privilege('authenticated','studio_private.synthetic_recurring_inbox','select')
     or has_function_privilege('authenticated','studio_private.claim_synthetic_recurring_event()','execute')
+    or has_function_privilege('studio_synthetic_recurring_worker','studio_private.finish_synthetic_recurring_event(text,uuid,text)','execute')
     then raise exception 'Inbox state or privilege boundary failed'; end if;
 end $$;
+set local role studio_synthetic_recurring_worker;
+do $$
+declare lease jsonb;
+begin
+  if studio_private.enqueue_synthetic_recurring_event(pg_temp.recur(10),pg_temp.recur(11),pg_temp.recur(17),
+    'in_SyntheticRenewal','evt_WithdrawnFixture','invoice.paid',repeat('c',64)) is distinct from 'queued'
+    then raise exception 'Withdrawn fixture did not queue'; end if;
+  lease:=studio_private.claim_synthetic_recurring_event();
+  perform set_config('studio.fixture.lease',lease->>'lease_id',true);
+end $$;
+reset role;
+update studio_private.synthetic_recurring_inbox set ready_at=clock_timestamp()-interval '1 second'
+  where event_id='evt_WithdrawnFixture';
+set local role studio_synthetic_recurring_worker;
+do $$
+declare lease jsonb;
+begin
+  if studio_private.review_synthetic_recurring_event('evt_WithdrawnFixture',current_setting('studio.fixture.lease')::uuid)
+    is distinct from 'stale' then raise exception 'Expired lease could still process evidence'; end if;
+  lease:=studio_private.claim_synthetic_recurring_event();
+  if lease->>'attempts' is distinct from '2' or lease->>'lease_id'=current_setting('studio.fixture.lease')
+    then raise exception 'A new worker could not recover the expired lease'; end if;
+  if studio_private.review_synthetic_recurring_event(lease->>'event_id',(lease->>'lease_id')::uuid) is distinct from 'review'
+    then raise exception 'Withdrawn consent did not stop processing'; end if;
+  if studio_private.review_synthetic_recurring_event(lease->>'event_id',(lease->>'lease_id')::uuid) is distinct from 'stale'
+    then raise exception 'Finished lease could be reused'; end if;
+end $$;
+reset role;
+do $$ begin
+  if not exists(select from studio_private.synthetic_recurring_inbox where event_id='evt_WithdrawnFixture'
+    and state='review' and reason='withdrawn_consent')
+    or exists(select from public.payment_entries where gym_id=pg_temp.recur(10))
+    or (select count(*) from public.membership_assignments where gym_id=pg_temp.recur(10))<>1
+    or has_function_privilege('authenticated','studio_private.review_synthetic_recurring_event(text,uuid)','execute')
+    then raise exception 'The review operation crossed its write or execution boundary'; end if;
+end $$;
+set local role authenticated;
+select pg_temp.recur_actor(1);
+do $$ begin
+  if public.save_synthetic_recurring_consent(pg_temp.recur(10),pg_temp.recur(16),null,'simulation-v1') is distinct from 'accepted'
+    then raise exception 'Active review fixture could not record separate new consent'; end if;
+end $$;
+reset role;
+insert into studio_private.synthetic_recurring_periods(gym_id,member_id,consent_id,id,invoice_ref,starts_on,ends_before)
+  select c.gym_id,c.member_id,c.id,pg_temp.recur(18),'in_ActiveFixture',t.ends_before,(t.ends_before+interval '1 month')::date
+  from studio_private.synthetic_recurring_consents c join public.membership_assignments t on (t.gym_id,t.member_id,t.id)=(c.gym_id,c.member_id,c.term_id)
+  where c.gym_id=pg_temp.recur(10) and c.withdrawn_at is null;
+set local role studio_synthetic_recurring_worker;
+do $$
+declare lease jsonb; g uuid:=pg_temp.recur(10); m uuid:=pg_temp.recur(11); p uuid:=pg_temp.recur(18);
+begin
+  if studio_private.enqueue_synthetic_recurring_event(g,m,p,'in_ActiveFixture','evt_VoidedFixture','invoice.voided',repeat('d',64))
+    is distinct from 'queued' then raise exception 'Voided fixture was not queued'; end if;
+  lease:=studio_private.claim_synthetic_recurring_event();
+  if studio_private.review_synthetic_recurring_event(lease->>'event_id',(lease->>'lease_id')::uuid) is distinct from 'processed'
+    then raise exception 'Non-financial evidence was not processed'; end if;
+  if studio_private.enqueue_synthetic_recurring_event(g,m,p,'in_ActiveFixture','evt_PaidFixture','invoice.paid',repeat('e',64))
+    is distinct from 'queued' then raise exception 'Late paid fixture was not queued'; end if;
+  lease:=studio_private.claim_synthetic_recurring_event();
+  if studio_private.review_synthetic_recurring_event(lease->>'event_id',(lease->>'lease_id')::uuid) is distinct from 'review'
+    then raise exception 'Late paid evidence was not held for recognition'; end if;
+end $$;
+reset role;
+do $$ begin
+  if not exists(select from studio_private.synthetic_recurring_inbox where event_id='evt_PaidFixture'
+    and state='review' and reason='ledger_approval_required')
+    or exists(select from public.billing_obligations where gym_id=pg_temp.recur(10))
+    or exists(select from public.payment_entries where gym_id=pg_temp.recur(10))
+    or (select count(*) from public.membership_assignments where gym_id=pg_temp.recur(10))<>1
+    then raise exception 'Reordered evidence affected financial or membership history'; end if;
+end $$;
+set local role authenticated;
+select pg_temp.recur_actor(1);
+do $$ begin
+  if public.read_synthetic_recurring_status(pg_temp.recur(10),'member')->>'review' is distinct from '3'
+    or public.read_synthetic_recurring_status(pg_temp.recur(10),'member')->>'processed' is distinct from '1'
+    then raise exception 'Member review status is missing'; end if;
+  begin perform public.read_synthetic_recurring_status(pg_temp.recur(10),'gym_admin');
+    raise exception 'Member accessed admin review status'; exception when insufficient_privilege then null; end;
+end $$;
+select pg_temp.recur_actor(2);
+do $$ begin
+  if public.read_synthetic_recurring_status(pg_temp.recur(10),'member')->>'review' is distinct from '0'
+    then raise exception 'Another member could see private review status'; end if;
+end $$;
+select pg_temp.recur_actor(3);
+do $$ begin
+  if public.read_synthetic_recurring_status(pg_temp.recur(10),'gym_admin')->>'review' is distinct from '3'
+    or public.read_synthetic_recurring_status(pg_temp.recur(20),'member')->>'review' is distinct from '0'
+    then raise exception 'Admin evidence counts crossed tenant scope'; end if;
+  begin perform public.read_synthetic_recurring_status(pg_temp.recur(20),'gym_admin');
+    raise exception 'Admin accessed evidence in another gym'; exception when insufficient_privilege then null; end;
+end $$;
+select pg_temp.recur_actor(1,true);
+do $$ begin
+  perform public.read_synthetic_recurring_status(pg_temp.recur(10),'member');
+  raise exception 'Anonymous Auth accessed recurring evidence status';
+exception when insufficient_privilege then null; end $$;
+reset role;
 rollback;

@@ -1,9 +1,10 @@
 "use client";
 
-import { motion, useReducedMotion } from "motion/react";
+import { motion } from "motion/react";
 import type { ReactNode } from "react";
 
 import { studioEase, studioMotion } from "@/lib/motion";
+import { useStudioReducedMotion } from "@/lib/use-studio-reduced-motion";
 import { cn } from "@/lib/utils";
 
 type MotionSurfaceProps = {
@@ -13,7 +14,7 @@ type MotionSurfaceProps = {
 };
 
 export function MotionSurface({ children, className, press = false }: MotionSurfaceProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const prefersReducedMotion = useStudioReducedMotion();
 
   // MOTION: Give interactive operational cards a quiet lift and tactile press response; reduced-motion preference disables both.
   // The nested controls own keyboard focus, regardless of whether the press animation is enabled.

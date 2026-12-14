@@ -1,0 +1,32 @@
+name: Synthetic recurring billing rehearsal
+
+on:
+  workflow_dispatch:
+    inputs:
+      worker_only:
+        description: Stop replay at the reviewed worker migration and run the worker cases only
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: node scripts/integration-regression.mjs --preflight
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test tests/recurring-simulation-worker.test.mjs tests/stripe-subscriptions.test.mjs
+      - if: ${{ inputs.worker_only }}
+        run: node tests/database/recurring-worker-rehearsal.mjs --worker-only
+      - if: ${{ !inputs.worker_only }}
+        run: node tests/database/recurring-worker-rehearsal.mjs

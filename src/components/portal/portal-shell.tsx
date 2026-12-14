@@ -28,8 +28,8 @@ export async function PortalShell({ children, backHref = "/account", backLabel =
       </a>
       <header className="border-b border-border bg-surface-raised">
         <div className={cn("mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-5 py-4 sm:px-8", operational && "max-w-7xl px-4 py-3 sm:px-8")}>
-          <GymIdentity identity={brand} className="flex-1" />
-          <form action={signOut}>
+          <GymIdentity identity={brand} className="min-w-0 flex-1 basis-40" />
+          <form action={signOut} className="shrink-0">
             <SignOutButton />
           </form>
         </div>
@@ -40,8 +40,8 @@ export async function PortalShell({ children, backHref = "/account", backLabel =
           href={backHref}
           prefetch={false}
         >
-          <ArrowLeft aria-hidden="true" className="size-4" />
-          {backLabel}
+          <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
+          <span className="min-w-0 [overflow-wrap:anywhere]">{backLabel}</span>
         </Link>
         {children}
       </main>

@@ -21,7 +21,7 @@ import { onlinePaymentPageSize, readOnlinePayments, type CheckoutAttempt } from 
 import { simulatorAvailable } from "@/lib/payments/simulator";
 
 import { BillingField, BillingForm } from "./billing-form";
-import { RecurringConsent } from "./recurring-consent";
+import { RecurringConsent, RecurringEvidence, RecurringReviewQueue } from "./recurring-consent";
 import type { BillingQuery } from "./workspace";
 
 const stateLabels: Record<CheckoutAttempt["state"], string> = {
@@ -176,6 +176,8 @@ export async function OnlinePaymentWorkspace({ membership, supabase, query }: {
           </nav> : null}
         </section>
         {local && !admin ? <RecurringConsent gym={gym} supabase={supabase} /> : null}
+        {local ? <RecurringEvidence gym={gym} role={admin ? "gym_admin" : "member"} supabase={supabase} /> : null}
+        {local && admin ? <RecurringReviewQueue gym={gym} supabase={supabase} /> : null}
         {!admin ? <Card className="space-y-3 rounded-2xl p-4 sm:p-5">
           <PanelHeading title="Renewal review" detail="Save a preference to review your next renewal. This does not enroll you in automatic charges." icon={<CalendarClock aria-hidden="true" />} />
           {data.preference?.opted_in ? <p className="text-sm font-bold">Preference saved{data.preference.next_review_on ? " · " + formatMembershipDate(data.preference.next_review_on) : ""}</p> : null}
